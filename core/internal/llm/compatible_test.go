@@ -122,3 +122,22 @@ func TestNewBuildsTheConfiguredProviders(t *testing.T) {
 		t.Fatalf("compatible: %v %v", c, err)
 	}
 }
+
+func TestAToolCanBeRequired(t *testing.T) {
+	f := newFake(t, ok("hi"), ok("hi"))
+	g := compatible(t, f, config.Compatible{Kind: "compatible", APIKey: "k", HeavyModel: "m", RoutineModel: "m", TokenFactor: 1})
+	tools := []ToolSpec{{Name: "web_search", Description: "Searches.", Parameters: []byte(`{"type":"object"}`)}}
+	if _, err := g.Complete(bg, Request{Tier: Heavy, Messages: []Message{{Role: User, Content: "hi"}}, Tools: tools, ToolChoice: "web_search"}); err != nil {
+		t.Fatal(err)
+	}
+	choice, _ := f.call(0).body["tool_choice"].(map[string]any)
+	if fn, _ := choice["function"].(map[string]any); choice["type"] != "function" || fn["name"] != "web_search" {
+		t.Fatalf("tool_choice %v", f.call(0).body["tool_choice"])
+	}
+	if _, err := g.Complete(bg, Request{Tier: Heavy, Messages: []Message{{Role: User, Content: "hi"}}, Tools: tools}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := f.call(1).body["tool_choice"]; sent {
+		t.Fatal("tool_choice was sent without being asked for")
+	}
+}
