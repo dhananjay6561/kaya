@@ -12,6 +12,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
+	"github.com/dhananjay6561/kaya/core/internal/search"
 )
 
 func lookupTool(got *[]string, result string, err error) *agent.Registry {
@@ -353,5 +354,41 @@ func TestReplyRewritesDevanagariWhenTheOwnerWritesInLatin(t *testing.T) {
 	}}
 	if got := reply(t, newChat(t, Options{LLM: hindi}), "कल मिलते हैं?"); got.Text != "ठीक है, कल मिलते हैं।" || len(hindi.requests) != 1 {
 		t.Fatalf("a Devanagari question's answer was rewritten: %q", got.Text)
+	}
+}
+
+func TestAQuestionThatNeedsTheWebSearchesFirstAndRecallsNothing(t *testing.T) {
+	r, err := agent.NewRegistry(agent.Tool{
+		Name: "web_search", Description: "Searches.", Parameters: json.RawMessage(`{"type":"object"}`),
+		Run: func(ctx context.Context, _ json.RawMessage) (string, error) {
+			return "[1] Makhani Darbar ₹100 for one", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answers []llm.Request
+	model := &scripted{responses: func(req llm.Request) (llm.Completion, error) {
+		if req.Schema != nil {
+			return llm.Completion{Text: `{"search":false,"query":"","people":[],"groups":[],"newest":false,"from":"","to":"","web":true}`, FinishReason: llm.FinishStop}, nil
+		}
+		answers = append(answers, req)
+		if toolMessage(req) == "" {
+			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "web_search", Arguments: `{}`}}, FinishReason: llm.FinishToolCalls}, nil
+		}
+		return llm.Completion{Text: "Makhani Darbar ₹100 for one.", FinishReason: llm.FinishStop}, nil
+	}}
+	recalled := false
+	c := newChat(t, Options{
+		LLM: model, Tools: r,
+		Recall: func(context.Context, string, []int64, time.Time) ([]memory.Exchange, error) {
+			recalled = true
+			return nil, nil
+		},
+		Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
+	})
+	reply(t, c, "hsr mein 150 ke andar dal makhani kahan se mangau")
+	if len(answers) != 2 || answers[0].ToolChoice != "web_search" || answers[1].ToolChoice != "" || recalled {
+		t.Fatalf("%d answer requests, choices %q %q, recalled %v", len(answers), answers[0].ToolChoice, answers[len(answers)-1].ToolChoice, recalled)
 	}
 }
