@@ -159,6 +159,7 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 		if err != nil {
 			return res, err
 		}
+		r.ToolChoice = ""
 		res.Usage.InputTokens += c.Usage.InputTokens
 		res.Usage.OutputTokens += c.Usage.OutputTokens
 		res.Completion = c
