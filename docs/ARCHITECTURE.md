@@ -494,6 +494,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   has less than `ResultTokens` of room, the agent leaves out the oldest conversation pairs of that
   question's later requests, never the system prompt, the message before the question or the
   question (decision 105).
+- **Web questions search first.** The planner's `web` flag (a shop, product, price, place, news,
+  schedule) makes the first answer request require `web_search` through `tool_choice`, and skips
+  recall of older exchanges for that question (decision 108).
 - **Latin letters.** When DJ's recent words have no Devanagari and an answer does, the routine
   model rewrites it in Latin letters, changing nothing else (decision 106).
 - **Rate limits.** Groq's `Retry-After` is waited out whenever the call still fits its 45-second
