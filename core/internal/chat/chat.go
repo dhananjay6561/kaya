@@ -167,12 +167,12 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	var notes []string
 	var sources []string
 	var evidence []agent.Shown
-	var owner string
+	var owner, forced string
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
 		res, err := c.complete(ctx, llm.Request{
-			Tier: llm.Heavy, Effort: effort, MaxTokens: maxAnswerTokens, Messages: built.Messages,
+			Tier: llm.Heavy, Effort: effort, MaxTokens: maxAnswerTokens, Messages: built.Messages, ToolChoice: forced,
 		}, privacy, owner)
 		completion := res.Completion
 		if res.Proposed != nil {
@@ -242,7 +242,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	history = mask(history)
 	query := q.Text
 	if o.Excerpts != nil {
-		p, searchIt, err := c.plan(ctx, q, history, now)
+		p, searchIt, web, err := c.plan(ctx, q, history, now)
 		if err != nil {
 			return Answer{}, err
 		}
@@ -255,9 +255,14 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 			}
 			unknown = written(unknown, q, history)
 		}
+		// A question that needs the web is answered from a search, never from an old answer,
+		// which may be stale or made up, so recall is skipped and the search comes first.
+		if web && o.Tools != nil && slices.Contains(o.Tools.Names(), "web_search") {
+			forced = "web_search"
+		}
 	}
 	var recalled []memory.Exchange
-	if o.Recall != nil {
+	if o.Recall != nil && forced == "" {
 		// What the recent conversation will carry decides what recall looks beyond, so a recent
 		// talk on the same topic neither crowds out an older one nor comes back twice.
 		recent := memory.Build(input(history, nil))

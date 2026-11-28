@@ -18,8 +18,8 @@ import (
 const planSchema = `{"type":"object","properties":{` +
 	`"search":{"type":"boolean"},"query":{"type":"string"},` +
 	`"people":{"type":"array","items":{"type":"string"}},"groups":{"type":"array","items":{"type":"string"}},` +
-	`"newest":{"type":"boolean"},"from":{"type":"string"},"to":{"type":"string"}},` +
-	`"required":["search","query","people","groups","newest","from","to"],"additionalProperties":false}`
+	`"newest":{"type":"boolean"},"from":{"type":"string"},"to":{"type":"string"},"web":{"type":"boolean"}},` +
+	`"required":["search","query","people","groups","newest","from","to","web"],"additionalProperties":false}`
 
 const (
 	planExchanges    = 2
@@ -34,6 +34,7 @@ const (
 - groups: the names of any group chats it mentions, spelled as they wrote them. Empty if none.
 - newest: true only if it asks for the most recent, latest or new messages, without a topic and without saying when ("what did she say recently", "latest from Sam"); false when it asks about something in particular, even with "recently".
 - from and to: the first and last day (YYYY-MM-DD) the messages it asks about were sent, only if the message says when (today, yesterday, last week, in March); otherwise empty strings.
+- web: true if a good answer needs facts from the internet that change or that nobody should guess: a shop, restaurant, product, price or place to buy, order, eat or go to, news, scores, releases, schedules, weather; false for their chats, general knowledge, greetings, writing, maths or the assistant itself.
 
 Examples, if today were Wednesday 25 November 2026:
 "what did Priya say about the trip?" → search true, query "Priya trip", people ["Priya"], newest false, no dates.
@@ -42,7 +43,9 @@ Examples, if today were Wednesday 25 November 2026:
 "¿qué dijo mamá sobre la cena?" → search true, query "mamá cena", people ["mamá"], newest false.
 "Sam ne recently rent ke baare mein kya bola?" → search true, query "Sam rent", people ["Sam"], newest false.
 "Was hat Lena gestern geschrieben?" → search true, query "Lena geschrieben", people ["Lena"], newest false, from and to "2026-11-24".
-"thanks!" or "what is 15% of 80?" → search false, query "", no names.`
+"thanks!" or "what is 15% of 80?" → search false, query "", no names, web false.
+"hsr mein 150 ke andar dal makhani kahan se mangau" or "iphone 17 ka price kya hai" → search false, web true.
+(Every example not marked web true has web false.)`
 )
 
 type plan struct {
@@ -53,12 +56,15 @@ type plan struct {
 	Newest bool     `json:"newest"`
 	From   string   `json:"from"`
 	To     string   `json:"to"`
+	Web    bool     `json:"web"`
 }
 
 // plan asks the routine model what to search DJ's other chats for, from his question and the last
 // exchanges before it, already masked for a cloud model. It says whether to search at all. When the
 // model fails or answers nonsense, the question itself is searched for.
-func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, now time.Time) (search.Plan, bool, error) {
+// plan asks the routine model what a question needs: whether to search DJ's chats (and how), and
+// whether the answer needs the web.
+func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, now time.Time) (search.Plan, bool, bool, error) {
 	var b strings.Builder
 	b.WriteString(plannerInstructs)
 	b.WriteString("\n\nToday is " + now.In(c.o.Zone).Format("Monday 2 January 2006") + " (" + c.o.Zone.String() + ").")
@@ -79,34 +85,34 @@ func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, 
 		Schema:   &llm.Schema{Name: "search_plan", Schema: json.RawMessage(planSchema)},
 	})
 	if ctx.Err() != nil {
-		return search.Plan{}, false, context.Cause(ctx)
+		return search.Plan{}, false, false, context.Cause(ctx)
 	}
 	if err != nil {
 		c.o.Logger.Warn("could not plan the search; searching for the question as asked", logging.Err(err))
-		return search.Plan{Query: q.Text}, true, nil
+		return search.Plan{Query: q.Text}, true, false, nil
 	}
-	p, searchIt, ok := c.parse(completion.Text)
+	p, searchIt, web, ok := c.parse(completion.Text)
 	if !ok {
 		// The model's answer may hold anything from the conversation, so it never goes in the log.
 		c.o.Logger.Warn("the search plan was not valid JSON; searching for the question as asked")
-		return search.Plan{Query: q.Text}, true, nil
+		return search.Plan{Query: q.Text}, true, false, nil
 	}
 	if strings.TrimSpace(p.Query) == "" {
 		p.Query = q.Text
 	}
 	c.o.Logger.Info("the search was planned",
 		"search", searchIt, "people", len(p.People), "groups", len(p.Groups), "newest", p.Newest,
-		"dated", !p.From.IsZero() || !p.To.IsZero(), "ms", time.Since(started).Milliseconds())
-	return p, searchIt, nil
+		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", web, "ms", time.Since(started).Milliseconds())
+	return p, searchIt, web, nil
 }
 
 // parse checks a plan the model wrote, false when it is not the JSON asked for. Dates are days in
 // DJ's time zone and to covers its whole day; a date that is not one, or a range the wrong way
 // round, is dropped and the rest of the plan kept.
-func (c *Chat) parse(answer string) (search.Plan, bool, bool) {
+func (c *Chat) parse(answer string) (search.Plan, bool, bool, bool) {
 	var raw plan
 	if err := json.Unmarshal([]byte(strings.TrimSpace(answer)), &raw); err != nil {
-		return search.Plan{}, false, false
+		return search.Plan{}, false, false, false
 	}
 	p := search.Plan{Query: raw.Query, People: raw.People, Groups: raw.Groups, Newest: raw.Newest}
 	day := func(s string) time.Time {
@@ -123,7 +129,7 @@ func (c *Chat) parse(answer string) (search.Plan, bool, bool) {
 	if !p.From.IsZero() && !p.To.IsZero() && p.From.After(p.To) {
 		p.From, p.To = time.Time{}, time.Time{}
 	}
-	return p, raw.Search, true
+	return p, raw.Search, raw.Web, true
 }
 
 // quote is text on one line, cut to planQuoteLength characters.
