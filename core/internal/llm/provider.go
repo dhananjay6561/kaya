@@ -103,6 +103,8 @@ type Request struct {
 	Temperature *float64
 	Schema      *Schema
 	Tools       []ToolSpec
+	// ToolChoice names a tool the model must call in this request; "" lets it choose.
+	ToolChoice string
 }
 
 // Schema is a JSON Schema an answer must follow, with a name for it.

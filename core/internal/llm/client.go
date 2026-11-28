@@ -164,14 +164,22 @@ func (g *Client) CountTokens(text string) int {
 }
 
 type chatRequest struct {
-	Model            string     `json:"model"`
-	Messages         []Message  `json:"messages"`
-	MaxTokens        int        `json:"max_completion_tokens"`
-	Temperature      *float64   `json:"temperature,omitempty"`
-	ReasoningEffort  *Effort    `json:"reasoning_effort,omitempty"`
-	IncludeReasoning *bool      `json:"include_reasoning,omitempty"`
-	ResponseFormat   *format    `json:"response_format,omitempty"`
-	Tools            []ToolSpec `json:"tools,omitempty"`
+	Model            string      `json:"model"`
+	Messages         []Message   `json:"messages"`
+	MaxTokens        int         `json:"max_completion_tokens"`
+	Temperature      *float64    `json:"temperature,omitempty"`
+	ReasoningEffort  *Effort     `json:"reasoning_effort,omitempty"`
+	IncludeReasoning *bool       `json:"include_reasoning,omitempty"`
+	ResponseFormat   *format     `json:"response_format,omitempty"`
+	Tools            []ToolSpec  `json:"tools,omitempty"`
+	ToolChoice       *toolChoice `json:"tool_choice,omitempty"`
+}
+
+type toolChoice struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name string `json:"name"`
+	} `json:"function"`
 }
 
 type format struct {
@@ -199,6 +207,10 @@ func (g *Client) body(r Request) ([]byte, error) {
 			effort = defaultEffort[r.Tier]
 		}
 		req.ReasoningEffort = &effort
+	}
+	if r.ToolChoice != "" && len(r.Tools) > 0 {
+		req.ToolChoice = &toolChoice{Type: "function"}
+		req.ToolChoice.Function.Name = r.ToolChoice
 	}
 	if g.groqReasoning {
 		hidden := false
