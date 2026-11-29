@@ -479,8 +479,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   tier, counts tokens as the larger of the two, takes the smaller context, and is cloud if either
   is. Voice notes use `TRANSCRIBE_BASE_URL` and `TRANSCRIBE_API_KEY` (Groq and `GROQ_API_KEY` by
   default); with no key, voice notes are not transcribed (decision 103).
-- **Search reads its best page.** `web_search` (with `tools.Reading`) opens the results in order, up
-  to three, 8 seconds each, until one gives readable text, has the routine model keep what answers
+- **Search reads its best page.** `web_search` (with `tools.Reading`) opens the results by relevance
+  (query words weighted by how few results have them; decision 111), up to three, 8 seconds each, until one gives readable text, has the routine model keep what answers
   the query, witnesses the page and puts it first in the result, ahead of the snippets (decision
   110). Grounding treats a name as shown only when every word of it was.
 - **Reading pages.** `read_page` (`url`, `looking_for`) fetches with `web.Fetcher`: public
