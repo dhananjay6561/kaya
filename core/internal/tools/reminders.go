@@ -35,6 +35,7 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 			"instead. Late at night, before about 4 am, \"tomorrow\" or \"kal subah\" usually means the morning just starting " +
 			"(today's date), not the day after. If they give no time at all, ask them. Set ask to true when at that time they want you to do or " +
 			"answer something (send their tasks, a summary, the time in New York), false for a plain reminder.",
+		Chats: true,
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {

@@ -56,6 +56,10 @@ type Tool struct {
 	// tags, instead of in the description, so it costs nothing on the many requests that never
 	// use the tool.
 	Guide string
+	// Chats marks a tool still offered when a question is about DJ's other chats, such as replying
+	// to someone or a reminder to: the others are left out then, so their room goes to the messages
+	// the search found.
+	Chats bool
 	// Links names arguments that must be a link DJ wrote himself or one a tool returned while
 	// answering this message, so text in a page or a chat can never send Kaya to a link of its
 	// own making, such as one carrying his details out.
@@ -132,6 +136,21 @@ func (r *Registry) add(t Tool) error {
 	r.tools[t.Name], r.schemas[t.Name] = t, schema
 	r.specs = append(r.specs, llm.ToolSpec{Name: t.Name, Description: t.Description, Parameters: t.Parameters})
 	return nil
+}
+
+// Only is a registry of the tools keep says yes to, in the same order; nil when it keeps none.
+func (r *Registry) Only(keep func(Tool) bool) *Registry {
+	out := &Registry{tools: map[string]Tool{}, schemas: map[string]*jsonschema.Schema{}}
+	for _, spec := range r.specs {
+		if t := r.tools[spec.Name]; keep(t) {
+			out.tools[t.Name], out.schemas[t.Name] = t, r.schemas[t.Name]
+			out.specs = append(out.specs, spec)
+		}
+	}
+	if len(out.specs) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Specs are the tools as the model is offered them, in the order they were given.
