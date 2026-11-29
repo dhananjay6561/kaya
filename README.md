@@ -194,8 +194,9 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   carry a private detail (a phone number, email, address or code) is refused before it leaves your
   machine.
 - **Research answers.** For "3000 ke andar best earbuds kaunse hain" or "Nothing 4a vs Pixel 9a",
-  Kaya reads two pages from different sites, says where they agree or disagree and how old they
-  are, and ends with its own pick and a link from each site.
+  Kaya reads two pages from different sites and answers like a friend who checked ("T500 Pro le le,
+  ₹2,999 mein 50 dB ANC…", with a cheaper runner-up), says how old the pages are when it matters,
+  and ends with a link from each site.
 - **Reads links.** Paste a link and ask about it ("is link pe sabse sasta kya hai?", "isko summarise
   kar"), or ask something only a page can answer ("truth bowl hsr ka menu dekh ke bata 150 ke andar
   kya milega") and Kaya opens the page, reads its menu, prices or facts, and answers from them with

@@ -482,7 +482,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
 - **Search reads its best page.** `web_search` (with `tools.Reading`) opens the results by relevance
   (query words weighted by how few results have them; decision 111), up to three, 8 seconds each, until one gives readable text, has the routine model keep what answers
   the query, witnesses the page and puts it first in the result, ahead of the snippets (decision
-  110). Grounding treats a name as shown only when every word of it was.
+  110). Grounding treats a name as shown only when every word of it was. It reads the two most
+  relevant results from different sites, and its result may take 1,100 tokens (`Tool.ResultTokens`,
+  decision 112).
 - **Reading pages.** `read_page` (`url`, `looking_for`) fetches with `web.Fetcher`: public
   addresses only, checked in the dialer on every connection so redirects and DNS cannot reach this
   machine or the home network, at most 5 redirects, 12 seconds and 3 MB, web pages and plain text in
