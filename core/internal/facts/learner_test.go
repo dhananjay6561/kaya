@@ -176,6 +176,18 @@ func TestLearnerRefusesSecretsPlaceholdersDuplicatesAndTooMany(t *testing.T) {
 	same(t, r.texts(), []string{"told: Likes chai", "learned: Plays chess"})
 }
 
+func TestLearnerRefusesAFactDrawnFromAQuestion(t *testing.T) {
+	r := newRig(t)
+	r.ask("March mai maine Kavya ko bday wish kiya tha? waise mere paas ek billi hai", "Haan, 14 March ko.")
+	m := (&model{locality: llm.Local}).script(`{"facts":[
+		{"text":"Wished Kavya a birthday in March","replaces":0,"from_question":true},
+		{"text":"Has a cat","replaces":0,"from_question":false}],"forget":[]}`)
+	if _, err := r.step(r.learner(m, nil)); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.texts(), []string{"learned: Has a cat"})
+}
+
 func TestLearnerMakesRoomByDroppingTheStalestLearnedFact(t *testing.T) {
 	r := newRig(t)
 	r.exec(`INSERT INTO facts (body, source, updated_at)
@@ -294,8 +306,9 @@ func TestLearnerNeverAppliesAnExchangeTwice(t *testing.T) {
 	e := exchange{id: r.one("SELECT id FROM exchanges")}
 	r.exec("UPDATE fact_learning SET exchange_id = $1", e.id)
 	out := learned{Facts: []struct {
-		Text     string `json:"text"`
-		Replaces int64  `json:"replaces"`
+		Text         string `json:"text"`
+		Replaces     int64  `json:"replaces"`
+		FromQuestion bool   `json:"from_question"`
 	}{{Text: "Likes tea"}}}
 	l := r.learner(&model{locality: llm.Local}, nil)
 	if err := l.apply(bg, e, out); !errors.Is(err, errLearned) {

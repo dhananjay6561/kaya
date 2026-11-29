@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dhananjay6561/kaya/core/internal/config"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
@@ -38,7 +39,10 @@ func TestLiveLearning(t *testing.T) {
 		{"I moved to Pune last month", "Pune, nice. Better weather than Gurgaon.", []string{"Pune"}, []string{"last month"}},
 		{"forget that I have a sister", "Okay, dropped it.", nil, []string{"Priya"}},
 		{"replies short aur Hinglish mein dena please", "Theek hai.", []string{"Hinglish"}, nil},
+		{"March mai maine Kavya ko bday wish kiya tha?", "Haan, 14 March ko tumne Kavya ko wish kiya tha.", nil, []string{"Kavya", "birthday"}},
+		{"Meera se june mai koi baat hui thi?", "June mein Meera se koi chat nahi mili.", nil, []string{"Meera"}},
 	} {
+		time.Sleep(12 * time.Second)
 		r.ask(c.question, c.answer)
 		if _, _, err := l.next(bg); err != nil {
 			t.Fatalf("%q: %v", c.question, err)
