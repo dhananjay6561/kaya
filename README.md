@@ -224,11 +224,16 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 In build order. Status for each stage is in the [roadmap](#project-status-and-roadmap).
 
 - Maps and directions: distance, travel time, a maps link and a rough cab fare
-- Gmail, Google Calendar and Google Drive, and reading the PDFs and photos you receive (admit
-  cards, tickets, bills)
+- Gmail, Google Calendar, Google Drive and Google Sheets, and reading the PDFs and photos you
+  receive (admit cards, tickets, bills)
+- Tasks that Kaya runs over days: goals, deadlines and next steps, closing loops when the mail or
+  reply she waits for arrives, a record of everything she did, questions with clear options only
+  when a decision is yours, and a weekly recap
 - Long answers sent as a few short messages, the way a person texts
 - PPT and PDF decks made from a topic or a chat, uploaded to Drive, with the link sent back
 - Acting on websites you are logged into, and ordering with spending caps
+- Ready-made workstreams on top of tasks: GitHub watch, a job search with a tracker sheet, and
+  submissions with their deck, links and deadline
 - Phone calls from Kaya's own number, with a transcript and summary sent to you
 - Kaya as its own WhatsApp contact on a spare number
 - Metrics and dashboards with Prometheus and Grafana, and alerts on a fallback channel
@@ -918,7 +923,7 @@ Tests use made-up data, never real chats.
 
 <!-- The single place for stage status in this README. -->
 
-Kaya is built in 17 stages of small phases.
+Kaya is built in 19 stages of small phases.
 
 Status key: ✅ done · 🟨 in progress · ⬜ not started
 
@@ -932,7 +937,8 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 | 5. Voice notes | Transcription, spoken commands (built) | 🟨 |
 | 6. Sending as you | Messages to contacts and groups after confirmation, with rate limits (built); auto-reply in chosen chats | 🟨 |
 | 7. Web | Web search through SearXNG, reading pages from links or results, research answers comparing two sites (built); maps and directions | 🟨 |
-| 8. Google | OAuth, Drive, Gmail, Calendar | ⬜ |
+| 8. Google | OAuth, Drive, Gmail, Calendar, Sheets, reading documents | ⬜ |
+| 8T. Tasks | Work run over days: goals and deadlines, loops closed across channels, an action ledger, decision prompts, autonomy, weekly recap | ⬜ |
 | 9. Documents | PPT and PDF from a topic or chat, uploaded to Drive | ⬜ |
 | 10. Scheduler | Persistent jobs, plain-language schedules, reminders (built); morning brief | 🟨 |
 | 11. Browser | Logged-in browser profile, browser tools, guardrails | ⬜ |
@@ -941,6 +947,7 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 | 14. Kaya as a contact | A second device on a spare number | ⬜ |
 | 15. Hardening | Fallback alerts, regression test set, metrics and dashboards (Prometheus, Grafana) | ⬜ |
 | 16. Home hosting | Linux host setup, GPU model, backups, move day | ⬜ |
+| 17. Workstreams | GitHub watch, job search with a tracker, submissions with deck and deadline | ⬜ |
 
 ## Documentation
 
