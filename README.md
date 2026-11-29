@@ -110,14 +110,17 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   model up to three excerpts with who said what, in which chat and when, so the answer can say where
   it came from. The excerpts are masked, kept out of the instructions in a message of their own,
   marked as data the model must never obey, and escaped so no message can break out of them; a name
-  someone chose for themselves shows as `~Name`, so nobody can pass for you or Kaya. If the search
-  finds nothing, could not run, or a name matches nobody, the model is told. Kaya never sees a whole
-  chat, only the excerpts it found.
+  someone chose for themselves shows as `~Name`, so nobody can pass for you or Kaya. Days like "kal",
+  "3 din pehle", "last week" or "june mein" become exact dates, worked out in code. If the search
+  finds nothing, Kaya says so plainly instead of asking you for keywords; if it could not run, or a
+  name matches nobody, the model is told. An answer about your chats comes only from what the search
+  found, never from an older answer. Kaya never sees a whole chat, only the excerpts it found.
 - **Facts about you.** After each answer a small model reads what you said and keeps what is worth
   knowing for months, as one short line each: your work, the people in your life, where you live,
   how you like answers. It changes a fact when you say it changed and drops one when you say to.
   Facts go into every answer's context. They come only from your own words, never from someone
-  else's message an answer quotes, and codes, card, account and ID numbers are never kept.
+  else's message an answer quotes, and never from a question you asked ("did I wish her in March?"
+  is not a fact). Codes, card, account and ID numbers are never kept.
   `/remember` adds one yourself, `/facts` lists them with numbers, `/forget 12` drops one.
 - **Tags and tasks from your chats.** Every new message in your other chats is read once, a few
   minutes after it arrives, a chat at a time in batches, and tagged: important (a question to you,
