@@ -487,7 +487,7 @@ func TestLiveWebSearch(t *testing.T) {
 	} {
 		time.Sleep(20 * time.Second)
 		s := &liveSearcher{s: web.NewSearcher(web.SearchOptions{BaseURL: base})}
-		registry, err := agent.NewRegistry(tools.WebSearch(s, private, ist))
+		registry, err := agent.NewRegistry(tools.WebSearch(s, private, ist, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -607,7 +607,7 @@ func TestLiveReadPage(t *testing.T) {
 			opened = append(opened, string(args))
 			return run(ctx, args)
 		}
-		registry, err := agent.NewRegistry(tools.WebSearch(s, private, ist), read)
+		registry, err := agent.NewRegistry(tools.WebSearch(s, private, ist, nil), read)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -660,7 +660,7 @@ func TestLiveResearch(t *testing.T) {
 		pages = append(pages, out)
 		return out, err
 	}
-	registry, err := agent.NewRegistry(tools.WebSearch(s, private, ist), read)
+	registry, err := agent.NewRegistry(tools.WebSearch(s, private, ist, nil), read)
 	if err != nil {
 		t.Fatal(err)
 	}
