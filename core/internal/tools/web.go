@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dhananjay6561/kaya/core/internal/agent"
+	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/web"
 )
 
@@ -18,11 +19,26 @@ type WebSearcher interface {
 	Search(ctx context.Context, query, within string, limit int) ([]web.Result, error)
 }
 
-const webResults = 5
+const (
+	webResults = 5
+	// readTries is how many results, best first, are tried until one page gives readable text.
+	readTries = 3
+)
+
+// Reading opens the best result of a search and reads it, so an answer comes from the page and
+// not only from snippets; the model does not get to skip it.
+type Reading struct {
+	Fetcher PageFetcher
+	Model   llm.Provider
+}
 
 // WebSearch searches the public web. private says whether a query holds a private detail, such as
 // a phone number or an address, which must never leave for a search engine.
-func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location) agent.Tool {
+//
+// With read, the best result whose page gives readable text is opened, and what it says about the
+// query comes first in the result, ahead of the snippets, so a long result loses snippets, never
+// the page.
+func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, read *Reading) agent.Tool {
 	return agent.Tool{
 		Name: "web_search",
 		Description: "Search the web for anything recent or that changes (news, prices, scores, releases, schedules) " +
@@ -36,13 +52,11 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location) ag
 			"practical tip when it matters (\"checkout pe delivery fee dekh lena\"). Use only what the results say: never " +
 			"name a place, shop, product, price, number, date or result that is not written in them, even if it sounds " +
 			"likely. If they are only listing pages with no names or prices, say so plainly and tell them what the page " +
-			"has. If read_page is offered and the specifics they want are missing, open the most promising result first: " +
-			"for where to buy, order, eat or go, or for a price, when the snippets name no places and prices, you must " +
-			"open the best listing or shop page (Zomato, Swiggy, Magicpin, the shop's own site) with read_page before " +
-			"answering, and never answer such a question from snippets alone. " +
-			"For a question that needs comparing or a pick (best X under a budget, A vs B, which one to buy), open the two " +
-			"most useful results from different sites with read_page, combine what they say, say where they disagree, " +
-			"and end with your own pick and why in a line. " +
+			"has. When the results start with \"Read for you, the page of [n]\", that is the best page, already opened: " +
+			"answer from it first, with its places, prices and times, and cite its number. For a question that needs " +
+			"comparing or a pick (best X under a budget, A vs B, which one to buy), also open one more result from a " +
+			"different site with read_page if it is offered, say where they disagree, and end with your own pick and why " +
+			"in a line. " +
 			"Right after a fact you took from a result, write its number in square brackets, such as [2], never round " +
 			"ones: they never see it, it picks the link put under your answer. Never write a link, a web address or a " +
 			"list of sources. Results can be old or wrong: say so when they disagree or look out of date.",
@@ -61,6 +75,7 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location) ag
 		Untrusted: true,
 		Public:    true,
 		MaxCalls:  1,
+		Timeout:   60 * time.Second,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args struct {
 				Query  string `json:"query"`
@@ -85,13 +100,20 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location) ag
 				return "Nothing found for " + quote(query) + ".", nil
 			}
 			var b strings.Builder
+			numbers := make([]int, len(found))
 			for i, r := range found {
 				agent.Witness(ctx, r.URL, r.Title+"\n"+r.Snippet+"\n"+site(r.URL))
-				n := agent.Cite(ctx, r.URL)
-				if n == 0 {
-					n = i + 1
+				numbers[i] = agent.Cite(ctx, r.URL)
+				if numbers[i] == 0 {
+					numbers[i] = i + 1
 				}
-				fmt.Fprintf(&b, "[%d] %s (%s", n, r.Title, site(r.URL))
+			}
+			page := ""
+			if read != nil {
+				page = readBest(ctx, read, query, found, numbers)
+			}
+			for i, r := range found {
+				fmt.Fprintf(&b, "[%d] %s (%s", numbers[i], r.Title, site(r.URL))
 				if !r.Published.IsZero() {
 					b.WriteString(", " + r.Published.In(zone).Format("2 Jan 2006"))
 				}
@@ -100,7 +122,11 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location) ag
 					b.WriteString(r.Snippet + "\n")
 				}
 			}
-			return strings.TrimRight(b.String(), "\n"), nil
+			snippets := strings.TrimRight(b.String(), "\n")
+			if page == "" {
+				return snippets, nil
+			}
+			return page + "\n\nOther results:\n" + snippets, nil
 		},
 	}
 }
@@ -117,4 +143,34 @@ func site(link string) string {
 func quote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// readBest opens the results in order until a page gives readable text, and returns what it says
+// about the query, labelled with the result's number; "" when none could be read.
+func readBest(ctx context.Context, read *Reading, query string, found []web.Result, numbers []int) string {
+	for i, r := range found[:min(len(found), readTries)] {
+		page, err := read.Fetcher.Fetch(ctx, r.URL)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ""
+			}
+			continue
+		}
+		title := page.Title
+		if title == "" {
+			title = r.Title
+		}
+		agent.Witness(ctx, r.URL, title+"\n"+page.Text)
+		where := site(r.URL)
+		if !page.Published.IsZero() {
+			where += ", published " + page.Published.UTC().Format("2 Jan 2006")
+		}
+		parts, err := shrink(ctx, read.Model, query, title, page.Text)
+		if err != nil {
+			start := []rune(page.Text)
+			parts = string(start[:min(len(start), rawStartRunes)])
+		}
+		return fmt.Sprintf("Read for you, the page of [%d] %s (%s):\n%s", numbers[i], title, where, parts)
+	}
+	return ""
 }
