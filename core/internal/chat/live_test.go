@@ -5,6 +5,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -687,5 +688,76 @@ func TestLiveResearch(t *testing.T) {
 	}
 	if n := strings.Count(answer.Text, "http"); n < 1 || n > 2 || strings.ContainsAny(answer.Text, "[]【】") {
 		t.Errorf("want one or two bare links and no citation marks: %q", answer.Text)
+	}
+}
+
+// TestLiveWhereToOrder runs a where-to-order question the way core does: the planner, a forced
+// search that reads its best page, page reading, grounding, the real Groq, a real SearXNG
+// (KAYA_SEARXNG_URL) and real pages. KAYA_LIVE_QUESTION replaces the question.
+func TestLiveWhereToOrder(t *testing.T) {
+	key := os.Getenv("GROQ_API_KEY")
+	if key == "" {
+		t.Skip("GROQ_API_KEY not set")
+	}
+	base := os.Getenv("KAYA_SEARXNG_URL")
+	if base == "" {
+		base = "http://127.0.0.1:8888"
+	}
+	question := os.Getenv("KAYA_LIVE_QUESTION")
+	if question == "" {
+		question = "hsr mein 150 ke andar dal makhani kahan se mangau"
+	}
+	ist := zone(t, "Asia/Kolkata")
+	now := time.Now()
+	groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := func(s string) bool { return realMasking().Mask(s, "") != s }
+	s := &liveSearcher{s: web.NewSearcher(web.SearchOptions{BaseURL: base})}
+	reading := &tools.Reading{Fetcher: web.NewFetcher(web.FetchOptions{Timeout: 8 * time.Second}), Model: groq}
+	var steps []string
+	watch := func(tool agent.Tool) agent.Tool {
+		run := tool.Run
+		tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
+			out, err := run(ctx, args)
+			steps = append(steps, fmt.Sprintf("%s %s -> err %v\n%s", tool.Name, args, err, out))
+			return out, err
+		}
+		return tool
+	}
+	registry, err := agent.NewRegistry(watch(tools.WebSearch(s, private, ist, reading)), watch(tools.ReadPage(web.NewFetcher(web.FetchOptions{}), groq, private)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs strings.Builder
+	chat, err := New(Options{
+		LLM: groq, Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Zone: ist,
+		Now: func() time.Time { return now }, DatabaseAway: func(error) bool { return false },
+		NewMaskSession: realMasking, Tools: registry,
+		Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	answer, err := chat.Reply(bg, Question{ID: "3EB0LIVE", Text: question, SentAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range steps {
+		t.Logf("TOOL %s", step)
+	}
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "planned") || strings.Contains(line, "answered") || strings.Contains(line, "taking them out") || strings.Contains(line, "Devanagari") || strings.Contains(line, "left out") {
+			t.Logf("LOG %s", line)
+		}
+	}
+	t.Logf("ANSWER after %s:\n%s", time.Since(started).Round(time.Second), answer.Text)
+	if len(s.queries) == 0 {
+		t.Error("it did not search")
+	}
+	if !strings.Contains(answer.Text, "₹") || !strings.Contains(answer.Text, "http") || strings.ContainsAny(answer.Text, "[]【】") {
+		t.Error("want a price, a link and no citation marks")
 	}
 }
