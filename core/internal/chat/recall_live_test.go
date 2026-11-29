@@ -4,19 +4,29 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
 
+	"github.com/dhananjay6561/kaya/core/internal/actions"
+	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/config"
+	"github.com/dhananjay6561/kaya/core/internal/embeddings"
+	"github.com/dhananjay6561/kaya/core/internal/facts"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/search"
+	"github.com/dhananjay6561/kaya/core/internal/tools"
+	"github.com/dhananjay6561/kaya/core/internal/web"
+	"github.com/dhananjay6561/kaya/kit/store"
 )
 
 // recallNow is a Sunday evening in India, the day the chat search tests are set on.
@@ -35,6 +45,39 @@ func recallGroq(t *testing.T) *llm.Client {
 	return groq
 }
 
+type noWeb struct{}
+
+func (noWeb) Search(context.Context, string, string, int) ([]web.Result, error) { return nil, nil }
+
+// coreTools are the tools core offers, in its order, so the model sees the same choice and the
+// same squeeze on room as in production; none of them runs: each call is recorded in called.
+func coreTools(t *testing.T, groq llm.Provider, zone *time.Location, called *[]string) *agent.Registry {
+	t.Helper()
+	private := func(s string) bool { return realMasking().Mask(s, "") != s }
+	at := func() time.Time { return recallNow }
+	set := []agent.Tool{
+		tools.Clock(zone, at), tools.OpenTasks(liveTasks{}, zone, at),
+		tools.SetReminder(&liveJobs{}, zone, at), tools.ListReminders(&liveJobs{}, zone, at), tools.CancelReminder(&liveJobs{}, zone, at),
+		tools.WebSearch(noWeb{}, private, zone, nil), tools.ReadPage(web.NewFetcher(web.FetchOptions{}), groq, private),
+		tools.SendMessage(nil, nil),
+	}
+	for i := range set {
+		if set[i].Outward {
+			continue
+		}
+		name := set[i].Name
+		set[i].Run = func(context.Context, json.RawMessage) (string, error) {
+			*called = append(*called, name)
+			return "", errors.New("not run in this test")
+		}
+	}
+	registry, err := agent.NewRegistry(set...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
 // TestLivePlannerReadsDates asks the real routine model to plan chat searches for questions that
 // say when, in Hinglish and English, and checks the plan searches that day, week or month and
 // names the person: go test -tags live -run TestLivePlannerReadsDates ./internal/chat/
@@ -49,7 +92,8 @@ func TestLivePlannerReadsDates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
+	repeat, _ := strconv.Atoi(os.Getenv("KAYA_LIVE_REPEAT"))
+	cases := []struct {
 		question string
 		person   string
 		// from and to are the days the plan must search; both empty means it must not narrow
@@ -64,31 +108,49 @@ func TestLivePlannerReadsDates(t *testing.T) {
 		{"2 din pehle Shreya ne koi link bheja tha na?", "Shreya", "2026-11-27", "2026-11-27"},
 		{"Did Arjun say anything about the trip last week?", "Arjun", "~", "2026-11-29"},
 		{"Arjun ne trip ke baare mai kya bola?", "Arjun", "", ""},
-	} {
-		time.Sleep(3 * time.Second)
-		p, searchIt, _, err := c.plan(bg, Question{ID: "3EB0PLAN", Text: tc.question, SentAt: recallNow}, nil, recallNow)
-		if err != nil {
-			t.Fatal(err)
-		}
-		from, to := day(p.From, ist), day(p.To, ist)
-		t.Logf("%q -> search %v, people %v, from %q, to %q, query %q", tc.question, searchIt, p.People, from, to, p.Query)
-		if !searchIt {
-			t.Errorf("%q: the plan did not search the chats", tc.question)
-			continue
-		}
-		if !named(p.People, tc.person) {
-			t.Errorf("%q: people %v, want %s", tc.question, p.People, tc.person)
-		}
-		switch {
-		case tc.from == "~":
-			end, _ := time.ParseInLocation("2006-01-02", tc.to, ist)
-			if p.From.IsZero() || p.To.IsZero() || p.To.After(end.AddDate(0, 0, 1)) || p.From.Before(end.AddDate(0, 0, -15)) {
-				t.Errorf("%q: searched %q to %q, want a range in the last two weeks", tc.question, from, to)
+	}
+	for run := 0; run < max(1, repeat); run++ {
+		for _, tc := range cases {
+			time.Sleep(6 * time.Second)
+			p, searchIt, _, err := c.plan(bg, Question{ID: "3EB0PLAN", Text: tc.question, SentAt: recallNow}, nil, recallNow)
+			if err != nil {
+				t.Fatal(err)
 			}
-		case from != tc.from || to != tc.to:
-			t.Errorf("%q: searched %q to %q, want %q to %q", tc.question, from, to, tc.from, tc.to)
+			from, to := day(p.From, ist), day(p.To, ist)
+			t.Logf("%q -> search %v, people %v, from %q, to %q, query %q", tc.question, searchIt, p.People, from, to, p.Query)
+			if !searchIt {
+				t.Errorf("%q: the plan did not search the chats", tc.question)
+				continue
+			}
+			if !named(p.People, tc.person) {
+				t.Errorf("%q: people %v, want %s", tc.question, p.People, tc.person)
+			}
+			switch {
+			case tc.from == "~":
+				end, _ := time.ParseInLocation("2006-01-02", tc.to, ist)
+				if p.From.IsZero() || p.To.IsZero() || p.To.After(end.AddDate(0, 0, 1)) || p.From.Before(end.AddDate(0, 0, -15)) {
+					t.Errorf("%q: searched %q to %q, want a range in the last two weeks", tc.question, from, to)
+				}
+			case tc.from == "":
+				if from != "" || to != "" {
+					t.Errorf("%q: searched %q to %q, want no dates", tc.question, from, to)
+				}
+			case !covers(p.From, p.To, tc.from, tc.to, ist):
+				t.Errorf("%q: searched %q to %q, want %q to %q", tc.question, from, to, tc.from, tc.to)
+			}
 		}
 	}
+}
+
+// covers says a planned range holds every day from want to wantTo and is at most two days wider,
+// so "2 din pehle" searched up to today still counts, but a whole month for one day does not.
+func covers(from, to time.Time, want, wantTo string, zone *time.Location) bool {
+	a, _ := time.ParseInLocation("2006-01-02", want, zone)
+	b, _ := time.ParseInLocation("2006-01-02", wantTo, zone)
+	if from.IsZero() || to.IsZero() || from.After(a) || to.Before(b) {
+		return false
+	}
+	return to.Sub(from) <= b.Sub(a)+3*24*time.Hour
 }
 
 func day(t time.Time, zone *time.Location) string {
@@ -190,11 +252,16 @@ func TestLiveRecallAnswers(t *testing.T) {
 					evidence = append(evidence, l.Text)
 				}
 			}
+			var called []string
 			c, err := New(Options{
 				LLM: groq, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Zone: ist,
 				Now: func() time.Time { return recallNow }, DatabaseAway: func(error) bool { return false },
-				NewMaskSession: realMasking,
-				History:        history(tc.earlier...),
+				NewMaskSession: realMasking, Tools: coreTools(t, groq, ist, &called),
+				Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
+					called = append(called, p.Kind)
+					return actions.Action{}, errors.New("not proposed in this test")
+				},
+				History: history(tc.earlier...),
 				Recall: func(context.Context, string, []int64, time.Time) ([]memory.Exchange, error) {
 					return tc.recalled, nil
 				},
@@ -211,6 +278,9 @@ func TestLiveRecallAnswers(t *testing.T) {
 			}
 			t.Logf("%q -> %q", tc.question, answer.Text)
 			check(t, answer.Text, tc, evidence)
+			if len(called) > 0 {
+				t.Errorf("a question about their chats called %v", called)
+			}
 		})
 	}
 }
@@ -284,4 +354,72 @@ func foundIn(q string, evidence []string) bool {
 		}
 	}
 	return false
+}
+
+// TestLiveAskMyChats asks the real Groq questions about the owner's real chats, through core's
+// path: the planner, the search of the database at KAYA_LIVE_DB with Voyage (VOYAGE_API_KEY), the
+// facts, and core's tools, none of which runs. Questions are KAYA_LIVE_QUESTION, several split by
+// "|". It only reads, logs the plan and the answer, and checks the answer called no tool:
+// KAYA_LIVE_DB=postgres://… go test -tags live -run TestLiveAskMyChats -v ./internal/chat/
+func TestLiveAskMyChats(t *testing.T) {
+	dsn, questions := os.Getenv("KAYA_LIVE_DB"), os.Getenv("KAYA_LIVE_QUESTION")
+	if dsn == "" || questions == "" || os.Getenv("VOYAGE_API_KEY") == "" {
+		t.Skip("KAYA_LIVE_DB, KAYA_LIVE_QUESTION and VOYAGE_API_KEY are needed")
+	}
+	groq := recallGroq(t)
+	ist := zone(t, "Asia/Kolkata")
+	db, err := store.Open(dsn, store.WithAppName("kaya-live-test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	voyage := embeddings.NewVoyage(config.Voyage{APIKey: os.Getenv("VOYAGE_API_KEY"), Model: "voyage-4"}, embeddings.VoyageOptions{Timeout: 4 * time.Second, MaxRetries: -1})
+	searcher := search.NewSearcher(db, voyage)
+	known := facts.NewStore(db)
+	for i, question := range strings.Split(questions, "|") {
+		if i > 0 {
+			time.Sleep(25 * time.Second)
+		}
+		var called []string
+		var logs strings.Builder
+		c, err := New(Options{
+			LLM: groq, Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Zone: ist,
+			DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking,
+			Tools: coreTools(t, groq, ist, &called),
+			Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
+				called = append(called, p.Kind)
+				return actions.Action{}, errors.New("not proposed in this test")
+			},
+			Excerpts: func(ctx context.Context, p search.Plan) (search.Found, error) {
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				return searcher.Excerpts(ctx, p, 3)
+			},
+			Facts: func(ctx context.Context) ([]string, error) {
+				all, err := known.List(ctx)
+				texts := make([]string, len(all))
+				for i, f := range all {
+					texts[i] = f.Text
+				}
+				return texts, err
+			},
+			OwnerName: func(ctx context.Context) (string, error) { return search.OwnerName(ctx, db) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := c.Reply(bg, Question{ID: "3EB0MINE", Text: strings.TrimSpace(question), SentAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(line, "planned") || strings.Contains(line, "answered") || strings.Contains(line, "WARN") {
+				t.Logf("LOG %s", line)
+			}
+		}
+		t.Logf("%q -> %q", question, answer.Text)
+		if len(called) > 0 {
+			t.Errorf("a question about their chats called %v", called)
+		}
+	}
 }
