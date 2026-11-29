@@ -18,7 +18,7 @@ type WebSearcher interface {
 	Search(ctx context.Context, query, within string, limit int) ([]web.Result, error)
 }
 
-const webResults = 6
+const webResults = 5
 
 // WebSearch searches the public web. private says whether a query holds a private detail, such as
 // a phone number or an address, which must never leave for a search engine.
@@ -60,7 +60,7 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location) ag
 		}`),
 		Untrusted: true,
 		Public:    true,
-		MaxCalls:  2,
+		MaxCalls:  1,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args struct {
 				Query  string `json:"query"`

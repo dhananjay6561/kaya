@@ -40,7 +40,7 @@ type SearchOptions struct {
 
 const (
 	maxAnswer  = 4 << 20
-	maxSnippet = 300
+	maxSnippet = 220
 	maxTitle   = 150
 )
 
