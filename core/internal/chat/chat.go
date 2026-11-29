@@ -446,10 +446,15 @@ func (c *Chat) complete(ctx context.Context, r llm.Request, privacy MaskSession,
 		hide = privacy
 	}
 	return agent.Run(ctx, agent.Options{
-		LLM: c.o.LLM, Tools: c.o.Tools, Logger: c.o.Logger, Privacy: hide, Budget: c.o.LLM.ContextTokens(), Propose: c.o.Propose, OwnerWords: owner,
+		LLM: c.o.LLM, Tools: c.o.Tools, Logger: c.o.Logger, Privacy: hide, Budget: toolBudget(c.o.LLM.ContextTokens()), Propose: c.o.Propose, OwnerWords: owner,
 		Fatal: func(err error) bool { return c.o.DatabaseAway != nil && c.o.DatabaseAway(err) },
 	}, r)
 }
+
+// toolBudget is how big the later requests of a question may grow once tools run: half again the
+// context budget, so a search and a page read both fit after the system prompt and the tools'
+// definitions, while the conversation itself still fits the context budget.
+func toolBudget(contextTokens int) int { return contextTokens * 3 / 2 }
 
 // ownerWords is what DJ wrote himself lately: this question and his questions of the last 30
 // minutes, never what Kaya sent unasked.
