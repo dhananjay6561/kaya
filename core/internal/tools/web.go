@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
@@ -44,7 +46,9 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, re
 		Description: "Search the web for anything recent or that changes (news, prices, scores, releases, schedules) " +
 			"or facts you are unsure of, instead of answering from memory, and always before naming a specific shop, " +
 			"restaurant, product, price or place to buy, order or go to: never name those from memory, since yours may " +
-			"be wrong or closed. Write the query like a person types into a " +
+			"be wrong or closed. Write the query like a person types into a search engine, naming the thing and the " +
+			"place (\"dal makhani HSR Layout delivery\"), not the budget or other conditions, which pull in unrelated " +
+			"pages; weigh those yourself when you answer. Write it like a person types into a " +
 			"search engine. Never put the owner's private details in it: phone numbers, addresses, emails, codes, or what " +
 			"their chats say.",
 		Guide: "How to answer: like a friend who just looked it up, casual and short, naming where you saw it when that " +
@@ -63,11 +67,7 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, re
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"query": {"type": "string", "minLength": 2, "maxLength": 200, "description": "What to search for."},
-				"recent": {
-					"type": "string", "enum": ["day", "week", "month", "year"],
-					"description": "Only pages from the last day, week, month or year. Leave it out unless freshness matters."
-				}
+				"query": {"type": "string", "minLength": 2, "maxLength": 200, "description": "What to search for."}
 			},
 			"required": ["query"],
 			"additionalProperties": false
@@ -78,8 +78,7 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, re
 		Timeout:   60 * time.Second,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args struct {
-				Query  string `json:"query"`
-				Recent string `json:"recent"`
+				Query string `json:"query"`
 			}
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
@@ -88,7 +87,7 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, re
 			if private(query) {
 				return "", agent.Problemf("the query holds a private detail, such as a phone number, an email, an address or a code. Search without it.")
 			}
-			found, err := s.Search(ctx, query, args.Recent, webResults)
+			found, err := s.Search(ctx, query, "", webResults)
 			switch {
 			case errors.Is(err, web.ErrNoEngines):
 				return "", agent.Problemf("no search engine answered just now. Tell them web search is not working at the moment.")
@@ -148,7 +147,9 @@ func quote(s string) string {
 // readBest opens the results in order until a page gives readable text, and returns what it says
 // about the query, labelled with the result's number; "" when none could be read.
 func readBest(ctx context.Context, read *Reading, query string, found []web.Result, numbers []int) string {
-	for i, r := range found[:min(len(found), readTries)] {
+	order := relevant(query, found)
+	for _, i := range order[:min(len(order), readTries)] {
+		r := found[i]
 		page, err := read.Fetcher.Fetch(ctx, r.URL)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -173,4 +174,42 @@ func readBest(ctx context.Context, read *Reading, query string, found []web.Resu
 		return fmt.Sprintf("Read for you, the page of [%d] %s (%s):\n%s", numbers[i], title, where, parts)
 	}
 	return ""
+}
+
+// relevant orders results by how well they match the query, best first, keeping search order
+// among equals: each word of three letters or more found in a result's title, snippet or link
+// counts more the fewer results have it, so words every result shares (the area, "price") count
+// for little and the thing asked for counts most. Results that share fewer than two words are
+// left out, so the page read is about the question and not the first page that happens to load.
+func relevant(query string, found []web.Result) []int {
+	var words []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(query), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }) {
+		if len([]rune(w)) >= 3 && !slices.Contains(words, w) {
+			words = append(words, w)
+		}
+	}
+	has := make([]map[string]bool, len(found))
+	common := map[string]int{}
+	for i, r := range found {
+		hay := strings.ToLower(r.Title + " " + r.Snippet + " " + r.URL)
+		has[i] = map[string]bool{}
+		for _, w := range words {
+			if strings.Contains(hay, w) {
+				has[i][w] = true
+				common[w]++
+			}
+		}
+	}
+	score := make([]int, len(found))
+	var order []int
+	for i := range found {
+		for w := range has[i] {
+			score[i] += len(found) + 1 - common[w]
+		}
+		if len(has[i]) >= min(2, len(words)) {
+			order = append(order, i)
+		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return score[b] - score[a] })
+	return order
 }

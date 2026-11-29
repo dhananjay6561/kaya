@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func TestWebSearchListsResultsWithTheirLinks(t *testing.T) {
 		},
 		{Title: "Untitled", URL: "https://www.news.example/a"},
 	}}
-	got, err := run(t, WebSearch(s, private, kolkata(t), nil), `{"query":"  iphone 17 price india ","recent":"week"}`)
+	got, err := run(t, WebSearch(s, private, kolkata(t), nil), `{"query":"  iphone 17 price india "}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func TestWebSearchListsResultsWithTheirLinks(t *testing.T) {
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
-	if s.query != "iphone 17 price india" || s.within != "week" || s.limit != webResults {
+	if s.query != "iphone 17 price india" || s.within != "" || s.limit != webResults {
 		t.Fatalf("asked %+v", s)
 	}
 }
@@ -129,5 +130,28 @@ func TestWebSearchReadsTheBestPageItself(t *testing.T) {
 	none := &Reading{Fetcher: pages{}, Model: read.Model}
 	if got, _ := WebSearch(s, private, time.UTC, none).Run(context.Background(), []byte(`{"query":"q"}`)); strings.Contains(got, "Read for you") {
 		t.Fatalf("no page could be read, yet: %q", got)
+	}
+}
+
+func TestTheMostRelevantResultIsReadFirst(t *testing.T) {
+	found := []web.Result{
+		{Title: "All Stocks Under 150 Rs", URL: "https://dhan.co/stocks-under-150"},
+		{Title: "Buy Rice Online", URL: "https://blinkit.com/rice", Snippet: "delivery in minutes"},
+		{Title: "Dal Makhani Restaurants in HSR", URL: "https://www.zomato.com/bangalore/delivery-in-hsr/dish-dal-makhani", Snippet: "Order dal makhani online"},
+		{Title: "HSR Layout dal makhani", URL: "https://magicpin.in/hsr", Snippet: "dal makhani delivery"},
+	}
+	if got := relevant("dal makhani HSR Layout delivery", found); !slices.Equal(got, []int{3, 2}) {
+		t.Fatalf("order %v", got)
+	}
+}
+
+func TestWordsEveryResultSharesCountForLittle(t *testing.T) {
+	found := []web.Result{
+		{Title: "Project HSR Layout flats", URL: "https://magicbricks.example/hsr-layout", Snippet: "HSR Layout price 1.6 Cr"},
+		{Title: "Houses in HSR Layout", URL: "https://housing.example/hsr-layout", Snippet: "HSR Layout price"},
+		{Title: "Dal Makhani in HSR", URL: "https://zomato.example/hsr/dal-makhani", Snippet: "dal makhani delivery"},
+	}
+	if got := relevant("dal makhani delivery HSR Layout price under 150", found); got[0] != 2 {
+		t.Fatalf("order %v", got)
 	}
 }
