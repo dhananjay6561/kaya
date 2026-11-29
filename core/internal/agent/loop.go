@@ -174,8 +174,12 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 		for i, call := range c.ToolCalls {
 			var content string
 			var done Call
-			limit := o.room(r.Messages, specs, len(c.ToolCalls)-i)
-			if dropped := o.makeRoom(&r.Messages, &question, specs, len(c.ToolCalls)-i, &limit); dropped > 0 {
+			want := o.ResultTokens
+			if t := o.Tools.tools[call.Name].ResultTokens; t > 0 {
+				want = t
+			}
+			limit := o.room(r.Messages, specs, len(c.ToolCalls)-i, want)
+			if dropped := o.makeRoom(&r.Messages, &question, specs, len(c.ToolCalls)-i, want, &limit); dropped > 0 {
 				o.Logger.Info("older conversation left out to make room for tool results", "messages", dropped)
 			}
 			switch {
@@ -340,10 +344,10 @@ func (o *Options) propose(ctx context.Context, call llm.ToolCall, limit int, res
 }
 
 // room is how many tokens the next result may take: its share of what the request leaves, the
-// calls still to answer counted, and never more than ResultTokens.
-func (o *Options) room(messages []llm.Message, specs, calls int) int {
+// calls still to answer counted, and never more than want, the tool's ResultTokens or the loop's.
+func (o *Options) room(messages []llm.Message, specs, calls, want int) int {
 	if o.Budget == 0 {
-		return o.ResultTokens
+		return want
 	}
 	used := specs
 	for _, m := range messages {
@@ -352,7 +356,7 @@ func (o *Options) room(messages []llm.Message, specs, calls int) int {
 			used += o.LLM.CountTokens(c.Name + c.Arguments)
 		}
 	}
-	return min(o.ResultTokens, (o.Budget-used)/max(calls, 1))
+	return min(want, (o.Budget-used)/max(calls, 1))
 }
 
 // out masks a result for a cloud model, then fits it to limit tokens, so a cut never splits a
@@ -473,20 +477,20 @@ func withGuide(content, guide string) string {
 }
 
 // makeRoom leaves out the oldest pairs of the conversation, earliest first, while a result has
-// less than ResultTokens of room: once tools run, their results matter more than old exchanges.
+// less than want of room: once tools run, their results matter more than old exchanges.
 // The system prompt, the message right before the question (the newest exchange's answer or the
 // chat excerpts) and the question itself always stay. It returns how many messages it removed.
-func (o *Options) makeRoom(messages *[]llm.Message, question *int, specs, calls int, limit *int) int {
+func (o *Options) makeRoom(messages *[]llm.Message, question *int, specs, calls, want int, limit *int) int {
 	if o.Budget == 0 {
 		return 0
 	}
 	dropped := 0
-	for *limit < o.ResultTokens && *question-1 > 2 &&
+	for *limit < want && *question-1 > 2 &&
 		(*messages)[1].Role == llm.User && (*messages)[2].Role == llm.Assistant && len((*messages)[2].ToolCalls) == 0 {
 		*messages = slices.Delete(*messages, 1, 3)
 		*question -= 2
 		dropped += 2
-		*limit = o.room(*messages, specs, calls)
+		*limit = o.room(*messages, specs, calls, want)
 	}
 	return dropped
 }
