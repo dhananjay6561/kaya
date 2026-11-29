@@ -50,6 +50,8 @@ type Tool struct {
 	MaxCalls int
 	// Timeout bounds one call of this tool instead of the loop's ToolTimeout.
 	Timeout time.Duration
+	// ResultTokens is the most this tool's result may take, instead of the loop's ResultTokens.
+	ResultTokens int
 	// Guide is how to answer from the tool's results. It is given with a result, after any data
 	// tags, instead of in the description, so it costs nothing on the many requests that never
 	// use the tool.
