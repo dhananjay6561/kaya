@@ -863,7 +863,7 @@ func TestReplyPlansTheSearchFromTheQuestionAndTheLastExchangesMasked(t *testing.
 	})
 	reply(t, c, "usne ab kya msg kiya")
 	r := cloud.Requests()[0]
-	if r.Tier != llm.Routine || r.Schema == nil || !strings.Contains(r.Messages[0].Content, "Today is ") {
+	if r.Tier != llm.Routine || r.Schema == nil || !strings.Contains(r.Messages[0].Content, "from and to \"2026-11-24\"") {
 		t.Fatalf("planning request %+v", r)
 	}
 	asked := r.Messages[1].Content
@@ -874,7 +874,7 @@ func TestReplyPlansTheSearchFromTheQuestionAndTheLastExchangesMasked(t *testing.
 	kolkata := zone(t, "Asia/Kolkata")
 	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, kolkata), time.Date(2026, 11, 25, 0, 0, 0, 0, kolkata).Add(-time.Nanosecond)
 	if planned.Query != "tejashree recent messages" || !slices.Equal(planned.People, []string{"Tejashree"}) || !slices.Equal(planned.Groups, []string{"College"}) ||
-		!planned.Newest || !planned.From.Equal(from) || !planned.To.Equal(to) || recalled != "tejashree recent messages" {
+		!planned.Newest || !planned.From.Equal(from) || !planned.To.Equal(to) || recalled != "" {
 		t.Fatalf("plan %+v, recall %q", planned, recalled)
 	}
 }
@@ -1113,5 +1113,28 @@ func TestReplyMasksFactsForACloudModelAndRestoresThemInTheAnswer(t *testing.T) {
 	reply(t, newChat(t, Options{LLM: local, Facts: func(context.Context) ([]string, error) { return []string{"Friend Suhani's number is 9876543210"}, nil }}), "hi")
 	if !strings.Contains(local.Requests()[0].Messages[0].Content, "9876543210") {
 		t.Fatal("a local model got a masked fact")
+	}
+}
+
+func TestReplyLeavesOldAnswersOutOfAQuestionAboutTheChats(t *testing.T) {
+	for _, c := range []struct {
+		plan   string
+		recall bool
+	}{
+		{searchPlan, false},
+		{`{"search":false,"query":"","people":[],"groups":[],"newest":false,"from":"","to":""}`, true},
+	} {
+		stub := llm.NewStub(llm.StubOptions{Reply: planning(c.plan, "ok")})
+		recalled := false
+		reply(t, newChat(t, Options{
+			LLM: stub, Excerpts: found(),
+			Recall: func(context.Context, string, []int64, time.Time) ([]memory.Exchange, error) {
+				recalled = true
+				return []memory.Exchange{{ID: 9, Question: "old", Answer: "You wrote to Sam: *see you soon*", At: now.Add(-48 * time.Hour)}}, nil
+			},
+		}), "koi bhi message bata de")
+		if recalled != c.recall {
+			t.Errorf("plan %s: recalled %v, want %v", c.plan, recalled, c.recall)
+		}
 	}
 }
