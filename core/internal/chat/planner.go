@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,16 +35,20 @@ const (
 - people: the names of the people the message is about, spelled exactly as they wrote them (same alphabet, never translated or transliterated), with words of address or respect left out. Empty if it names nobody.
 - groups: the names of any group chats it mentions, spelled as they wrote them. Empty if none.
 - newest: true only if it asks for the most recent, latest or new messages, without a topic and without saying when ("what did she say recently", "latest from Sam"); false when it asks about something in particular, even with "recently".
-- from and to: the first and last day (YYYY-MM-DD) the messages it asks about were sent, only if the message says when (today, yesterday, last week, in March); otherwise empty strings.
+- from and to: the first and last day (YYYY-MM-DD) the messages it asks about were sent, whenever the message says when in any words or language: a day (today, kal, parso, "3 din pehle"), a week (this week, last week, "pichle hafte"), a month ("june mai", "in March", last month) or a date. A month covers its first to its last day; use the calendar below for the year. Empty strings only when it does not say when.
 - web: true if a good answer needs facts from the internet that change or that nobody should guess: a shop, restaurant, product, price or place to buy, order, eat or go to, news, scores, releases, schedules, weather; false for their chats, general knowledge, greetings, writing, maths or the assistant itself.
 
-Examples, if today were Wednesday 25 November 2026:
+Examples, with the dates they would have today:
 "what did Priya say about the trip?" → search true, query "Priya trip", people ["Priya"], newest false, no dates.
-"aur usne kal kya bola?" after a question about Rahul → search true, query "Rahul kya bola", people ["Rahul"], newest false, from and to "2026-11-24".
+"aur usne kal kya bola?" after a question about Rahul → search true, query "Rahul kya bola", people ["Rahul"], newest false, from and to "{yesterday}".
 "any new messages in Office Team?" → search true, query "new messages Office Team", groups ["Office Team"], newest true.
 "¿qué dijo mamá sobre la cena?" → search true, query "mamá cena", people ["mamá"], newest false.
 "Sam ne recently rent ke baare mein kya bola?" → search true, query "Sam rent", people ["Sam"], newest false.
-"Was hat Lena gestern geschrieben?" → search true, query "Lena geschrieben", people ["Lena"], newest false, from and to "2026-11-24".
+"Was hat Lena gestern geschrieben?" → search true, query "Lena geschrieben", people ["Lena"], newest false, from and to "{yesterday}".
+"Nisha ke saath april mein kya plan hua tha?" → search true, query "Nisha plan", people ["Nisha"], newest false, from "{april}-01", to "{april}-30".
+"4 din pehle Kabir ne kaunsa video bheja?" → search true, query "Kabir video", people ["Kabir"], newest false, from and to "{fourDaysAgo}".
+"what did the Flat Mates group decide last week?" → search true, query "Flat Mates decide", groups ["Flat Mates"], newest false, from "{lastMonday}", to "{lastSunday}".
+"did I wish Dev on his birthday in December?" → search true, query "Dev birthday", people ["Dev"], newest false, from "{december}-01", to "{december}-31".
 "thanks!" or "what is 15% of 80?" → search false, query "", no names, web false.
 "hsr mein 150 ke andar dal makhani kahan se mangau" or "iphone 17 ka price kya hai" → search false, web true.
 (Every example not marked web true has web false.)`
@@ -66,8 +72,8 @@ type plan struct {
 // whether the answer needs the web.
 func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, now time.Time) (search.Plan, bool, bool, error) {
 	var b strings.Builder
-	b.WriteString(plannerInstructs)
-	b.WriteString("\n\nToday is " + now.In(c.o.Zone).Format("Monday 2 January 2006") + " (" + c.o.Zone.String() + ").")
+	b.WriteString(examples(now.In(c.o.Zone)))
+	b.WriteString("\n\n" + calendar(now.In(c.o.Zone)))
 	var earlier strings.Builder
 	for _, e := range history[max(0, len(history)-planExchanges):] {
 		earlier.WriteString("Them (" + memory.HowLongAgo(now.Sub(e.At).Milliseconds()) + "): " + quote(e.Question) + "\nYou: " + quote(e.Answer) + "\n")
@@ -139,4 +145,50 @@ func quote(s string) string {
 		return string(r[:planQuoteLength]) + "…"
 	}
 	return s
+}
+
+// calendar gives the planner today's date and the days that words for time stand for, worked out
+// here, since a small model gets week and month arithmetic wrong.
+func calendar(today time.Time) string {
+	day := func(t time.Time) string { return t.Format("2006-01-02") }
+	monday := today.AddDate(0, 0, -(int(today.Weekday())+6)%7)
+	first := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, today.Location())
+	lastMonth := first.AddDate(0, -1, 0)
+	months := today.Month().String() + " is in " + strconv.Itoa(today.Year())
+	if today.Month() > time.January {
+		months = "January to " + today.Month().String() + " are in " + strconv.Itoa(today.Year())
+	}
+	switch next := today.Month() + 1; {
+	case next == time.December:
+		months += ", December is in " + strconv.Itoa(today.Year()-1)
+	case next < time.December:
+		months += ", " + next.String() + " to December are in " + strconv.Itoa(today.Year()-1)
+	}
+	return "Calendar: today is " + today.Format("Monday 2 January 2006") + " (" + today.Location().String() + "), " + day(today) +
+		". Yesterday " + day(today.AddDate(0, 0, -1)) + ", the day before " + day(today.AddDate(0, 0, -2)) +
+		". This week " + day(monday) + " to " + day(today) + "; last week " + day(monday.AddDate(0, 0, -7)) + " to " + day(monday.AddDate(0, 0, -1)) +
+		". This month " + day(first) + " to " + day(today) + "; last month " + day(lastMonth) + " to " + day(first.AddDate(0, 0, -1)) +
+		". A month named without a year is its latest one: " + months + "."
+}
+
+// examples is the planner's instructions with the dates in its examples worked out for today, so
+// the model never copies a date that was right only on another day.
+func examples(today time.Time) string {
+	day := func(t time.Time) string { return t.Format("2006-01-02") }
+	month := func(m time.Month) string {
+		year := today.Year()
+		if m > today.Month() {
+			year--
+		}
+		return strconv.Itoa(year) + "-" + fmt.Sprintf("%02d", int(m))
+	}
+	monday := today.AddDate(0, 0, -(int(today.Weekday())+6)%7)
+	return strings.NewReplacer(
+		"{yesterday}", day(today.AddDate(0, 0, -1)),
+		"{fourDaysAgo}", day(today.AddDate(0, 0, -4)),
+		"{lastMonday}", day(monday.AddDate(0, 0, -7)),
+		"{lastSunday}", day(monday.AddDate(0, 0, -1)),
+		"{april}", month(time.April),
+		"{december}", month(time.December),
+	).Replace(plannerInstructs)
 }

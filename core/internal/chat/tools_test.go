@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -390,5 +391,33 @@ func TestAQuestionThatNeedsTheWebSearchesFirstAndRecallsNothing(t *testing.T) {
 	reply(t, c, "hsr mein 150 ke andar dal makhani kahan se mangau")
 	if len(answers) != 2 || answers[0].ToolChoice != "web_search" || answers[1].ToolChoice != "" || recalled {
 		t.Fatalf("%d answer requests, choices %q %q, recalled %v", len(answers), answers[0].ToolChoice, answers[len(answers)-1].ToolChoice, recalled)
+	}
+}
+
+func TestReplyOffersOnlyTheChatToolsForAQuestionAboutTheChats(t *testing.T) {
+	run := func(context.Context, json.RawMessage) (string, error) { return "", nil }
+	registry, err := agent.NewRegistry(
+		agent.Tool{Name: "world_clock", Description: "Tells the time.", Parameters: json.RawMessage(`{"type":"object"}`), Run: run},
+		agent.Tool{Name: "set_reminder", Description: "Sets a reminder.", Parameters: json.RawMessage(`{"type":"object"}`), Run: run, Chats: true},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		plan string
+		want []string
+	}{
+		{searchPlan, []string{"set_reminder"}},
+		{`{"search":false,"query":"","people":[],"groups":[],"newest":false,"from":"","to":""}`, []string{"world_clock", "set_reminder"}},
+	} {
+		stub := llm.NewStub(llm.StubOptions{Reply: planning(c.plan, "ok")})
+		reply(t, newChat(t, Options{LLM: stub, Tools: registry, Excerpts: found()}), "kal Sam ne kya bola?")
+		var got []string
+		for _, s := range answers(stub.Requests())[0].Tools {
+			got = append(got, s.Name)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("plan %s offered %v, want %v", c.plan, got, c.want)
+		}
 	}
 }
