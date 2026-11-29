@@ -450,7 +450,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   could not be heard. Search, tagging and summaries share one rule for a readable message,
   `search.Readable`, under which a voice note with a transcript counts and reads "(voice note) …".
 - **Web search.** `web_search` asks SearXNG's JSON API (`WEB_SEARCH_URL`; empty turns the tool
-  off) for up to 6 results, each link once, http and https only, titles and snippets put on one
+  off) for up to 5 results, each link once, http and https only, titles and snippets put on one
   line and clipped. Before a query leaves, the restored query is run through masking: if anything
   would be masked (a phone number, email, address or code), the tool refuses and tells the model
   to search without it. A search no engine answered, or SearXNG being down, is told to the model
@@ -463,7 +463,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   percentage, number of three digits or more and name (bold, or a run of Capitalised Words) must be
   in the evidence or DJ's words; failures go to one small rewrite request, and what still fails is
   dropped line by line (decision 100); the fix stays quiet and in Latin letters, and
-  `web_search` runs at most twice per message (`Tool.MaxCalls`, decision 101). SearXNG needs no account or key; its settings
+  `web_search` runs once per message (`Tool.MaxCalls`, decisions 101, 109), and a tool-using question's later requests may grow to 1.5 times `GROQ_CONTEXT_TOKENS`. SearXNG needs no account or key; its settings
   (`services/searxng/settings.yml`) list the engines, Google, DuckDuckGo and Yahoo (decisions 95,
   98). On a Mac it runs outside Docker as a login item and core reaches it through
   `host.docker.internal` (decision 96).
