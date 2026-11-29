@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	citation      = regexp.MustCompile(`[ \t]*[\[【](\d{1,3}(?:\s*,\s*\d{1,3})*)(?:†[^\]】]*)?[\]】]`)
-	spaceBeforeIt = regexp.MustCompile(`[ \t]+([.,;:!?)])`)
+	citation      = regexp.MustCompile(`[ \t\x{00a0}\x{202f}]*[\[【](\d{1,3}(?:\s*,\s*\d{1,3})*)(?:†[^\]】]*)?[\]】]`)
+	spaceBeforeIt = regexp.MustCompile(`[ \t\x{00a0}\x{202f}]+([.,;:!?)])`)
+	doubleSpace   = regexp.MustCompile(`[ \t\x{00a0}\x{202f}]{2,}`)
 	// roundCitation is a number list in round brackets at the end of a sentence or line, which the
 	// model sometimes writes instead of square ones; mid-sentence, "(2)" is left alone.
 	roundCitation = regexp.MustCompile(`[ \t\x{202f}]*\((\d{1,3}(?:[\s\x{202f}]*,[\s\x{202f}]*\d{1,3})*)\)([.!?]?)(\s*(?:\n|$))`)
@@ -58,7 +59,7 @@ func cite(text string, sources []string, shown []agent.Shown) (string, []string)
 		return g[2] + g[3]
 	})
 	if out != text {
-		out = spaceBeforeIt.ReplaceAllString(out, "$1")
+		out = doubleSpace.ReplaceAllString(spaceBeforeIt.ReplaceAllString(out, "$1"), " ")
 	}
 	var links, sites []string
 	for _, n := range cited {
