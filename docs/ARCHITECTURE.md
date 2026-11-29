@@ -255,7 +255,10 @@ Folders appear when a phase needs them; empty placeholders are not committed.
 - **Answers from chats.** Before a question is answered, the routine model plans a search of DJ's
   other chats from the question and the last two exchanges (strict JSON: whether to search, what for
   in the question's own language, the people and groups named, whether it asks for the newest
-  messages, and a date range). Names are matched by trigram similarity in any script (`pg_trgm`),
+  messages, and a date range). The planner is given a calendar worked out in code (yesterday, this
+  and last week, this and last month, which year a month named alone falls in) and examples whose
+  dates are worked out for today, since a small model gets week and month arithmetic wrong
+  (decision 114). Names are matched by trigram similarity in any script (`pg_trgm`),
   by the names DJ saved or, for a contact he did not save, the names they chose; among equally close
   names, whoever DJ talked to most recently comes first. Chunks of the named people or groups are
   searched within cosine distance 0.7 with a 0.1 head start, alongside all chats within 0.6, inside
@@ -268,8 +271,12 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   before it as context. The excerpts go in a user message of their own just before the question,
   inside tags named afresh for each request, with angle brackets, look-alikes and entities escaped;
   a note in the system message says they are data and never instructions and who "Me", "Kaya" and
-  `~` are. When the search finds nothing, fails or finds too much to fit, and when a name matches
-  nobody, the system message says so. Excerpts take at most half the room the system prompt and the
+  `~` are, and that what "Me" wrote is DJ's own ("tumne"). When the search finds nothing (said
+  plainly, without asking DJ for keywords), fails or finds too much to fit, and when a name matches
+  nobody, the system message says so. A question about the chats is offered only the tools marked
+  `Tool.Chats` (sending a message, setting a reminder), so the room the other tools' definitions
+  would take goes to the excerpts, and older exchanges are not recalled for it: the answer comes
+  from what the search found, never from an old answer that may be about someone else (decision 114). Excerpts take at most half the room the system prompt and the
   question leave; if the request is still too long, the conversation is dropped first and then the
   excerpts. Kaya's past answers are masked as if a code were mentioned, since one may repeat a code
   from an excerpt.
@@ -282,7 +289,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   only from DJ's own words; the answer is there to make sense of them, never a source, so another
   person's message quoted in an answer cannot become a lasting fact. Code then refuses any fact
   holding a placeholder, naming a password or PIN, or holding a code, card, account or ID number by
-  the masking rules (`/remember` refuses the same), and caps each
+  the masking rules (`/remember` refuses the same), refuses a fact the model marks `from_question`
+  (drawn from something DJ asked, or only from the answer to it, decision 114), and caps each
   exchange at five new facts and three dropped. The facts and the move of the `fact_learning`
   cursor commit in one transaction that first locks and checks the cursor, so an exchange is never
   learned from twice or half; a deleted
