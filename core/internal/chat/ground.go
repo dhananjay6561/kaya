@@ -22,9 +22,9 @@ var (
 // ungrounded lists the prices, numbers and names in an answer that nothing in the
 // evidence (what tools showed the model, and what DJ wrote) contains: a price with ₹ or Rs, a
 // percentage or any number of three digits or more must appear in it, written with or without
-// commas, and a bold name of two words or more needs at least half its words of three letters or
+// commas, and a bold name of two words or more needs every one of its words of three letters or
 // more in it (one bold word is usually a label, such as "Tip:"), and so does a run of two or more
-// Capitalised Words. Amounts in lakh, crore or k are left alone, since the model may have
+// Capitalised Words: "Kashmir House" is not grounded by results that only say "house". Amounts in lakh, crore or k are left alone, since the model may have
 // converted them.
 func ungrounded(answer string, evidence []string) []string {
 	hay := plain(strings.Join(evidence, "\n"))
@@ -87,7 +87,7 @@ func ungrounded(answer string, evidence []string) []string {
 				found++
 			}
 		}
-		if found*2 < len(long) {
+		if found < len(long) {
 			add(name)
 		}
 	}

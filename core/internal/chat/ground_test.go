@@ -70,3 +70,10 @@ func TestAnUncitedAnswerGetsTheLinkOfTheSiteItNames(t *testing.T) {
 		t.Fatalf("an answer naming no site got %q", link)
 	}
 }
+
+func TestANameNeedsEveryWordInTheResults(t *testing.T) {
+	shown := []string{"Biryani House HSR\nMakhani Darbar ₹100 for one"}
+	if got := ungrounded("Jaise Kashmir House ya Makhani Darbar.", shown); len(got) != 1 || got[0] != "Kashmir House" {
+		t.Fatalf("got %q", got)
+	}
+}
