@@ -53,6 +53,7 @@ func SendMessage(chats ChatFinder, db *store.DB) agent.Tool {
 			"additionalProperties": false
 		}`),
 		Outward:  true,
+		Chats:    true,
 		Grounded: []string{"to"},
 		Propose: func(ctx context.Context, raw json.RawMessage) (actions.Proposal, error) {
 			var args struct {

@@ -796,3 +796,25 @@ func TestOldConversationGivesWayToToolResults(t *testing.T) {
 		t.Fatalf("the result had no room: %q", got)
 	}
 }
+
+func TestOnlyKeepsTheChosenToolsInTheirOrder(t *testing.T) {
+	run := func(context.Context, json.RawMessage) (string, error) { return "", nil }
+	tool := func(name string, chats bool) Tool {
+		return Tool{Name: name, Description: "Does " + name + ".", Parameters: json.RawMessage(`{"type":"object"}`), Run: run, Chats: chats}
+	}
+	r, err := NewRegistry(tool("clock", false), tool("remind", true), tool("search", false), tool("note", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := r.Only(func(t Tool) bool { return t.Chats })
+	specs := only.Specs()
+	if len(specs) != 2 || specs[0].Name != "remind" || specs[1].Name != "note" || only.Tokens(func(s string) int { return len(s) }) >= r.Tokens(func(s string) int { return len(s) }) {
+		t.Fatalf("kept %+v", specs)
+	}
+	if r.Only(func(Tool) bool { return false }) != nil {
+		t.Fatal("keeping nothing gave a registry")
+	}
+	if len(r.Specs()) != 4 {
+		t.Fatal("Only changed the registry it was made from")
+	}
+}
