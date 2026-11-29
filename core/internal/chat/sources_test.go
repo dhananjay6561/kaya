@@ -39,3 +39,10 @@ func TestAComparisonGetsALinkFromEachSite(t *testing.T) {
 		t.Fatalf("links %q", links)
 	}
 }
+
+func TestNoSpaceIsLeftWhereACitationWas(t *testing.T) {
+	got, _ := cite("15\u2011min delivery\u202f[1]. Marwari Basa ₹150 tak\u202f【2】; aur  pack [1] – fee dekh lena.", []string{"https://a.example/", "https://b.example/"}, nil)
+	if want := "15\u2011min delivery. Marwari Basa ₹150 tak; aur pack – fee dekh lena."; got != want {
+		t.Fatalf("got %q", got)
+	}
+}
