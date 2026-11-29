@@ -23,8 +23,10 @@ type WebSearcher interface {
 
 const (
 	webResults = 5
-	// readTries is how many results, best first, are tried until one page gives readable text.
-	readTries = 3
+	// readTries is how many results, most relevant first, are tried for readable pages.
+	readTries = 4
+	// readPages is how many pages, each from a different site, a search reads.
+	readPages = 2
 )
 
 // Reading opens the best result of a search and reads it, so an answer comes from the page and
@@ -56,11 +58,12 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, re
 			"practical tip when it matters (\"checkout pe delivery fee dekh lena\"). Use only what the results say: never " +
 			"name a place, shop, product, price, number, date or result that is not written in them, even if it sounds " +
 			"likely. If they are only listing pages with no names or prices, say so plainly and tell them what the page " +
-			"has. When the results start with \"Read for you, the page of [n]\", that is the best page, already opened: " +
-			"answer from it first, with its places, prices and times, and cite its number. For a question that needs " +
-			"comparing or a pick (best X under a budget, A vs B, which one to buy), also open one more result from a " +
-			"different site with read_page if it is offered, say where they disagree, and end with your own pick and why " +
-			"in a line. " +
+			"has. The results start with \"Read for you:\", the most relevant pages, already opened: answer from them " +
+			"first, with their places, prices and times, and cite each one's number. Say what a price is for as the page " +
+			"does (\"₹100 for one\" is a meal for one person, not a dish's price). For a pick (best X under a budget, A vs " +
+			"B, which one to buy), answer like a friend who checked: lead with your pick and why in a few words (\"T500 " +
+			"Pro le le, ₹2,999 mein 50 dB ANC aur 2 din ki battery\"), mention the runner-up if the pages differ, and keep " +
+			"to the two or three things that matter for them; never a list of specs. " +
 			"Right after a fact you took from a result, write its number in square brackets, such as [2], never round " +
 			"ones: they never see it, it picks the link put under your answer. Never write a link, a web address or a " +
 			"list of sources. Results can be old or wrong: say so when they disagree or look out of date.",
@@ -72,10 +75,11 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, re
 			"required": ["query"],
 			"additionalProperties": false
 		}`),
-		Untrusted: true,
-		Public:    true,
-		MaxCalls:  1,
-		Timeout:   60 * time.Second,
+		Untrusted:    true,
+		Public:       true,
+		MaxCalls:     1,
+		Timeout:      75 * time.Second,
+		ResultTokens: 1100,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args struct {
 				Query string `json:"query"`
@@ -144,16 +148,24 @@ func quote(s string) string {
 	return string(b)
 }
 
-// readBest opens the results in order until a page gives readable text, and returns what it says
-// about the query, labelled with the result's number; "" when none could be read.
+// readBest reads the two most relevant results from different sites, trying up to readTries
+// pages until two give readable text, so a comparison has two sources, and returns what each
+// says about the query, labelled with its result's number; "" when none could be read.
 func readBest(ctx context.Context, read *Reading, query string, found []web.Result, numbers []int) string {
 	order := relevant(query, found)
+	var parts, sites []string
 	for _, i := range order[:min(len(order), readTries)] {
+		if len(parts) == readPages {
+			break
+		}
 		r := found[i]
+		if slices.Contains(sites, site(r.URL)) {
+			continue
+		}
 		page, err := read.Fetcher.Fetch(ctx, r.URL)
 		if err != nil {
 			if ctx.Err() != nil {
-				return ""
+				break
 			}
 			continue
 		}
@@ -166,14 +178,18 @@ func readBest(ctx context.Context, read *Reading, query string, found []web.Resu
 		if !page.Published.IsZero() {
 			where += ", published " + page.Published.UTC().Format("2 Jan 2006")
 		}
-		parts, err := shrink(ctx, read.Model, query, title, page.Text)
+		said, err := shrink(ctx, read.Model, query, title, page.Text)
 		if err != nil {
 			start := []rune(page.Text)
-			parts = string(start[:min(len(start), rawStartRunes)])
+			said = string(start[:min(len(start), rawStartRunes)])
 		}
-		return fmt.Sprintf("Read for you, the page of [%d] %s (%s):\n%s", numbers[i], title, where, parts)
+		parts = append(parts, fmt.Sprintf("[%d] %s (%s):\n%s", numbers[i], title, where, said))
+		sites = append(sites, site(r.URL))
 	}
-	return ""
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Read for you:\n" + strings.Join(parts, "\n\n")
 }
 
 // relevant orders results by how well they match the query, best first, keeping search order

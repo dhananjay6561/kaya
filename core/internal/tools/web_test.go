@@ -124,7 +124,7 @@ func TestWebSearchReadsTheBestPageItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(got, "Read for you, the page of [2] Dal Makhani Restaurants in HSR (zomato.com):\nMakhani Darbar: ₹100 for one, 15-20 min\n\nOther results:\n[1] Dal makhani near you - Swiggy") {
+	if !strings.HasPrefix(got, "Read for you:\n[2] Dal Makhani Restaurants in HSR (zomato.com):\nMakhani Darbar: ₹100 for one, 15-20 min\n\nOther results:\n[1] Dal makhani near you - Swiggy") {
 		t.Fatalf("got %q", got)
 	}
 	none := &Reading{Fetcher: pages{}, Model: read.Model}
@@ -153,5 +153,31 @@ func TestWordsEveryResultSharesCountForLittle(t *testing.T) {
 	}
 	if got := relevant("dal makhani delivery HSR Layout price under 150", found); got[0] != 2 {
 		t.Fatalf("order %v", got)
+	}
+}
+
+func TestWebSearchReadsTwoSites(t *testing.T) {
+	s := &searcher{results: []web.Result{
+		{Title: "Best earbuds under 3000 - Geekman", URL: "https://geekman.example/earbuds-3000", Snippet: "best earbuds under 3000"},
+		{Title: "Earbuds under 3000 part 2 - Geekman", URL: "https://geekman.example/earbuds-3000-2", Snippet: "best earbuds under 3000"},
+		{Title: "Best earbuds under 3000 - Smartprix", URL: "https://smartprix.example/earbuds", Snippet: "best earbuds under 3000"},
+	}}
+	read := &Reading{
+		Fetcher: pages{
+			"https://geekman.example/earbuds-3000":   {Title: "Geekman", Text: "Realme Buds T500 Pro ₹2,999"},
+			"https://geekman.example/earbuds-3000-2": {Title: "Geekman 2", Text: "CMF Buds 2 ₹2,799"},
+			"https://smartprix.example/earbuds":      {Title: "Smartprix", Text: "OnePlus Nord Buds 3 Pro ₹3,099"},
+		},
+		Model: llm.NewStub(llm.StubOptions{Reply: func(r llm.Request) string {
+			c := r.Messages[1].Content
+			return c[strings.LastIndex(c, "\n")+1:]
+		}}),
+	}
+	got, err := WebSearch(s, private, time.UTC, read).Run(context.Background(), []byte(`{"query":"best earbuds under 3000"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "Realme Buds T500 Pro ₹2,999") || !strings.Contains(got, "OnePlus Nord Buds 3 Pro ₹3,099") || strings.Contains(got, "CMF Buds 2 ₹2,799") {
+		t.Fatalf("got %q", got)
 	}
 }
