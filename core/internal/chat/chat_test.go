@@ -23,6 +23,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/masking"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/search"
+	"github.com/dhananjay6561/kaya/core/internal/style"
 )
 
 var (
@@ -392,6 +393,34 @@ func TestReplySendsALongAnswerAsAFewMessages(t *testing.T) {
 	want := Answer{Text: first + "\n\n" + tips + "\n\n" + offer, Parts: []string{first, tips + "\n\n" + offer}, Remember: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestReplyWritesInTheOwnersStyle(t *testing.T) {
+	var owner []string
+	for range 60 {
+		owner = append(owner, "haan kal aata hu")
+	}
+	typing := style.Measure(owner, []string{"kal interview hai, kya padhu"})
+	stub := llm.NewStub(llm.StubOptions{ContextTokens: 4000, Reply: func(llm.Request) string { return "Set a tiny cue—like **shoes** by the door." }})
+	got := reply(t, newChat(t, Options{LLM: stub, Style: func(context.Context) (style.Profile, error) { return typing, nil }}), "running kaise shuru karu")
+	if got.Text != "Set a tiny cue, like shoes by the door." {
+		t.Fatalf("got %q", got.Text)
+	}
+	system := stub.Requests()[0].Messages[0].Content
+	if !strings.Contains(system, "How they type, measured from their last 60 messages") || !strings.Contains(system, "«kal interview hai, kya padhu»") {
+		t.Fatalf("the system message lacks their style: %q", system)
+	}
+
+	small := llm.NewStub(llm.StubOptions{ContextTokens: 2000, Reply: func(llm.Request) string { return "ok" }})
+	reply(t, newChat(t, Options{LLM: small, Style: func(context.Context) (style.Profile, error) { return typing, nil }}), "x")
+	if system := small.Requests()[0].Messages[0].Content; !strings.Contains(system, "How they type") || strings.Contains(system, "«") {
+		t.Fatal("at a small budget only the numbers go along, never the samples")
+	}
+
+	failing := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return "a — b" }})
+	if got := reply(t, newChat(t, Options{LLM: failing, Style: func(context.Context) (style.Profile, error) { return style.Profile{}, errors.New("db away") }}), "x"); got.Text != "a — b" {
+		t.Fatalf("without a profile the answer is left as it is: %q", got.Text)
 	}
 }
 
