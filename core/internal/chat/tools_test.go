@@ -394,6 +394,29 @@ func TestAQuestionThatNeedsTheWebSearchesFirstAndRecallsNothing(t *testing.T) {
 	}
 }
 
+func TestAnAnswerThatSkippedTheForcedSearchSaysSo(t *testing.T) {
+	r, err := agent.NewRegistry(agent.Tool{
+		Name: "web_search", Description: "Searches.", Parameters: json.RawMessage(`{"type":"object"}`),
+		Run: func(context.Context, json.RawMessage) (string, error) { return "[1] a page", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &scripted{responses: func(req llm.Request) (llm.Completion, error) {
+		if req.Schema != nil {
+			return llm.Completion{Text: `{"search":false,"query":"","people":[],"groups":[],"newest":false,"from":"","to":"","web":true}`, FinishReason: llm.FinishStop}, nil
+		}
+		if req.ToolChoice != "" {
+			return llm.Completion{}, &llm.Error{Provider: "fake", Code: llm.BadToolCall}
+		}
+		return llm.Completion{Text: "Go basics, Postgres indexes, ek CRUD app.", FinishReason: llm.FinishStop}, nil
+	}}
+	c := newChat(t, Options{LLM: model, Tools: r, Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil }})
+	if got := reply(t, c, "kal interview hai kaise prepare karu"); got.Text != "Go basics, Postgres indexes, ek CRUD app.\n\n"+unchecked {
+		t.Fatalf("got %q", got.Text)
+	}
+}
+
 func TestReplyOffersOnlyTheChatToolsForAQuestionAboutTheChats(t *testing.T) {
 	run := func(context.Context, json.RawMessage) (string, error) { return "", nil }
 	registry, err := agent.NewRegistry(
