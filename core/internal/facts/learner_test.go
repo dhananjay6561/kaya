@@ -186,6 +186,13 @@ func TestLearnerRefusesAFactDrawnFromAQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, r.texts(), []string{"learned: Has a cat"})
+
+	r.ask("March mai maine Ritu ko bday wish kiya tha?", "Haan, 14 March ko.")
+	m = (&model{locality: llm.Local}).script(`{"facts":[{"text":"Wished Ritu a birthday in March","replaces":0,"from_question":false}],"forget":[]}`)
+	if _, err := r.step(r.learner(m, nil)); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.texts(), []string{"learned: Has a cat"})
 }
 
 func TestLearnerMakesRoomByDroppingTheStalestLearnedFact(t *testing.T) {
@@ -386,3 +393,18 @@ func TestLearnerRunsInTheBackgroundUntilStopped(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestAOneQuestionMessageStatesNothing(t *testing.T) {
+	for message, want := range map[string]bool{
+		"March mai maine Ritu ko bday wish kiya tha?": true,
+		"did I call Sam in May??":                     true,
+		"I moved to Pune. any good cafes?":            false,
+		"main Keploy mein DevRel hoon":                false,
+		"yaad rakhna meri behen Priya hai":            false,
+		"kya?\nhaan main Pune mein hoon":              false,
+	} {
+		if got := asksOnly(message); got != want {
+			t.Errorf("asksOnly(%q) = %v, want %v", message, got, want)
+		}
+	}
+}
