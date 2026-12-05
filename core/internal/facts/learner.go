@@ -448,7 +448,7 @@ func (l *Learner) apply(ctx context.Context, e exchange, out learned) error {
 		}
 		for i, f := range out.Facts {
 			body, ok := acceptable(f.Text)
-			if !ok || f.FromQuestion || i >= maxNewPerExchange {
+			if !ok || f.FromQuestion || asksOnly(e.question) || i >= maxNewPerExchange {
 				refused++
 				continue
 			}
@@ -493,3 +493,10 @@ func (l *Learner) apply(ctx context.Context, e exchange, out learned) error {
 	return err
 }
 
+// asksOnly says whether a message is one question and nothing else, ending in a question mark with
+// no sentence before it, so it states nothing to learn, whatever the model makes of it.
+func asksOnly(message string) bool {
+	m := strings.TrimSpace(message)
+	body, ok := strings.CutSuffix(m, "?")
+	return ok && !strings.ContainsAny(strings.TrimRight(body, "?"), ".!?\n")
+}
