@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/dhananjay6561/kaya/kit/store"
 	"io"
 	"log/slog"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/search"
+	"github.com/dhananjay6561/kaya/core/internal/style"
 	"github.com/dhananjay6561/kaya/core/internal/tagging"
 	"github.com/dhananjay6561/kaya/core/internal/tools"
 	"github.com/dhananjay6561/kaya/core/internal/web"
@@ -806,6 +808,67 @@ func TestLiveShortBursts(t *testing.T) {
 		}
 		if len(answer.Parts) > 3 || answer.Parts != nil && strings.Join(answer.Parts, "\n\n") != answer.Text {
 			t.Errorf("%q: want at most three messages that add up to the answer", q)
+		}
+	}
+}
+
+// TestLiveOwnerStyle asks a few questions twice with the real Groq, without and with the owner's
+// style read from the database at KAYA_LIVE_DB, and logs both answers and how each is written:
+// KAYA_LIVE_DB=postgres://… go test -tags live -run TestLiveOwnerStyle -v ./internal/chat/
+func TestLiveOwnerStyle(t *testing.T) {
+	key, dsn := os.Getenv("GROQ_API_KEY"), os.Getenv("KAYA_LIVE_DB")
+	if key == "" || dsn == "" {
+		t.Skip("GROQ_API_KEY and KAYA_LIVE_DB are needed")
+	}
+	db, err := store.Open(dsn, store.WithAppName("kaya-live-test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	typing, err := style.Read(bg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("PROFILE %s", typing.Note(true, nil))
+	groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	questions := []string{
+		"kal backend interview hai, kaise prepare karu?",
+		"bhai neend nahi aa rahi, kya karu",
+	}
+	if q := os.Getenv("KAYA_LIVE_QUESTION"); q != "" {
+		questions = strings.Split(q, "|")
+	}
+	for _, q := range questions {
+		for _, styled := range []bool{false, true} {
+			o := Options{
+				LLM: groq, Logger: slog.New(slog.DiscardHandler), Zone: zone(t, "Asia/Kolkata"),
+				DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking,
+			}
+			if styled {
+				o.Style = func(context.Context) (style.Profile, error) { return typing, nil }
+			}
+			chat, err := New(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := chat.Reply(bg, Question{ID: "3EB0LIVE", Text: q, SentAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts := answer.Parts
+			if parts == nil {
+				parts = []string{answer.Text}
+			}
+			got := style.Measure(parts, nil)
+			t.Logf("%q styled=%v: lowercase %.0f%%, capital starts %.0f%%, dashes %d, bold %d, %d message(s)\n%s",
+				q, styled, 100*got.Lowercase, 100*got.CapitalStarts, got.Marks['—']+got.Marks['–'], got.Bold, len(parts), strings.Join(parts, "\n---\n"))
+			if styled && typing.Marks['—'] == 0 && got.Marks['—']+got.Marks['–'] > 0 {
+				t.Errorf("%q: a dash the owner never types got through", q)
+			}
+			time.Sleep(3 * time.Second)
 		}
 	}
 }
