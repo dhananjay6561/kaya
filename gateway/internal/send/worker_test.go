@@ -150,7 +150,10 @@ func (h *harness) newWorker() *Worker {
 	outbox := events.NewOutbox(v)
 	w := NewWorker(h.db, v, outbox, ingest.NewStore(outbox), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.recordRetry, w.recordLast = time.Millisecond, 50*time.Millisecond
-	w.pause = func(context.Context, time.Duration) bool { return true }
+	w.pause = func(_ context.Context, d time.Duration) bool {
+		w.lastAt = w.lastAt.Add(-d)
+		return true
+	}
 	return w
 }
 
@@ -250,8 +253,8 @@ func (h *harness) drain(cli Client) int {
 func TestARequestIsSentOnceStoredAndReported(t *testing.T) {
 	h := newHarness(t)
 	first, second := h.queue("first"), h.queue("second")
-	if steps := h.drain(h.cli); steps != 2 {
-		t.Fatalf("want one step per request, got %d", steps)
+	if steps := h.drain(h.cli); steps != 3 {
+		t.Fatalf("want one step per request and one for the wait before the second, got %d", steps)
 	}
 
 	if got := h.cli.texts(); !slices.Equal(got, []string{"first", "second"}) {
@@ -732,22 +735,59 @@ func TestTheNextMessageToTheSameChatWaitsAMomentLikeTyping(t *testing.T) {
 	var waits []time.Duration
 	h.worker.pause = func(_ context.Context, d time.Duration) bool {
 		waits = append(waits, d)
+		h.worker.lastAt = h.worker.lastAt.Add(-d)
 		return true
 	}
 	h.queue("first")
 	h.queue(strings.Repeat("x", 120))
 	h.drain(h.cli)
-	if len(waits) != 1 || waits[0] <= 2*time.Second || waits[0] > 2400*time.Millisecond {
-		t.Fatalf("waits %v, want one of about 2.4 s before the second message", waits)
+	if len(waits) != 1 || waits[0] <= 1400*time.Millisecond || waits[0] > 2400*time.Millisecond {
+		t.Fatalf("waits %v, want one of up to 2.4 s before the second message", waits)
 	}
 	if got := h.cli.texts(); len(got) != 2 {
 		t.Fatalf("sent %q", got)
 	}
 
-	h.queue("third")
+	third := h.queue("third")
+	h.worker.lastAt = time.Now()
 	h.worker.pause = func(context.Context, time.Duration) bool { return false }
 	if h.worker.Step(context.Background(), h.cli, own) || len(h.cli.texts()) != 2 {
 		t.Fatal("a wait cut short by a stop still sent")
+	}
+	if state, _, _ := h.row(third); state != "pending" {
+		t.Fatalf("after a stop the request is %s, want pending", state)
+	}
+	h.worker.pause = func(_ context.Context, d time.Duration) bool {
+		h.worker.lastAt = h.worker.lastAt.Add(-d)
+		return true
+	}
+	h.drain(h.cli)
+	if got := h.cli.texts(); len(got) != 3 || got[2] != "third" {
+		t.Fatalf("the request was not sent on a later step: %q", got)
+	}
+}
+
+func TestAMessageAfterTheWaitIsCheckedAgainBeforeItGoesOut(t *testing.T) {
+	h := newHarness(t)
+	h.queue("first")
+	h.drain(h.cli)
+	second := h.queue("second")
+	h.worker.pause = func(_ context.Context, d time.Duration) bool {
+		h.worker.lastAt = h.worker.lastAt.Add(-d)
+		return true
+	}
+	if !h.worker.Step(context.Background(), h.cli, own) || len(h.cli.texts()) != 1 {
+		t.Fatal("the step that waited should send nothing and ask for another")
+	}
+	if h.worker.Step(context.Background(), nil, own) {
+		t.Fatal("disconnected after the wait, the request should wait for WhatsApp")
+	}
+	if state, _, _ := h.row(second); state != "pending" || len(h.cli.texts()) != 1 {
+		t.Fatalf("after a disconnect during the wait the request is %s", state)
+	}
+	h.drain(h.cli)
+	if got := h.cli.texts(); len(got) != 2 {
+		t.Fatalf("sent %q", got)
 	}
 }
 
