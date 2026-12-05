@@ -387,13 +387,14 @@ func (s *Searcher) Recall(ctx context.Context, question string, exclude []int64,
 	var all []found
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT e.id, q.id, a.id, q.body, a.body, q.sent_at,
-			       to_tsvector('simple', q.body || ' ' || a.body) @@ websearch_to_tsquery('simple', $3),
-			       ts_rank(to_tsvector('simple', q.body || ' ' || a.body), websearch_to_tsquery('simple', $3))
+			SELECT e.id, q.id, a.id || ans.ids, q.body, ans.body, q.sent_at,
+			       to_tsvector('simple', q.body || ' ' || ans.body) @@ websearch_to_tsquery('simple', $3),
+			       ts_rank(to_tsvector('simple', q.body || ' ' || ans.body), websearch_to_tsquery('simple', $3))
 			FROM exchanges e
 			JOIN messages q ON q.id = e.question_message_id
 			JOIN messages a ON a.chat_id = q.chat_id AND a.wa_id = e.answer_wa_id AND a.from_me
-			WHERE (q.id = ANY($1) OR a.id = ANY($1)) AND NOT q.id = ANY($2)
+			CROSS JOIN LATERAL (SELECT `+memory.AnswerSQL+` AS body, `+memory.AnswerIDsSQL+` AS ids) ans
+			WHERE (q.id = ANY($1) OR a.id = ANY($1) OR ans.ids && $1) AND NOT q.id = ANY($2)
 			  AND q.deleted_at IS NULL AND a.deleted_at IS NULL AND q.body IS NOT NULL AND a.body IS NOT NULL
 			  AND (q.edited_at IS NULL OR q.edited_at <= e.created_at)`,
 			ids, append([]int64{}, exclude...), question)
@@ -402,13 +403,17 @@ func (s *Searcher) Recall(ctx context.Context, question string, exclude []int64,
 		}
 		all, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (found, error) {
 			var f found
-			var exchangeID, a int64
+			var exchangeID int64
+			var answers []int64
 			var rank float32
-			if err := row.Scan(&exchangeID, &f.ID, &a, &f.Question, &f.Answer, &f.At, &f.words, &rank); err != nil {
+			if err := row.Scan(&exchangeID, &f.ID, &answers, &f.Question, &f.Answer, &f.At, &f.words, &rank); err != nil {
 				return f, err
 			}
 			f.Question = text.Trim(f.Question)
-			f.chunk = min(rankOr(chunkRank, f.ID), rankOr(chunkRank, a))
+			f.chunk = rankOr(chunkRank, f.ID)
+			for _, a := range answers {
+				f.chunk = min(f.chunk, rankOr(chunkRank, a))
+			}
 			f.exchange, f.rank = int(exchangeID), float64(rank)
 			return f, nil
 		})

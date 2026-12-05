@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dhananjay6561/kaya/core/internal/llm"
+	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/pause"
 	"github.com/dhananjay6561/kaya/kit/logging"
 	"github.com/dhananjay6561/kaya/kit/store"
@@ -260,7 +261,7 @@ type exchange struct {
 }
 
 const nextSQL = `
-SELECT e.id, q.id, coalesce(q.body, ''), coalesce(a.body, ''), coalesce(q.sent_at, e.created_at),
+SELECT e.id, q.id, coalesce(q.body, ''), ` + memory.AnswerSQL + `, coalesce(q.sent_at, e.created_at),
        q.id IS NOT NULL AND a.id IS NOT NULL AND q.deleted_at IS NULL AND a.deleted_at IS NULL
        AND btrim(coalesce(q.body, '')) <> '' AND (q.edited_at IS NULL OR q.edited_at <= e.created_at)
 FROM exchanges e
