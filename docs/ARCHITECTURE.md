@@ -48,6 +48,8 @@ kaya/
 │       ├── search/         the index (chunks and the indexer that keeps them embedded) and search:
 │       │                   meaning and words fused, filters, recall of older exchanges
 │       ├── facts/          facts about DJ: the store, and the learner that reads each exchange
+│       ├── style/          how DJ types, measured from his own messages, and the marks he never
+│       │                   types taken out of answers
 │       ├── tagging/        tags on new messages and the tasks they give: the tagger and the store
 │       ├── summary/        /summary: today across chats, or one chat found by name
 │       ├── masking/        placeholders for private details before a cloud model
