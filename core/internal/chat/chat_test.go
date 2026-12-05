@@ -389,7 +389,7 @@ func TestReplySendsALongAnswerAsAFewMessages(t *testing.T) {
 	stub := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return answer + "\n\n" + tips + "\n\n" + offer }})
 	got := reply(t, newChat(t, Options{LLM: stub}), "dal makhani kahan se mangau")
 	first := "*Makhani Darbar* wali dal makhani le le, ₹100 mein aa jaati hai aur 20 min mein pahunch jaati hai."
-	want := Answer{Text: first + "\n\n" + tips + "\n\n" + offer, Parts: []string{first, tips, offer}, Remember: true}
+	want := Answer{Text: first + "\n\n" + tips + "\n\n" + offer, Parts: []string{first, tips + "\n\n" + offer}, Remember: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
