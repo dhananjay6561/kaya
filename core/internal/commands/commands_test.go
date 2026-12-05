@@ -56,6 +56,17 @@ func (w *watched) Send(ctx context.Context, m channel.OutgoingMessage, o channel
 	return w.Stub.Send(ctx, m, o)
 }
 
+func (w *watched) SendAll(ctx context.Context, ms []channel.OutgoingMessage, o channel.SendOptions) ([]channel.SentMessage, error) {
+	sent := make([]channel.SentMessage, len(ms))
+	for i, m := range ms {
+		var err error
+		if sent[i], err = w.Send(ctx, m, o); err != nil {
+			return nil, err
+		}
+	}
+	return sent, nil
+}
+
 func (w *watched) sent() []channel.OutgoingMessage { return w.Sent() }
 
 type rig struct {
@@ -379,7 +390,7 @@ func TestDoesNotAskTheModelAgainForAnAnsweredRetry(t *testing.T) {
 	again := channel.ReceiveOptions{ID: "3EB0CHAT"}
 	same(t, r.answers("what is 2+2", again), []string{"answer 1"})
 	_, handled, err := r.ch.Receive(bg, "what is 2+2", again)
-	if err != nil || handled.AnswerID == "" || len(r.ch.sent()) != 1 {
+	if err != nil || len(handled.AnswerIDs) == 0 || len(r.ch.sent()) != 1 {
 		t.Fatalf("the retry reports the answer already sent: %+v %v", handled, err)
 	}
 	if calls != 1 {
@@ -387,14 +398,51 @@ func TestDoesNotAskTheModelAgainForAnAnsweredRetry(t *testing.T) {
 	}
 }
 
+func TestSendsALongAnswerAsItsMessagesInOrderAndRemembersThemAll(t *testing.T) {
+	calls := 0
+	r := newRig(t, rigOptions{chat: func(context.Context, channel.IncomingMessage) (ChatAnswer, error) {
+		calls++
+		return ChatAnswer{Text: "answer\n\ntips\n\noffer", Parts: []string{"answer", "tips", "offer"}, Remember: true}, nil
+	}})
+	again := channel.ReceiveOptions{ID: "3EB0LONG"}
+	_, handled, err := r.ch.Receive(bg, "dal makhani kahan se", again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := r.ch.sent()
+	if len(sent) != 3 || len(handled.AnswerIDs) != 3 {
+		t.Fatalf("sent %+v, handled %+v", sent, handled)
+	}
+	for i, want := range []struct{ key, text, replyTo string }{
+		{"command:3EB0LONG:chat", "answer", "3EB0LONG"},
+		{"command:3EB0LONG:chat:2", "tips", ""},
+		{"command:3EB0LONG:chat:3", "offer", ""},
+	} {
+		if sent[i].IdempotencyKey != want.key || sent[i].Text != want.text || sent[i].ReplyTo != want.replyTo {
+			t.Fatalf("message %d is %+v, want %+v", i, sent[i], want)
+		}
+	}
+	_, retried, err := r.ch.Receive(bg, "dal makhani kahan se", again)
+	if err != nil || !slices.Equal(retried.AnswerIDs, handled.AnswerIDs) || len(r.ch.sent()) != 3 || calls != 1 {
+		t.Fatalf("a retry follows every message already sent: %+v %v, %d calls", retried, err, calls)
+	}
+}
+
+func TestSendsAnAnswerThatAsksToConfirmAsOneMessage(t *testing.T) {
+	r := newRig(t, rigOptions{chat: func(context.Context, channel.IncomingMessage) (ChatAnswer, error) {
+		return ChatAnswer{Text: "Reply yes\n\nnote", Parts: []string{"Reply yes", "note"}, Remember: true, ActionID: "a1"}, nil
+	}})
+	same(t, r.answers("tell rahul", now), []string{"Reply yes\n\nnote"})
+}
+
 func TestReportsTheAnswerSoItIsRemembered(t *testing.T) {
 	r := newRig(t, rigOptions{})
 	_, handled, err := r.ch.Receive(bg, "hello", now)
-	if err != nil || handled.AnswerID == "" {
+	if err != nil || len(handled.AnswerIDs) == 0 {
 		t.Fatalf("got %+v %v", handled, err)
 	}
 	_, handled, err = r.ch.Receive(bg, "/status", now)
-	if err != nil || handled.AnswerID != "" {
+	if err != nil || len(handled.AnswerIDs) != 0 {
 		t.Fatalf("a slash answer is not part of the conversation: %+v %v", handled, err)
 	}
 }
@@ -407,7 +455,7 @@ func TestNeverRemembersACannedReplyEvenWhenRetried(t *testing.T) {
 	}})
 	again := channel.ReceiveOptions{ID: "3EB0CANNED"}
 	_, handled, err := r.ch.Receive(bg, "???", again)
-	if err != nil || handled.AnswerID != "" {
+	if err != nil || len(handled.AnswerIDs) != 0 {
 		t.Fatalf("got %+v %v", handled, err)
 	}
 	if sent := r.ch.sent(); len(sent) != 1 || !strings.HasSuffix(sent[0].IdempotencyKey, ":chat:canned") {

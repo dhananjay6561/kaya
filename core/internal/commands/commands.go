@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/dhananjay6561/kaya/core/internal/channel"
@@ -17,7 +18,9 @@ import (
 // ChatAnswer is the model's reply to a plain message. Remember is false for a canned reply that
 // must not become part of the conversation.
 type ChatAnswer struct {
-	Text     string
+	Text string
+	// Parts are the messages a remembered answer goes out as, in order; nil sends Text as one.
+	Parts    []string
 	Remember bool
 	// ActionID is an action the answer asks DJ to confirm.
 	ActionID string
@@ -203,7 +206,8 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 		if slash != nil {
 			return channel.Handled{}, nil
 		}
-		return channel.Handled{AnswerID: earlier.ID}, nil
+		ids, err := h.rest(ctx, key, earlier.ID)
+		return channel.Handled{AnswerIDs: ids}, err
 	}
 	if slash == nil {
 		cannedEarlier, err := o.Channel.Follow(ctx, canned)
@@ -230,8 +234,19 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 	}
 	// An answer asking DJ to confirm an action must be sent as written, so the action marked as
 	// asked is the one he sees; a different answer queued earlier under the same key fails instead.
-	sent, err := o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: sendKey, ReplyTo: m.ID, Text: produced.Text},
-		channel.SendOptions{TTL: ttl, TextMayChange: produced.ActionID == ""})
+	opts := channel.SendOptions{TTL: ttl, TextMayChange: produced.ActionID == ""}
+	if slash == nil && produced.Remember && produced.ActionID == "" && len(produced.Parts) > 1 {
+		sent, err := o.Channel.SendAll(ctx, parts(sendKey, m.ID, produced.Parts), opts)
+		if err != nil {
+			return channel.Handled{}, err
+		}
+		ids := make([]string, len(sent))
+		for i, s := range sent {
+			ids[i] = s.ID
+		}
+		return channel.Handled{AnswerIDs: ids}, nil
+	}
+	sent, err := o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: sendKey, ReplyTo: m.ID, Text: produced.Text}, opts)
 	if err != nil {
 		return channel.Handled{}, err
 	}
@@ -241,9 +256,40 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 		}
 	}
 	if slash == nil && produced.Remember {
-		return channel.Handled{AnswerID: sent.ID}, nil
+		return channel.Handled{AnswerIDs: []string{sent.ID}}, nil
 	}
 	return channel.Handled{}, nil
+}
+
+// parts are the messages of an answer sent as a few: the first quotes DJ's message under key, as
+// a one-message answer does, and the rest follow under keys of their own.
+func parts(key, replyTo string, texts []string) []channel.OutgoingMessage {
+	out := make([]channel.OutgoingMessage, len(texts))
+	for i, t := range texts {
+		out[i] = channel.OutgoingMessage{IdempotencyKey: partKey(key, i), Text: t}
+	}
+	out[0].ReplyTo = replyTo
+	return out
+}
+
+func partKey(key string, i int) string {
+	if i == 0 {
+		return key
+	}
+	return key + ":" + strconv.Itoa(i+1)
+}
+
+// rest follows the messages after first that an answer was sent as, which were queued with it,
+// and returns them all in order.
+func (h *handler) rest(ctx context.Context, key, first string) ([]string, error) {
+	ids := []string{first}
+	for i := 1; ; i++ {
+		next, err := h.o.Channel.Follow(ctx, partKey(key, i))
+		if err != nil || next == nil {
+			return ids, err
+		}
+		ids = append(ids, next.ID)
+	}
 }
 
 // produce works out the answer. When that fails for a reason of its own, DJ is told once and the
