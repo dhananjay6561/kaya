@@ -38,6 +38,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/pause"
 	"github.com/dhananjay6561/kaya/core/internal/search"
 	"github.com/dhananjay6561/kaya/core/internal/status"
+	"github.com/dhananjay6561/kaya/core/internal/style"
 	"github.com/dhananjay6561/kaya/core/internal/summary"
 	"github.com/dhananjay6561/kaya/core/internal/tagging"
 	"github.com/dhananjay6561/kaya/core/internal/tools"
@@ -246,6 +247,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		DatabaseAway:   databaseAway,
 		NewMaskSession: func() chat.MaskSession { return masking.NewSession() },
 		OwnerName:      func(ctx context.Context) (string, error) { return search.OwnerName(ctx, db) },
+		Style:          style.NewLearner(db).Profile,
 		Tools:          registry,
 		Propose:        actionStore.Propose,
 		ActionTTL:      actionStore.TTL(),
