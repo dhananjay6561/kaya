@@ -707,8 +707,39 @@ func TestLiveWhereToOrder(t *testing.T) {
 	if question == "" {
 		question = "hsr mein 150 ke andar dal makhani kahan se mangau"
 	}
-	ist := zone(t, "Asia/Kolkata")
 	now := time.Now()
+	chat, s, steps, logs := liveWebChat(t, key, base, now)
+	started := time.Now()
+	answer, err := chat.Reply(bg, Question{ID: "3EB0LIVE", Text: question, SentAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range *steps {
+		t.Logf("TOOL %s", step)
+	}
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "planned") || strings.Contains(line, "answered") || strings.Contains(line, "taking them out") || strings.Contains(line, "Devanagari") || strings.Contains(line, "left out") {
+			t.Logf("LOG %s", line)
+		}
+	}
+	t.Logf("ANSWER after %s:\n%s", time.Since(started).Round(time.Second), answer.Text)
+	for i, part := range answer.Parts {
+		t.Logf("MESSAGE %d of %d:\n%s", i+1, len(answer.Parts), part)
+	}
+	if len(s.queries) == 0 {
+		t.Error("it did not search")
+	}
+	if !strings.Contains(answer.Text, "₹") || !strings.Contains(answer.Text, "http") || strings.ContainsAny(answer.Text, "[]【】") {
+		t.Error("want a price, a link and no citation marks")
+	}
+}
+
+// liveWebChat is a Chat wired the way core wires one for a plain question: web search that reads
+// its best page, page reading, grounding, the real Groq and a real SearXNG at base. It returns
+// the searcher, the tool steps and the logs, for the test to read.
+func liveWebChat(t *testing.T, key, base string, now time.Time) (*Chat, *liveSearcher, *[]string, *strings.Builder) {
+	t.Helper()
+	ist := zone(t, "Asia/Kolkata")
 	groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -740,24 +771,41 @@ func TestLiveWhereToOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
-	answer, err := chat.Reply(bg, Question{ID: "3EB0LIVE", Text: question, SentAt: now})
-	if err != nil {
-		t.Fatal(err)
+	return chat, s, &steps, &logs
+}
+
+// TestLiveShortBursts asks questions that want a longer answer through liveWebChat and shows the
+// messages each answer goes out as. KAYA_LIVE_QUESTION replaces the questions.
+func TestLiveShortBursts(t *testing.T) {
+	key := os.Getenv("GROQ_API_KEY")
+	if key == "" {
+		t.Skip("GROQ_API_KEY not set")
 	}
-	for _, step := range steps {
-		t.Logf("TOOL %s", step)
+	base := os.Getenv("KAYA_SEARXNG_URL")
+	if base == "" {
+		base = "http://127.0.0.1:8888"
 	}
-	for _, line := range strings.Split(logs.String(), "\n") {
-		if strings.Contains(line, "planned") || strings.Contains(line, "answered") || strings.Contains(line, "taking them out") || strings.Contains(line, "Devanagari") || strings.Contains(line, "left out") {
-			t.Logf("LOG %s", line)
+	questions := []string{
+		"kal backend ka interview hai, go aur postgres pe. kaise prepare karu aaj raat mein?",
+		"I want to start running in the mornings but I always skip it. How do I actually stick to it?",
+	}
+	if q := os.Getenv("KAYA_LIVE_QUESTION"); q != "" {
+		questions = []string{q}
+	}
+	for _, q := range questions {
+		chat, _, _, _ := liveWebChat(t, key, base, time.Now())
+		answer, err := chat.Reply(bg, Question{ID: "3EB0LIVE", Text: q, SentAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	t.Logf("ANSWER after %s:\n%s", time.Since(started).Round(time.Second), answer.Text)
-	if len(s.queries) == 0 {
-		t.Error("it did not search")
-	}
-	if !strings.Contains(answer.Text, "₹") || !strings.Contains(answer.Text, "http") || strings.ContainsAny(answer.Text, "[]【】") {
-		t.Error("want a price, a link and no citation marks")
+		if answer.Parts == nil {
+			t.Logf("%q -> ONE MESSAGE:\n%s", q, answer.Text)
+		}
+		for i, part := range answer.Parts {
+			t.Logf("%q -> MESSAGE %d of %d:\n%s", q, i+1, len(answer.Parts), part)
+		}
+		if len(answer.Parts) > 3 || answer.Parts != nil && strings.Join(answer.Parts, "\n\n") != answer.Text {
+			t.Errorf("%q: want at most three messages that add up to the answer", q)
+		}
 	}
 }
