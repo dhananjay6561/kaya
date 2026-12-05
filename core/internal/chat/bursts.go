@@ -36,7 +36,7 @@ func Bursts(body, head, tail string) []string {
 	if len(blocks) == 1 {
 		blocks = halve(blocks[0])
 	}
-	if len(blocks) < 2 || utf8.RuneCountInString(whole) < burstFrom {
+	if len(blocks) < 2 || utf8.RuneCountInString(body) < burstFrom {
 		return []string{whole}
 	}
 	parts := []string{blocks[0]}
@@ -104,24 +104,34 @@ func halve(para string) []string {
 	return []string{strings.TrimSpace(string(r[:best])), strings.TrimSpace(string(r[best:]))}
 }
 
-// sentenceEnds says whether a sentence ends right before r[i]: a stop, a space, then a capital,
-// with a word of three letters or more before a full stop, so "Rs. 100", "Dr. Rao" and "e.g. Go"
-// read on.
+// sentenceEnds says whether a sentence ends right before r[i]: a stop and a space, then a capital
+// after ".", "!" or "?" (a danda needs none, Devanagari has no capitals). A full stop counts only
+// after a word of three letters or more that is not a title or short form, so "Rs. 100", "Dr.
+// Rao", "Prof. Iyer" and "e.g. Go" read on.
 func sentenceEnds(r []rune, i int) bool {
-	if i < 2 || i+1 >= len(r) || r[i] != ' ' || !unicode.IsUpper(r[i+1]) {
+	if i < 2 || i+1 >= len(r) || r[i] != ' ' {
 		return false
 	}
 	switch r[i-1] {
-	case '!', '?', '।':
+	case '।':
 		return true
+	case '!', '?':
+		return unicode.IsUpper(r[i+1])
 	case '.':
-		letters := 0
-		for j := i - 2; j >= 0 && unicode.IsLetter(r[j]); j-- {
-			letters++
+		start := i - 1
+		for start > 0 && unicode.IsLetter(r[start-1]) {
+			start--
 		}
-		return letters >= 3
+		word := strings.ToLower(string(r[start : i-1]))
+		return unicode.IsUpper(r[i+1]) && len([]rune(word)) >= 3 && !shortForms[word]
 	}
 	return false
+}
+
+var shortForms = map[string]bool{
+	"mrs": true, "prof": true, "govt": true, "dept": true, "approx": true, "etc": true, "est": true,
+	"inc": true, "ltd": true, "corp": true, "jan": true, "feb": true, "aug": true, "sept": true,
+	"oct": true, "nov": true, "dec": true, "sgt": true, "capt": true, "col": true, "gen": true,
 }
 
 func abs(n int) int {
@@ -132,13 +142,20 @@ func abs(n int) int {
 }
 
 // belongs says whether para must stay in the same message as prev: it follows a colon, carries
-// on a list, or is only a link.
+// on a list prev is part of (an item may run on over more lines), or is only a link.
 func belongs(prev, para string) bool {
 	if strings.HasSuffix(strings.TrimSpace(prev), ":") || bareLink.MatchString(para) {
 		return true
 	}
-	lines := strings.Split(prev, "\n")
-	return listItem.MatchString(para) && listItem.MatchString(strings.TrimSpace(lines[len(lines)-1]))
+	if !listItem.MatchString(para) {
+		return false
+	}
+	for _, line := range strings.Split(prev, "\n") {
+		if listItem.MatchString(strings.TrimSpace(line)) {
+			return true
+		}
+	}
+	return false
 }
 
 func join(parts ...string) string {
