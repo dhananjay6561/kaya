@@ -404,6 +404,20 @@ func TestKeepsTheExchangeAHandlerReports(t *testing.T) {
 	}
 }
 
+func TestKeepsEveryMessageOfAnAnswerSentAsAFew(t *testing.T) {
+	r := newInboxRig(t)
+	answered := r.message(fixture{body: str("a long question")})
+	r.record(answered, slash)
+	r.start(func(context.Context, IncomingMessage) (Handled, error) {
+		return Handled{AnswerIDs: []string{"3EB0FIRST", "3EB0SECOND", "3EB0THIRD"}}, nil
+	}, nil, nil)
+	eventually(t, "the command to be settled", r.settled)
+	got := column(t, r.admin, "SELECT question_message_id::text || ' ' || answer_wa_id || ' ' || array_to_string(answer_part_wa_ids, ',') FROM exchanges")
+	if !slices.Equal(got, []string{fmt.Sprintf("%d 3EB0FIRST 3EB0SECOND,3EB0THIRD", answered.MessageID)}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
 func TestDecidesUrgencyWhenRecorded(t *testing.T) {
 	r := newInboxRig(t)
 	r.record(r.message(fixture{body: str("plain words")}), func(string) bool { return true })
