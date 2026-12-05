@@ -11,14 +11,25 @@ func TestBursts(t *testing.T) {
 	tips := "Checkout pe coupon dekh lena, kabhi kabhi free delivery bhi milti hai. Aur raat 10 ke baad wait time badh jaata hai, toh jaldi order kar."
 	offer := "Chaho toh 8 baje ka reminder laga doon?"
 	list := "Options:\n\n- Makhani Darbar, ₹100\n\n- Punjabi Rasoi, ₹140\n\n- Zepto Cafe, ₹129"
-	long := strings.Repeat("Bahut lamba jawab hai yeh. ", 12)
+	long := strings.Repeat("bahut lamba jawab hai yeh, ", 16)
+	running := "Start tiny: set a five minute alarm, lace up, and just step out of the door. Treat it like a coffee break you never skip, even when you are tired. Put your shoes by the door so you cannot ignore them. Pick a playlist that ends right when you are done. Log each run in a note and reward yourself after a week, maybe with the breakfast you have been craving. Once it feels automatic, add a minute or two."
+	abbreviated := "Makhani Darbar ki dal makhani lagbhag Rs. 100 ki hai aur Punjabi Rasoi wali approx. 140 ki, dono HSR mein deliver karte hain aur dono ki rating achi hai, lekin Makhani Darbar jaldi pahunchta hai aur portion bhi bada hota hai, e.g. Saturday raat ko bhi 25 min mein aa gaya tha, Dr. Rao wale building ke paas se, toh wahi le le, aur saath mein do butter naan bhi mangwa lena kyunki unke naan bhi kaafi famous hain."
 	for _, tc := range []struct {
 		name             string
 		body, head, tail string
 		want             []string
 	}{
 		{name: "short", body: "Haan, kal 5 baje.\n\nAur kuch?", want: []string{"Haan, kal 5 baje.\n\nAur kuch?"}},
-		{name: "one paragraph", body: long, want: []string{strings.TrimSpace(long)}},
+		{name: "one paragraph with no sentence to split at", body: long, want: []string{strings.TrimSpace(long)}},
+		{
+			name: "one long paragraph halves at the sentence nearest its middle",
+			body: running,
+			want: []string{
+				"Start tiny: set a five minute alarm, lace up, and just step out of the door. Treat it like a coffee break you never skip, even when you are tired. Put your shoes by the door so you cannot ignore them.",
+				"Pick a playlist that ends right when you are done. Log each run in a note and reward yourself after a week, maybe with the breakfast you have been craving. Once it feels automatic, add a minute or two.",
+			},
+		},
+		{name: "abbreviations are not sentence ends", body: abbreviated, want: []string{abbreviated}},
 		{name: "two blocks", body: answer + "\n\n" + tips, want: []string{answer, tips}},
 		{name: "answer, tips, offer", body: answer + "\n\n" + tips + "\n\n" + offer, want: []string{answer, tips, offer}},
 		{

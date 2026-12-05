@@ -3,6 +3,7 @@ package chat
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -13,6 +14,10 @@ const (
 	// closingUpTo is how long the last block may be and still go out on its own, as the closing
 	// line or offer after the details; a longer one stays with them.
 	closingUpTo = 200
+	// halveFrom is how long one paragraph must be before it is split in two at a sentence, and
+	// halfAtLeast how long each half must be.
+	halveFrom   = 400
+	halfAtLeast = 120
 )
 
 var (
@@ -28,6 +33,9 @@ var (
 func Bursts(body, head, tail string) []string {
 	whole := join(body, tail, head)
 	blocks := paragraphs(body)
+	if len(blocks) == 1 {
+		blocks = halve(blocks[0])
+	}
 	if len(blocks) < 2 || utf8.RuneCountInString(whole) < burstFrom {
 		return []string{whole}
 	}
@@ -75,6 +83,52 @@ func paragraphs(s string) []string {
 	}
 	flush()
 	return blocks
+}
+
+// halve splits one long paragraph in two at the end of the sentence nearest its middle, leaving
+// one that is short, a list, code, or has no clear sentence end whole.
+func halve(para string) []string {
+	r := []rune(para)
+	if len(r) < halveFrom || strings.Contains(para, "\n") {
+		return []string{para}
+	}
+	best := -1
+	for i := halfAtLeast; i <= len(r)-halfAtLeast; i++ {
+		if sentenceEnds(r, i) && (best < 0 || abs(i-len(r)/2) < abs(best-len(r)/2)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return []string{para}
+	}
+	return []string{strings.TrimSpace(string(r[:best])), strings.TrimSpace(string(r[best:]))}
+}
+
+// sentenceEnds says whether a sentence ends right before r[i]: a stop, a space, then a capital,
+// with a word of three letters or more before a full stop, so "Rs. 100", "Dr. Rao" and "e.g. Go"
+// read on.
+func sentenceEnds(r []rune, i int) bool {
+	if i < 2 || i+1 >= len(r) || r[i] != ' ' || !unicode.IsUpper(r[i+1]) {
+		return false
+	}
+	switch r[i-1] {
+	case '!', '?', '।':
+		return true
+	case '.':
+		letters := 0
+		for j := i - 2; j >= 0 && unicode.IsLetter(r[j]); j-- {
+			letters++
+		}
+		return letters >= 3
+	}
+	return false
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // belongs says whether para must stay in the same message as prev: it follows a colon, carries
