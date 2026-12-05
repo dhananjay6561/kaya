@@ -16,6 +16,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/search"
+	"github.com/dhananjay6561/kaya/core/internal/style"
 	"github.com/dhananjay6561/kaya/core/internal/text"
 	"github.com/dhananjay6561/kaya/kit/logging"
 )
@@ -67,6 +68,9 @@ type Options struct {
 	// OwnerName is the name DJ goes by on WhatsApp, so the model knows messages naming him are
 	// about him and only claims; nil or an error leaves it out.
 	OwnerName func(ctx context.Context) (string, error)
+	// Style is how DJ types, learned from his own messages, so the answer is written the same way;
+	// nil, or a failure, leaves it out.
+	Style func(ctx context.Context) (style.Profile, error)
 	// Facts reads the lasting facts about DJ, most important first; nil means none. A failure is
 	// handled like History's.
 	Facts func(ctx context.Context) ([]string, error)
@@ -106,6 +110,9 @@ const (
 	cutShort        = "(Cut short here. Ask for less, or for the rest.)"
 	goingInCircles  = "I went round in circles with my tools on that one. Try asking another way."
 	maxProposalNote = 300
+	// samplesFrom is the context size from which DJ's own messages go along as style samples;
+	// below it only the numbers do, so they never push the conversation out.
+	samplesFrom = 3000
 )
 
 // New checks the options and returns a Chat.
@@ -150,6 +157,20 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	if o.LLM.Locality() == llm.Cloud {
 		privacy = o.NewMaskSession()
 	}
+	var typing style.Profile
+	if o.Style != nil {
+		if p, err := o.Style(ctx); err == nil {
+			typing = p
+		} else {
+			o.Logger.Warn("could not read how they type; answering without it", logging.Err(err))
+		}
+	}
+	styleNote := typing.Note(o.LLM.ContextTokens() >= samplesFrom, func(s string) string {
+		if privacy == nil {
+			return s
+		}
+		return privacy.Mask(s, "")
+	})
 	offered, toolTokens := o.Tools, c.toolTokens
 	var excerpts, unknown, known []string
 	var chatSearch memory.ChatSearch
@@ -160,7 +181,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 			Tag:         tag,
 			ChatSearch:  chatSearch,
 			Unknown:     unknown,
-			System:      SystemPrompt(now, o.Zone, o.LLM.Locality()) + nameNote(name),
+			System:      SystemPrompt(now, o.Zone, o.LLM.Locality()) + nameNote(name) + styleNote,
 			Facts:       known,
 			History:     history,
 			Recalled:    recalled,
@@ -342,7 +363,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 			return -1
 		}
 		return r
-	}, ToWhatsApp(reply))
+	}, typing.Tidy(ToWhatsApp(reply)))
 	ranOut := completion.FinishReason == llm.FinishLength
 	if garbled(answer) {
 		o.Logger.Warn("the model's answer was garbled; it is not shown")
