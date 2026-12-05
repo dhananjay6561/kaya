@@ -3,6 +3,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -207,7 +208,7 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 			return channel.Handled{}, nil
 		}
 		ids, err := h.rest(ctx, key, earlier.ID)
-		return channel.Handled{AnswerIDs: ids}, err
+		return h.partly(m, ids, err)
 	}
 	if slash == nil {
 		cannedEarlier, err := o.Channel.Follow(ctx, canned)
@@ -237,14 +238,11 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 	opts := channel.SendOptions{TTL: ttl, TextMayChange: produced.ActionID == ""}
 	if slash == nil && produced.Remember && produced.ActionID == "" && len(produced.Parts) > 1 {
 		sent, err := o.Channel.SendAll(ctx, parts(sendKey, m.ID, produced.Parts), opts)
-		if err != nil {
-			return channel.Handled{}, err
-		}
 		ids := make([]string, len(sent))
 		for i, s := range sent {
 			ids[i] = s.ID
 		}
-		return channel.Handled{AnswerIDs: ids}, nil
+		return h.partly(m, ids, err)
 	}
 	sent, err := o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: sendKey, ReplyTo: m.ID, Text: produced.Text}, opts)
 	if err != nil {
@@ -280,16 +278,38 @@ func partKey(key string, i int) string {
 }
 
 // rest follows the messages after first that an answer was sent as, which were queued with it,
-// and returns them all in order.
+// and returns the ones sent in order, with the first that the gateway gave up on.
 func (h *handler) rest(ctx context.Context, key, first string) ([]string, error) {
 	ids := []string{first}
+	var failed error
 	for i := 1; ; i++ {
 		next, err := h.o.Channel.Follow(ctx, partKey(key, i))
-		if err != nil || next == nil {
+		var notSent *channel.SendFailedError
+		switch {
+		case errors.As(err, &notSent):
+			failed = cmp.Or(failed, err)
+		case err != nil:
 			return ids, err
+		case next == nil:
+			return ids, failed
+		default:
+			ids = append(ids, next.ID)
 		}
-		ids = append(ids, next.ID)
 	}
+}
+
+// partly settles an answer sent as a few messages: once any of them reached DJ he has the answer,
+// so it is remembered as the messages he got and he is never told nothing was done; only when the
+// gateway gave up on all of them does the failure stand.
+func (h *handler) partly(m channel.IncomingMessage, ids []string, err error) (channel.Handled, error) {
+	var notSent *channel.SendFailedError
+	if err != nil && (len(ids) == 0 || !errors.As(err, &notSent)) {
+		return channel.Handled{}, err
+	}
+	if err != nil {
+		h.o.Logger.Warn("part of an answer was not sent", "command", m.ID, "sent", len(ids), "error_code", notSent.Code)
+	}
+	return channel.Handled{AnswerIDs: ids}, nil
 }
 
 // produce works out the answer. When that fails for a reason of its own, DJ is told once and the

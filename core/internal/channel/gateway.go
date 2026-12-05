@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -324,7 +325,8 @@ func (g *Gateway) Send(ctx context.Context, m OutgoingMessage, o SendOptions) (S
 
 // SendAll queues ms in one go, in order, and waits until the gateway has sent each one or given
 // up. The gateway takes requests in the order they were queued, so the messages arrive in order,
-// and since all of them are queued or none, a stop halfway never leaves the rest unsent.
+// and since all of them are queued or none, a stop halfway never leaves the rest unsent. When the
+// gateway gives up on some, it returns the ones it sent, in order, with the first failure.
 func (g *Gateway) SendAll(ctx context.Context, ms []OutgoingMessage, o SendOptions) ([]SentMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -360,13 +362,21 @@ func (g *Gateway) SendAll(ctx context.Context, ms []OutgoingMessage, o SendOptio
 			return nil, err
 		}
 	}
-	sent := make([]SentMessage, len(ms))
+	var sent []SentMessage
+	var failed error
 	for i := range ms {
-		if sent[i], err = g.waitFor(wait, ids[i], &ms[i], o.TextMayChange); err != nil {
-			return nil, err
+		one, err := g.waitFor(wait, ids[i], &ms[i], o.TextMayChange)
+		var notSent *SendFailedError
+		switch {
+		case errors.As(err, &notSent):
+			failed = cmp.Or(failed, err)
+		case err != nil:
+			return sent, err
+		default:
+			sent = append(sent, one)
 		}
 	}
-	return sent, nil
+	return sent, failed
 }
 
 func (g *Gateway) enqueue(ctx context.Context, ids []string, ms []OutgoingMessage, missing []int, o SendOptions) error {
