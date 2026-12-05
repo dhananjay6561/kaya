@@ -20,14 +20,18 @@ const (
 	refresh = 6 * time.Hour
 )
 
-// ownerSQL is the owner's own typing: their text messages in other chats, leaving out what Kaya
-// sent for them, and the questions they asked Kaya in their own chat, slash commands aside.
-// Kaya's answers, notices and alerts in that chat are never counted.
+// ownerSQL is the owner's own typing: text they wrote themselves (never forwarded) in other chats,
+// leaving out what Kaya sent for them, and the questions they asked Kaya in their own chat, slash
+// commands aside. Kaya's sends are known by their request for a week and by the confirmed action
+// that carried their text for good; her answers, notices and alerts in the owner's chat never count.
 const ownerSQL = `
 SELECT m.body FROM messages m
-WHERE m.from_me AND m.kind = 'text' AND m.deleted_at IS NULL AND btrim(coalesce(m.body, '')) <> '' AND m.body !~ '^\s*/'
+WHERE m.from_me AND m.kind = 'text' AND NOT m.forwarded AND m.deleted_at IS NULL
+  AND btrim(coalesce(m.body, '')) <> '' AND m.body !~ '^\s*/'
   AND m.sent_at > now() - interval '90 days'
   AND NOT EXISTS (SELECT 1 FROM send_requests r WHERE r.wa_id = m.wa_id)
+  AND NOT EXISTS (SELECT 1 FROM pending_actions pa
+                  WHERE pa.kind = 'send_message' AND pa.state = 'done' AND pa.payload ->> 'text' = m.body)
   AND (m.chat_id <> $1 OR EXISTS (SELECT 1 FROM exchanges e WHERE e.question_message_id = m.id))
 ORDER BY m.sent_at DESC
 LIMIT $2`
@@ -48,12 +52,15 @@ JOIN contacts c ON cs.own_jid IN (c.pn, c.lid)
 JOIN chats ch ON ch.kind = 'direct' AND ch.contact_id = c.id
 ORDER BY cs.occurred_at DESC LIMIT 1`
 
-// Read measures the owner's profile from the database.
+// Read measures the owner's profile from the database. Until their own chat is known (before
+// pairing, or after a logout) it is empty, since Kaya's messages there could not be told apart.
 func Read(ctx context.Context, db *store.DB) (Profile, error) {
 	var messages, samples []string
 	err := db.InTx(ctx, func(tx pgx.Tx) error {
-		self := int64(-1)
-		if err := tx.QueryRow(ctx, selfChatSQL).Scan(&self); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var self int64
+		if err := tx.QueryRow(ctx, selfChatSQL).Scan(&self); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		var err error
