@@ -90,6 +90,9 @@ type Result struct {
 	Sources []string
 	// Evidence is the public text tools showed the model, kept with Witness.
 	Evidence []Shown
+	// Unforced says the tool r made the model call was dropped, after it twice answered in text
+	// instead; the answer then may not rest on that tool at all.
+	Unforced bool
 }
 
 // ErrTooManyRounds is a model that kept calling tools after it was told to answer.
@@ -156,6 +159,7 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 			// again as it was and still answering, the model is asked once more free to choose.
 			o.Logger.Warn("the model answered instead of making the tool call it had to; asking again without making it", "tool", r.ToolChoice)
 			r.ToolChoice = ""
+			res.Unforced = true
 			round--
 			continue
 		}
