@@ -12,6 +12,11 @@ func TestBursts(t *testing.T) {
 	offer := "Chaho toh 8 baje ka reminder laga doon?"
 	list := "Options:\n\n- Makhani Darbar, ₹100\n\n- Punjabi Rasoi, ₹140\n\n- Zepto Cafe, ₹129"
 	long := strings.Repeat("bahut lamba jawab hai yeh, ", 16)
+	wrapped := "1. *Fixed deposit*\n   Safe hai, lekin 7 % mein inflation ke baad kuch khaas nahi bachta, aur interest pe tax bhi lagta hai.\n\n2. *Debt mutual fund*\n   Thoda zyada return, liquidity achi, lekin market ke saath thoda upar neeche hota hai.\n\n3. *RBI floating rate bonds*\n   Rate har chhe mahine badalta hai, sarkari guarantee hai, saat saal ka lock-in."
+	titled := "Mrs. Sharma ne bola ki society ki meeting Sunday ko hai aur sabko aana hai, Prof. Iyer bhi aayenge aur maintenance ka naya hisaab dikhayenge, approx. Saare flats ka kharcha badhega, Govt. Notice ke hisaab se water tax bhi badh gaya hai, toh meeting mein jaana zaroori hai warna decision tumhare bina ho jayega aur baad mein complain karne ka koi fayda nahi hoga, isliye time pe pahunch jana."
+	hindiFirst := "कल सुबह की मीटिंग दस बजे है और सबको समय पर पहुँचना है, क्योंकि क्लाइंट भी आ रहे हैं और उन्हें नया डिज़ाइन दिखाना है, फिर दोपहर में बजट पर बात होगी और शाम तक सबको अपने हिस्से का काम बताना है।"
+	hindiSecond := "प्रेज़ेंटेशन आज रात तक तैयार कर लेना और स्लाइड्स मुझे भेज देना ताकि मैं एक बार देख लूँ, और अगर कुछ बदलना हो तो सुबह से पहले हो जाए, और हाँ प्रिंटर में कागज़ भी डाल देना क्योंकि कल सुबह सबको हैंडआउट चाहिए होंगे।"
+	hindi := hindiFirst + " " + hindiSecond
 	wrapUp := "*Bottom line:* Agar FD ka interest rate tax ke baad inflation se zyada nahi hai, toh tumhara paisa real terms mein ghat raha hai. Isse bachne ke liye higher-return, low-tax ya inflation-linked options ka mix dekh sakte ho, jaise RBI ke floating rate bonds."
 	running := "Start tiny: set a five minute alarm, lace up, and just step out of the door. Treat it like a coffee break you never skip, even when you are tired. Put your shoes by the door so you cannot ignore them. Pick a playlist that ends right when you are done. Log each run in a note and reward yourself after a week, maybe with the breakfast you have been craving. Once it feels automatic, add a minute or two."
 	abbreviated := "Makhani Darbar ki dal makhani lagbhag Rs. 100 ki hai aur Punjabi Rasoi wali approx. 140 ki, dono HSR mein deliver karte hain aur dono ki rating achi hai, lekin Makhani Darbar jaldi pahunchta hai aur portion bhi bada hota hai, e.g. Saturday raat ko bhi 25 min mein aa gaya tha, Dr. Rao wale building ke paas se, toh wahi le le, aur saath mein do butter naan bhi mangwa lena kyunki unke naan bhi kaafi famous hain."
@@ -31,6 +36,18 @@ func TestBursts(t *testing.T) {
 			},
 		},
 		{name: "abbreviations are not sentence ends", body: abbreviated, want: []string{abbreviated}},
+		{
+			name: "list items that run over two lines stay together",
+			body: "Haan, kuch options hain.\n\n" + wrapped,
+			want: []string{"Haan, kuch options hain.", wrapped},
+		},
+		{
+			name: "long links alone never split a short answer", body: "Haan, mil gaya.\n\nDekh lo.",
+			head: "https://www.zomato.com/bangalore/makhani-darbar-hsr-layout/order?utm_source=search&utm_medium=web&utm_campaign=x\nhttps://www.swiggy.com/restaurants/makhani-darbar-hsr-layout-bangalore-123456?ref=search&q=dal",
+			want: []string{"Haan, mil gaya.\n\nDekh lo.\n\nhttps://www.zomato.com/bangalore/makhani-darbar-hsr-layout/order?utm_source=search&utm_medium=web&utm_campaign=x\nhttps://www.swiggy.com/restaurants/makhani-darbar-hsr-layout-bangalore-123456?ref=search&q=dal"},
+		},
+		{name: "titles are not sentence ends", body: titled, want: []string{titled}},
+		{name: "a danda ends a sentence", body: hindi, want: []string{hindiFirst, hindiSecond}},
 		{
 			name: "a wrap-up after a numbered list goes on its own",
 			body: "Seedha asar real return pe padta hai.\n\n1. *Nominal vs real* – 7 % FD aur 5 % inflation matlab real 2 %.\n\n2. *Tax* – interest pe slab se tax lagta hai.\n\n" + wrapUp,
