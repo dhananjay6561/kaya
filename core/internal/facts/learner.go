@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -446,9 +447,10 @@ func (l *Learner) apply(ctx context.Context, e exchange, out learned) error {
 			delete(learnedIDs, id)
 			forgot++
 		}
+		asked := asksOnly(e.question)
 		for i, f := range out.Facts {
 			body, ok := acceptable(f.Text)
-			if !ok || f.FromQuestion || asksOnly(e.question) || i >= maxNewPerExchange {
+			if !ok || f.FromQuestion || asked || i >= maxNewPerExchange {
 				refused++
 				continue
 			}
@@ -493,10 +495,21 @@ func (l *Learner) apply(ctx context.Context, e exchange, out learned) error {
 	return err
 }
 
-// asksOnly says whether a message is one question and nothing else, ending in a question mark with
-// no sentence before it, so it states nothing to learn, whatever the model makes of it.
+// asksOnly says whether a message is one question and nothing else, so it states nothing to learn,
+// whatever the model makes of it: it ends in a question mark (an emoji or "!" after it aside),
+// with no sentence or clause before it, counting a full stop only before a space, and a comma,
+// semicolon, danda or new line as a break, since most people barely punctuate.
 func asksOnly(message string) bool {
-	m := strings.TrimSpace(message)
+	m := strings.TrimRightFunc(strings.TrimSpace(message), func(r rune) bool {
+		return r == '!' || unicode.IsSpace(r) || unicode.Is(unicode.So, r) || unicode.Is(unicode.Sk, r) || r == 0xfe0f || r == 0x200d
+	})
 	body, ok := strings.CutSuffix(m, "?")
-	return ok && !strings.ContainsAny(strings.TrimRight(body, "?"), ".!?\n")
+	if !ok {
+		body, ok = strings.CutSuffix(m, "？")
+	}
+	if !ok {
+		return false
+	}
+	body = strings.TrimRight(body, "?？!")
+	return !strings.ContainsAny(body, "!?？,;।\n") && !strings.Contains(body+" ", ". ")
 }
