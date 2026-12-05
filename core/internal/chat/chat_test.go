@@ -250,7 +250,7 @@ func TestNewRefusesACloudModelWithoutMasking(t *testing.T) {
 func TestReplyAsksTheStrongerModelWithTheSystemPromptAndTheMessage(t *testing.T) {
 	stub := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return "**Hi!** I'm Kaya." }})
 	got := reply(t, newChat(t, Options{LLM: stub}), "who are you?")
-	if got != (Answer{Text: "*Hi!* I'm Kaya.", Remember: true}) {
+	if !reflect.DeepEqual(got, Answer{Text: "*Hi!* I'm Kaya.", Remember: true}) {
 		t.Fatalf("got %+v", got)
 	}
 	r := stub.Requests()[0]
@@ -377,26 +377,39 @@ func TestReplyMasksBeforeCountingRestoresBeforeFormattingAndKeepsOneSessionAcros
 
 func TestReplySaysSoWhenTheModelGivesNothingBack(t *testing.T) {
 	stub := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return "   " }})
-	if got := reply(t, newChat(t, Options{LLM: stub}), "x"); got != (Answer{Text: "I had no answer to that. Try asking another way."}) {
+	if got := reply(t, newChat(t, Options{LLM: stub}), "x"); !reflect.DeepEqual(got, Answer{Text: "I had no answer to that. Try asking another way."}) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestReplySendsALongAnswerAsAFewMessages(t *testing.T) {
+	answer := "**Makhani Darbar** wali dal makhani le le, ₹100 mein aa jaati hai aur 20 min mein pahunch jaati hai."
+	tips := "Checkout pe coupon dekh lena, kabhi free delivery bhi milti hai. Raat 10 ke baad wait time badh jaata hai, toh jaldi order kar, warna 45 min lag jaate hain."
+	offer := "Chaho toh 8 baje ka reminder laga doon?"
+	stub := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return answer + "\n\n" + tips + "\n\n" + offer }})
+	got := reply(t, newChat(t, Options{LLM: stub}), "dal makhani kahan se mangau")
+	first := "*Makhani Darbar* wali dal makhani le le, ₹100 mein aa jaati hai aur 20 min mein pahunch jaati hai."
+	want := Answer{Text: first + "\n\n" + tips + "\n\n" + offer, Parts: []string{first, tips, offer}, Remember: true}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
 }
 
 func TestReplyClipsALongAnswerAndMarksOneTheModelCouldNotFinish(t *testing.T) {
 	long := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return strings.Repeat("y", 5000) }})
-	if got := reply(t, newChat(t, Options{LLM: long, MaxReplyLength: 10}), "x"); got.Text != strings.Repeat("y", 10)+"…"+cutShort {
+	if got := reply(t, newChat(t, Options{LLM: long, MaxReplyLength: 10}), "x"); got.Text != strings.Repeat("y", 10)+"…\n\n"+cutShort {
 		t.Fatalf("got %q", got.Text)
 	}
 	half := &scripted{responses: func(llm.Request) (llm.Completion, error) {
 		return llm.Completion{Text: "half an answer", FinishReason: llm.FinishLength}, nil
 	}}
-	if got := reply(t, newChat(t, Options{LLM: half}), "x"); got.Text != "half an answer"+cutShort || !got.Remember {
+	if got := reply(t, newChat(t, Options{LLM: half}), "x"); got.Text != "half an answer\n\n"+cutShort || !got.Remember {
 		t.Fatalf("got %+v", got)
 	}
 	empty := &scripted{responses: func(llm.Request) (llm.Completion, error) {
 		return llm.Completion{FinishReason: llm.FinishLength}, nil
 	}}
-	if got := reply(t, newChat(t, Options{LLM: empty}), "x"); got != (Answer{Text: "I ran out of room before I could answer. Try a narrower question."}) {
+	if got := reply(t, newChat(t, Options{LLM: empty}), "x"); !reflect.DeepEqual(got, Answer{Text: "I ran out of room before I could answer. Try a narrower question."}) {
 		t.Fatalf("got %+v", got)
 	}
 }

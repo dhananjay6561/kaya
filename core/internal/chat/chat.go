@@ -30,7 +30,9 @@ type Question struct {
 // Answer is Kaya's reply. Remember is false for a canned reply that must not become part of the
 // conversation.
 type Answer struct {
-	Text     string
+	Text string
+	// Parts are the messages a long answer goes out as, in order; nil sends Text as one.
+	Parts    []string
 	Remember bool
 	// ActionID is the action the answer asks DJ to confirm; it waits until the answer is sent.
 	ActionID string
@@ -101,7 +103,7 @@ const (
 	maxRecalled     = 3
 	newestLabel     = "(Among the newest messages found for the question.)"
 	maxAnswerTokens = 3072
-	cutShort        = "\n\n(Cut short here. Ask for less, or for the rest.)"
+	cutShort        = "(Cut short here. Ask for less, or for the rest.)"
 	goingInCircles  = "I went round in circles with my tools on that one. Try asking another way."
 	maxProposalNote = 300
 )
@@ -358,13 +360,25 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	}
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
 	answer = ClipTo(answer, o.MaxReplyLength)
+	tail := ""
 	if ranOut || cut {
-		answer += cutShort
+		tail = cutShort
 	}
-	if len(links) > 0 {
-		answer += "\n\n" + strings.Join(links, "\n")
+	if proposed != nil {
+		answer = join(answer, tail, strings.Join(links, "\n"))
+		return withNotes(c.withProposal(Answer{Text: answer, Remember: true}, proposed), notes), nil
 	}
-	return withNotes(c.withProposal(Answer{Text: answer, Remember: true}, proposed), notes), nil
+	return burst(Bursts(answer, join(strings.Join(links, "\n"), strings.Join(notes, "\n")), tail)), nil
+}
+
+// burst makes an answer of the messages it goes out as; the whole of it, as remembered, is them
+// in order.
+func burst(parts []string) Answer {
+	a := Answer{Text: strings.Join(parts, "\n\n"), Remember: true}
+	if len(parts) > 1 {
+		a.Parts = parts
+	}
+	return a
 }
 
 // excerpts renders the passages Excerpts finds, masked for a cloud model with the question's mask
