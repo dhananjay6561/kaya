@@ -564,6 +564,10 @@ BEGIN
   INSERT INTO exchanges (question_message_id, answer_wa_id) VALUES (900100, '3EB0ANSWER');
   PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id, answer_wa_id) VALUES (900100, '3EB0AGAIN')$q$, '23505');
   PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id) VALUES (900101)$q$, '23502');
+  INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES (900102, '3EB0FIRST', '{3EB0SECOND,3EB0THIRD}');
+  PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES (900103, '3EB0A', '{3EB0B,3EB0C,3EB0D}')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES (900104, '3EB0A', ARRAY[NULL]::text[])$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES (900105, '3EB0A', NULL)$q$, '23502');
   PERFORM 1 FROM fact_learning WHERE exchange_id = 0;
   ASSERT FOUND, 'learning starts before the first exchange';
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning DEFAULT VALUES', '23505');
