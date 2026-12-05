@@ -49,30 +49,30 @@ func TestBursts(t *testing.T) {
 		{name: "titles are not sentence ends", body: titled, want: []string{titled}},
 		{name: "a danda ends a sentence", body: hindi, want: []string{hindiFirst, hindiSecond}},
 		{
-			name: "a wrap-up after a numbered list goes on its own",
+			name: "a wrap-up after a numbered list",
 			body: "Seedha asar real return pe padta hai.\n\n1. *Nominal vs real* – 7 % FD aur 5 % inflation matlab real 2 %.\n\n2. *Tax* – interest pe slab se tax lagta hai.\n\n" + wrapUp,
-			want: []string{"Seedha asar real return pe padta hai.", "1. *Nominal vs real* – 7 % FD aur 5 % inflation matlab real 2 %.\n\n2. *Tax* – interest pe slab se tax lagta hai.", wrapUp},
+			want: []string{"Seedha asar real return pe padta hai.\n\n1. *Nominal vs real* – 7 % FD aur 5 % inflation matlab real 2 %.\n\n2. *Tax* – interest pe slab se tax lagta hai.", wrapUp},
 		},
 		{name: "two blocks", body: answer + "\n\n" + tips, want: []string{answer, tips}},
-		{name: "answer, tips, offer", body: answer + "\n\n" + tips + "\n\n" + offer, want: []string{answer, tips, offer}},
+		{name: "answer, then tips and offer", body: answer + "\n\n" + tips + "\n\n" + offer, want: []string{answer, tips + "\n\n" + offer}},
 		{
-			name: "details together", body: answer + "\n\n" + tips + "\n\n" + tips + "\n\n" + offer,
-			want: []string{answer, tips + "\n\n" + tips, offer},
+			name: "two messages under 600 characters, cut where they come out even", body: answer + "\n\n" + tips + "\n\n" + tips + "\n\n" + offer,
+			want: []string{answer + "\n\n" + tips, tips + "\n\n" + offer},
 		},
 		{
-			name: "long last block stays with the details", body: answer + "\n\n" + tips + "\n\n" + long,
-			want: []string{answer, tips + "\n\n" + strings.TrimSpace(long)},
+			name: "three messages from 600 characters", body: answer + "\n\n" + tips + "\n\n" + long,
+			want: []string{answer, tips, strings.TrimSpace(long)},
 		},
 		{
 			name: "links and notes with the answer, cut short at the end", body: answer + "\n\n" + tips + "\n\n" + offer,
 			head: "https://www.zomato.com/x\nReminder set for Sat 6 Dec, 20:00", tail: cutShort,
-			want: []string{answer + "\n\nhttps://www.zomato.com/x\nReminder set for Sat 6 Dec, 20:00", tips, offer + "\n\n" + cutShort},
+			want: []string{answer + "\n\nhttps://www.zomato.com/x\nReminder set for Sat 6 Dec, 20:00", tips + "\n\n" + offer + "\n\n" + cutShort},
 		},
 		{
 			name: "one message keeps today's order", body: "Haan.", head: "https://a.example", tail: cutShort,
 			want: []string{"Haan.\n\n" + cutShort + "\n\nhttps://a.example"},
 		},
-		{name: "a list stays whole after its colon", body: answer + "\n\n" + list + "\n\n" + offer, want: []string{answer, list, offer}},
+		{name: "a list stays whole after its colon", body: answer + "\n\n" + list + "\n\n" + offer, want: []string{answer, list + "\n\n" + offer}},
 		{
 			name: "a list never splits", body: "- " + answer + "\n\n- " + tips + "\n\n- " + offer,
 			want: []string{"- " + answer + "\n\n- " + tips + "\n\n- " + offer},
@@ -83,7 +83,7 @@ func TestBursts(t *testing.T) {
 		},
 		{
 			name: "code stays whole", body: answer + "\n\n```\nfirst\n\nsecond\n```\n\n" + tips,
-			want: []string{answer, "```\nfirst\n\nsecond\n```", tips},
+			want: []string{answer, "```\nfirst\n\nsecond\n```\n\n" + tips},
 		},
 		{
 			name: "an open fence keeps the rest together", body: answer + "\n\n```\n" + tips + "\n\n" + offer,
