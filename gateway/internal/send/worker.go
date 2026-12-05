@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"go.mau.fi/whatsmeow"
@@ -50,6 +51,14 @@ var messages = map[string]string{
 // sendTimeout is longer than whatsmeow's own wait for WhatsApp's answer, so its error comes first.
 const sendTimeout = 90 * time.Second
 
+// A message to the chat that just got one waits a moment that grows with its length, like someone
+// typing it: perRune for each character, at least minGap and at most maxGap since the last send.
+const (
+	perRune = 20 * time.Millisecond
+	minGap  = time.Second
+	maxGap  = 3 * time.Second
+)
+
 // DB runs a function in one transaction.
 type DB interface {
 	InTx(ctx context.Context, fn func(pgx.Tx) error) error
@@ -82,6 +91,9 @@ type Worker struct {
 	logger    *slog.Logger
 
 	recovered   bool
+	lastTo      string
+	lastAt      time.Time
+	pause       func(ctx context.Context, d time.Duration) bool
 	recordRetry time.Duration
 	recordLast  time.Duration
 	keepFor     time.Duration
@@ -93,7 +105,7 @@ type Worker struct {
 // messages.
 func NewWorker(db DB, validator *contracts.Validator, outbox Outbox, messages Messages, logger *slog.Logger) *Worker {
 	return &Worker{
-		db: db, validator: validator, outbox: outbox, messages: messages, logger: logger,
+		db: db, validator: validator, outbox: outbox, messages: messages, logger: logger, pause: pause,
 		recordRetry: time.Second, recordLast: 3 * time.Second,
 		keepFor: 7 * 24 * time.Hour, purgeEvery: time.Hour,
 	}
@@ -141,6 +153,9 @@ func (w *Worker) Step(ctx context.Context, cli Client, own ingest.Own) bool {
 		w.logger.Warn("could not prepare a message", "request_id", req.id, logging.Err(err))
 		return false
 	}
+	if wait := gap(parsed.Content.Text) - time.Since(w.lastAt); w.lastTo == to.String() && wait > 0 && !w.pause(ctx, wait) {
+		return false
+	}
 	waID := cli.GenerateMessageID()
 	claimed, err := w.claim(ctx, req.id, waID)
 	if err != nil {
@@ -157,6 +172,7 @@ func (w *Worker) Step(ctx context.Context, cli Client, own ingest.Own) bool {
 	sending, cancel := context.WithTimeout(ctx, sendTimeout)
 	resp, err := cli.SendMessage(sending, to, message, whatsmeow.SendRequestExtra{ID: waID})
 	cancel()
+	w.lastTo, w.lastAt = to.String(), time.Now()
 	if err != nil {
 		code := classify(err)
 		w.logger.Warn("a message was not sent", "request_id", req.id, "error_code", code, logging.Err(err))
@@ -175,6 +191,22 @@ func (w *Worker) Step(ctx context.Context, cli Client, own ingest.Own) bool {
 		w.keep(ctx, tx, to, waID, at, message, own)
 		return w.report(ctx, tx, contracts.SendResult{RequestID: req.id, Status: contracts.SendSent, WAID: waID})
 	})
+}
+
+// gap is how long a message of text waits after the last one sent to the same chat.
+func gap(text string) time.Duration {
+	return min(max(time.Duration(utf8.RuneCountInString(text))*perRune, minGap), maxGap)
+}
+
+func pause(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // purge deletes requests that finished more than a week ago, at most once an hour.
