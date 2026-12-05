@@ -361,7 +361,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   whole lines and never inside a placeholder. A tool's own `agent.Problem` is
   told to the model; any other failure is told only as a failure and logged; a database outage
   fails the question like any other read; a call Groq could not read (`tool_use_failed`) is asked
-  again once. The tools' schemas and an eighth of the budget for results come off what the context
+  again once; Groq gives the same error when a forced call (`tool_choice`, as for a web search) is
+  answered in text instead, so if the repeat fails too the model is asked a last time unforced
+  (decision 119). The tools' schemas and an eighth of the budget for results come off what the context
   package may fill, and every later request stays within the budget too: results share the room it
   leaves (500 tokens each at most), and a call with too little room is answered "not run". Only the answer joins the conversation, not the
   calls. The reading tools are `world_clock` (the time in IANA zones, now or at a given time, and
