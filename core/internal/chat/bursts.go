@@ -13,7 +13,7 @@ const (
 	burstFrom = 280
 	// closingUpTo is how long the last block may be and still go out on its own, as the closing
 	// line or offer after the details; a longer one stays with them.
-	closingUpTo = 200
+	closingUpTo = 320
 	// halveFrom is how long one paragraph must be before it is split in two at a sentence, and
 	// halfAtLeast how long each half must be.
 	halveFrom   = 400

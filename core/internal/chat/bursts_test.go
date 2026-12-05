@@ -12,6 +12,7 @@ func TestBursts(t *testing.T) {
 	offer := "Chaho toh 8 baje ka reminder laga doon?"
 	list := "Options:\n\n- Makhani Darbar, ₹100\n\n- Punjabi Rasoi, ₹140\n\n- Zepto Cafe, ₹129"
 	long := strings.Repeat("bahut lamba jawab hai yeh, ", 16)
+	wrapUp := "*Bottom line:* Agar FD ka interest rate tax ke baad inflation se zyada nahi hai, toh tumhara paisa real terms mein ghat raha hai. Isse bachne ke liye higher-return, low-tax ya inflation-linked options ka mix dekh sakte ho, jaise RBI ke floating rate bonds."
 	running := "Start tiny: set a five minute alarm, lace up, and just step out of the door. Treat it like a coffee break you never skip, even when you are tired. Put your shoes by the door so you cannot ignore them. Pick a playlist that ends right when you are done. Log each run in a note and reward yourself after a week, maybe with the breakfast you have been craving. Once it feels automatic, add a minute or two."
 	abbreviated := "Makhani Darbar ki dal makhani lagbhag Rs. 100 ki hai aur Punjabi Rasoi wali approx. 140 ki, dono HSR mein deliver karte hain aur dono ki rating achi hai, lekin Makhani Darbar jaldi pahunchta hai aur portion bhi bada hota hai, e.g. Saturday raat ko bhi 25 min mein aa gaya tha, Dr. Rao wale building ke paas se, toh wahi le le, aur saath mein do butter naan bhi mangwa lena kyunki unke naan bhi kaafi famous hain."
 	for _, tc := range []struct {
@@ -30,6 +31,11 @@ func TestBursts(t *testing.T) {
 			},
 		},
 		{name: "abbreviations are not sentence ends", body: abbreviated, want: []string{abbreviated}},
+		{
+			name: "a wrap-up after a numbered list goes on its own",
+			body: "Seedha asar real return pe padta hai.\n\n1. *Nominal vs real* – 7 % FD aur 5 % inflation matlab real 2 %.\n\n2. *Tax* – interest pe slab se tax lagta hai.\n\n" + wrapUp,
+			want: []string{"Seedha asar real return pe padta hai.", "1. *Nominal vs real* – 7 % FD aur 5 % inflation matlab real 2 %.\n\n2. *Tax* – interest pe slab se tax lagta hai.", wrapUp},
+		},
 		{name: "two blocks", body: answer + "\n\n" + tips, want: []string{answer, tips}},
 		{name: "answer, tips, offer", body: answer + "\n\n" + tips + "\n\n" + offer, want: []string{answer, tips, offer}},
 		{
