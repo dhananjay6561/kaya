@@ -41,6 +41,8 @@ func TestLiveLearning(t *testing.T) {
 		{"replies short aur Hinglish mein dena please", "Theek hai.", []string{"Hinglish"}, nil},
 		{"March mai maine Kavya ko bday wish kiya tha?", "Haan, 14 March ko tumne Kavya ko wish kiya tha.", nil, []string{"Kavya", "birthday"}},
 		{"Meera se june mai koi baat hui thi?", "June mein Meera se koi chat nahi mili.", nil, []string{"Meera"}},
+		{"hsr mein 150 ke andar dal makhani kahan se mangau", "Makhani Darbar ₹100 mein deta hai, Marwari Basa ₹150. https://www.zomato.com/x", nil, []string{"Makhani", "Marwari", "₹"}},
+		{"aaj meta ads run karne hai yaad se", "Theek hai, shaam ko yaad dila doon?", nil, []string{"meta"}},
 	} {
 		time.Sleep(12 * time.Second)
 		r.ask(c.question, c.answer)
