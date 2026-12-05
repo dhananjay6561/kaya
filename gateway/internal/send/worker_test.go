@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -149,6 +150,7 @@ func (h *harness) newWorker() *Worker {
 	outbox := events.NewOutbox(v)
 	w := NewWorker(h.db, v, outbox, ingest.NewStore(outbox), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.recordRetry, w.recordLast = time.Millisecond, 50*time.Millisecond
+	w.pause = func(context.Context, time.Duration) bool { return true }
 	return w
 }
 
@@ -722,5 +724,42 @@ func TestAConfirmedActionSendsToItsOwnChatOnlyOnce(t *testing.T) {
 	}
 	if got := h.cli.texts(); !slices.Equal(got, []string{"running late"}) {
 		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestTheNextMessageToTheSameChatWaitsAMomentLikeTyping(t *testing.T) {
+	h := newHarness(t)
+	var waits []time.Duration
+	h.worker.pause = func(_ context.Context, d time.Duration) bool {
+		waits = append(waits, d)
+		return true
+	}
+	h.queue("first")
+	h.queue(strings.Repeat("x", 120))
+	h.drain(h.cli)
+	if len(waits) != 1 || waits[0] <= 2*time.Second || waits[0] > 2400*time.Millisecond {
+		t.Fatalf("waits %v, want one of about 2.4 s before the second message", waits)
+	}
+	if got := h.cli.texts(); len(got) != 2 {
+		t.Fatalf("sent %q", got)
+	}
+
+	h.queue("third")
+	h.worker.pause = func(context.Context, time.Duration) bool { return false }
+	if h.worker.Step(context.Background(), h.cli, own) || len(h.cli.texts()) != 2 {
+		t.Fatal("a wait cut short by a stop still sent")
+	}
+}
+
+func TestTheGapGrowsWithTheMessageWithinBounds(t *testing.T) {
+	for text, want := range map[string]time.Duration{
+		"ok":                      time.Second,
+		strings.Repeat("a", 100):  2 * time.Second,
+		strings.Repeat("अ", 120):  2400 * time.Millisecond,
+		strings.Repeat("a", 1000): 3 * time.Second,
+	} {
+		if got := gap(text); got != want {
+			t.Errorf("gap(%d runes) = %v, want %v", len([]rune(text)), got, want)
+		}
 	}
 }
