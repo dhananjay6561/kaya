@@ -153,8 +153,10 @@ func (w *Worker) Step(ctx context.Context, cli Client, own ingest.Own) bool {
 		w.logger.Warn("could not prepare a message", "request_id", req.id, logging.Err(err))
 		return false
 	}
-	if wait := gap(parsed.Content.Text) - time.Since(w.lastAt); w.lastTo == to.String() && wait > 0 && !w.pause(ctx, wait) {
-		return false
+	if wait := gap(parsed.Content.Text) - time.Since(w.lastAt); w.lastTo == to.String() && wait > 0 {
+		// After the wait the connection, the request's expiry and its authorization are read again
+		// on the next step, which then finds no wait left.
+		return w.pause(ctx, wait)
 	}
 	waID := cli.GenerateMessageID()
 	claimed, err := w.claim(ctx, req.id, waID)
