@@ -129,6 +129,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
       `messages` itself. `send_requests.wa_id` tells a message Kaya sent from one DJ typed.
     - While WhatsApp is disconnected, requests wait; those that expire in the meantime are still
       answered with `expired`.
+    - A message to the chat that just got one waits a moment first, like someone typing it: 20 ms
+      per character, at least 1 and at most 3 seconds after the last send (decision 117). The
+      parts of an answer sent as a few messages arrive a second or two apart, never in a burst.
     - A trigger allows only `pending → sending | failed` and `sending → sent | failed`, so an
       outcome that was reported can never be rewritten, by any role.
   - **What core does with events.** One consumer takes pending events in `seq` order, one
@@ -543,7 +546,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
     `Send`, `SendAll`, `OnMessage`). `SendAll` sends a few messages as one answer: they are
     queued in one transaction, all or none, and the gateway takes requests in queue order, so they
     arrive in order and a stop halfway never leaves the rest unsent. A long chat answer goes out
-    this way as two or three messages (decision 116); the first quotes DJ's message under the
+    this way as two messages, or three when it is really long (decisions 116 and 117); the first quotes DJ's message under the
     answer's key, the rest follow under that key plus `:2` and `:3`, and a retry follows all of
     them. A handler reports every message of the answer, and the inbox keeps them on one
     `exchanges` row.
