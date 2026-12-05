@@ -192,7 +192,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
 - `gateway` writes contacts, chats, messages and reactions. It resolves every person through
   `contact_id_for()`, never by inserting into `contacts` directly. `core` reads them and owns
   everything it creates: today `commands` (its inbox of what DJ typed in his own chat, kept 30
-  days after it finishes), `exchanges` (the conversation memory, kept for good), `facts` and
+  days after it finishes), `exchanges` (the conversation memory, kept for good, one row per answer however many
+  messages it went out as), `facts` and
   `fact_learning` (what Kaya knows about DJ, and how far the learner has read), `message_tags`,
   `tasks` and `tagging` (tags on new messages, the tasks they gave, and tagging's state),
   `alerts` and `alerting` (heads-ups for DJ and the `/alerts` switch), `pending_actions` (what
@@ -539,7 +540,13 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   - `llm` (`internal/llm`): `Complete()` with a `routine` or `heavy` tier, returning text, model,
     token usage and a finish reason (`stop`, `length`, `tool_calls`, `content_filter`).
   - `channel` (`internal/channel`): the one conversation between DJ and Kaya (`Start`, `Stop`,
-    `Send`, `OnMessage`).
+    `Send`, `SendAll`, `OnMessage`). `SendAll` sends a few messages as one answer: they are
+    queued in one transaction, all or none, and the gateway takes requests in queue order, so they
+    arrive in order and a stop halfway never leaves the rest unsent. A long chat answer goes out
+    this way as two or three messages (decision 116); the first quotes DJ's message under the
+    answer's key, the rest follow under that key plus `:2` and `:3`, and a retry follows all of
+    them. A handler reports every message of the answer, and the inbox keeps them on one
+    `exchanges` row.
     Reading the rest of WhatsApp goes through the database, not the channel. `Start()` never
     fails because a dependency is down; it connects in the background, and the channel is a
     `/health` check like the db. Every handler sees every message; failures are collected and
