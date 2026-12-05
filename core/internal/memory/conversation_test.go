@@ -179,3 +179,30 @@ func TestAVoiceQuestionStaysInTheConversationByItsTranscript(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
+
+func TestReadConversationJoinsAnAnswerSentAsAFew(t *testing.T) {
+	c := newConversation(t)
+	c.ask("dal makhani kahan se?", c.now.Add(-time.Minute), asked{})
+	part := func(waID, body string) {
+		c.exec(`INSERT INTO messages (chat_id, wa_id, sender_id, from_me, sent_at, kind, body, source)
+		        VALUES ($1, $2, $3, true, $4, 'text', $5, 'live')`, c.chat, waID, c.own, c.now, body)
+	}
+	part("3EB0TIPS", "tips")
+	part("3EB0OFFER", "offer")
+	c.exec("UPDATE exchanges SET answer_part_wa_ids = '{3EB0TIPS,3EB0OFFER}'")
+	answer := func() string {
+		t.Helper()
+		exchanges, err := ReadConversation(bg, c.core, 0)
+		if err != nil || len(exchanges) != 1 {
+			t.Fatalf("got %+v %v", exchanges, err)
+		}
+		return exchanges[0].Answer
+	}
+	if got := answer(); got != "answer to dal makhani kahan se?\n\ntips\n\noffer" {
+		t.Fatalf("got %q", got)
+	}
+	c.exec("UPDATE messages SET deleted_at = now() WHERE wa_id = '3EB0TIPS'")
+	if got := answer(); got != "answer to dal makhani kahan se?\n\noffer" {
+		t.Fatalf("a deleted part is left out: got %q", got)
+	}
+}
