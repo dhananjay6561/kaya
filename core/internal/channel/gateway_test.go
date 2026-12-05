@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -121,6 +122,36 @@ func TestQueuesASelfChatRequestAndAnswersOnceSent(t *testing.T) {
 	got := await(t, sending)
 	if got.err != nil || got.value.ID != "3EB0ANSWER" || got.value.SentAt.IsZero() {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestQueuesTheMessagesOfOneAnswerTogetherInOrder(t *testing.T) {
+	r := newSendRig(t)
+	r.linked()
+	g := r.channel(nil)
+	ms := []OutgoingMessage{
+		{IdempotencyKey: "k:chat", Text: "answer", ReplyTo: "3EB0QUESTION"},
+		{IdempotencyKey: "k:chat:2", Text: "tips"},
+		{IdempotencyKey: "k:chat:3", Text: "offer"},
+	}
+	sending := background(func() ([]SentMessage, error) { return g.SendAll(bg, ms, SendOptions{TextMayChange: true}) })
+	eventually(t, "the queued requests", func() bool { return len(r.queued()) == 3 })
+	rows := r.queued()
+	for i, row := range rows {
+		if row.id != RequestIDFor(ms[i].IdempotencyKey) || row.payload.Content.Text != ms[i].Text || (row.payload.ReplyTo != nil) != (i == 0) {
+			t.Fatalf("request %d is %+v", i, row)
+		}
+	}
+	for i, row := range rows {
+		r.gatewaySends(row.id, fmt.Sprintf("3EB0PART%d", i+1))
+	}
+	got := await(t, sending)
+	if got.err != nil || len(got.value) != 3 || got.value[0].ID != "3EB0PART1" || got.value[2].ID != "3EB0PART3" {
+		t.Fatalf("got %+v", got)
+	}
+	again, err := g.SendAll(bg, ms, SendOptions{TextMayChange: true})
+	if err != nil || len(again) != 3 || again[1].ID != "3EB0PART2" || len(r.queued()) != 3 {
+		t.Fatalf("a repeat queues nothing new: %+v %v", again, err)
 	}
 }
 
