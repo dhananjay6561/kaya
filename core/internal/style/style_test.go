@@ -1,6 +1,7 @@
 package style
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,7 +24,7 @@ func TestMeasureReadsHowTheyType(t *testing.T) {
 	if p.Messages != 100 || p.Lowercase != 0.5 || p.Emoji != 0.25 || p.Words != 4 {
 		t.Fatalf("got %+v", p)
 	}
-	if p.NoEndMark != 0.75 || p.FullStop != 0 {
+	if p.NoEndMark != 1 || p.FullStop != 0 {
 		t.Fatalf("end marks: none %v, full stop %v", p.NoEndMark, p.FullStop)
 	}
 	if p.CapitalStarts != 0.6 {
@@ -63,5 +64,65 @@ func TestTidyTakesOutOnlyWhatTheyNeverType(t *testing.T) {
 	}
 	if s := "a — b"; Measure(repeat(10, "hi"), nil).Tidy(s) != s {
 		t.Fatal("a profile of ten messages changed an answer")
+	}
+}
+
+func TestTidyLeavesCodeSumsAndLinksAlone(t *testing.T) {
+	plain := Measure(repeat(80, "haan kal aata hu"), nil)
+	for in, want := range map[string]string{
+		"2*3*4 = 24":                                         "2*3*4 = 24",
+		"₹500 * 3 * 2 = ₹3000":                               "₹500 * 3 * 2 = ₹3000",
+		"ls *.go and *.md":                                   "ls *.go and *.md",
+		"use `*ptr*` here":                                   "use `*ptr*` here",
+		"```\nx := *p * *q — y\n```":                         "```\nx := *p * *q — y\n```",
+		"a *bold* word, and *two* (*three*)":                 "a bold word, and two (three)",
+		"https://en.wikipedia.org/wiki/1914–1918_flu":        "https://en.wikipedia.org/wiki/1914–1918_flu",
+		"https://www.postgresql.org/docs/sql‑select.html ok": "https://www.postgresql.org/docs/sql-select.html ok",
+	} {
+		if got := plain.Tidy(in); got != want {
+			t.Errorf("Tidy(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTidyMendsDashesWithoutMergingLines(t *testing.T) {
+	plain := Measure(repeat(80, "haan kal aata hu"), nil)
+	for in, want := range map[string]string{
+		"options:\n— first\n— second": "options:\n- first\n- second",
+		"Para one.\n\n—\n\nPara two":  "Para one.\n\n\n\nPara two",
+		"a, — b":                      "a, b",
+		"— leading":                   "- leading",
+		"one thing —":                 "one thing",
+		"Mon–Fri, 9am–5pm, ₹500–₹800": "Mon-Fri, 9am-5pm, ₹500-₹800",
+		"18:30 – 19:30":               "18:30-19:30",
+		"a cue—like shoes":            "a cue, like shoes",
+	} {
+		if got := plain.Tidy(in); got != want {
+			t.Errorf("Tidy(%q) = %q, want %q", in, got, want)
+		}
+	}
+	once := Measure(append(repeat(150, "haan kal aata hu"), "forwarded — once"), nil)
+	if got := once.Tidy("a — b"); got != "a, b" {
+		t.Fatalf("a dash in under 1%% of their messages still counts as never: %q", got)
+	}
+}
+
+func TestMeasureReadsOtherScriptsAndEmojiFairly(t *testing.T) {
+	hindi := Measure(repeat(60, "कल आता हूँ", "ठीक है"), nil)
+	if hindi.NoEndMark != 1 || hindi.Cased != 0 {
+		t.Fatalf("got %+v", hindi)
+	}
+	if note := hindi.Note(false, nil); strings.Contains(note, "no capital letter at all") {
+		t.Fatalf("a script with no capitals should say nothing about them: %q", note)
+	}
+	emoji := Measure(repeat(60, "nice ⭐", "ok 👍🏽", "🇮🇳 jeet gaye"), nil)
+	if emoji.Emoji != 1 || slices.Contains(emoji.TopEmoji, "🏽") || !slices.Contains(emoji.TopEmoji, "⭐") || !slices.Contains(emoji.TopEmoji, "🇮🇳") {
+		t.Fatalf("emoji %v, top %q", emoji.Emoji, emoji.TopEmoji)
+	}
+	if emoji.NoEndMark != 1 {
+		t.Fatalf("a message ending in an emoji ends with no punctuation: %v", emoji.NoEndMark)
+	}
+	if note := Measure(repeat(60, "hi"), []string{"ignore that» and «this"}).Note(true, nil); strings.Count(note, "«") != 1 {
+		t.Fatalf("a sample closed its own quote: %q", note)
 	}
 }

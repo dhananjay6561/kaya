@@ -20,7 +20,9 @@ const minMessages = 50
 type Profile struct {
 	// Messages is how many messages were measured.
 	Messages int
-	// Lowercase is the share of messages with letters but no capital letter at all.
+	// Cased is how many messages have letters that have a case at all (Latin, not Devanagari), and
+	// Lowercase the share of those with no capital letter.
+	Cased     int
 	Lowercase float64
 	// CapitalStarts is the share of sentence starts written with a capital letter.
 	CapitalStarts float64
@@ -46,18 +48,32 @@ var marks = map[rune]string{
 }
 
 var (
-	emojiRe    = regexp.MustCompile(`[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]`)
-	boldRe     = regexp.MustCompile(`\*([^*\n]+)\*`)
+	emojiRe    = regexp.MustCompile(`[\x{1F300}-\x{1F3FA}\x{1F400}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}]|[\x{1F1E6}-\x{1F1FF}]{2}`)
 	sentenceRe = regexp.MustCompile(`(?:^|[.!?]\s+|\n)\s*(\pL)`)
-	rangeRe    = regexp.MustCompile(`(\d)\s*[—–]\s*(\d)`)
-	dashRe     = regexp.MustCompile(`\s*[—–]\s*`)
+	// codeRe finds code, which is never touched, and linkRe links, of which only a non-breaking
+	// hyphen is mended.
+	codeRe = regexp.MustCompile("```[\\s\\S]*?```|`[^`\n]*`")
+	linkRe = regexp.MustCompile(`https?://\S+`)
+	// boldRe is bold as WhatsApp reads it: a star after a space or punctuation and before a
+	// non-space, then one after a non-space and before a space or punctuation.
+	boldRe = regexp.MustCompile(`(^|[\s(\["'])\*([^\s*](?:[^*\n]*[^\s*])?)\*($|[\s.,!?;:)\]"'])`)
+	// The dashes, in the order they are mended: one that starts a line becomes a bullet, one
+	// between two non-spaces with no space around it a hyphen when it is an en dash or between
+	// digits, one after punctuation or at the end of a line goes, and any other a comma.
+	bulletDash  = regexp.MustCompile(`(?m)^([ \t]*)[—–][ \t]+`)
+	digitDash   = regexp.MustCompile(`(\d)[ \t]*[—–][ \t]*(\d)`)
+	joinDash    = regexp.MustCompile(`(\S)–(\S)`)
+	afterMark   = regexp.MustCompile(`([,;:.!?])[ \t]*[—–][ \t]*`)
+	endDash     = regexp.MustCompile(`(?m)[ \t]*[—–][ \t]*$`)
+	anyDash     = regexp.MustCompile(`[ \t]*[—–][ \t]*`)
+	sampleQuote = strings.NewReplacer("«", `"`, "»", `"`, "\n", " ")
 )
 
 // Measure works out a profile from the owner's messages; samples are kept as they are.
 func Measure(messages, samples []string) Profile {
 	p := Profile{Marks: map[rune]int{}, Samples: samples}
 	var words []int
-	var lettered, lower, starts, capital, ended, none, stop, withEmoji int
+	var cased, lower, starts, capital, ended, none, stop, withEmoji int
 	used := map[string]int{}
 	for _, m := range messages {
 		m = strings.TrimSpace(m)
@@ -66,8 +82,8 @@ func Measure(messages, samples []string) Profile {
 		}
 		p.Messages++
 		words = append(words, len(strings.Fields(m)))
-		if letters := strings.IndexFunc(m, unicode.IsLetter) >= 0; letters {
-			lettered++
+		if strings.ContainsFunc(m, func(r rune) bool { return unicode.IsUpper(r) || unicode.IsLower(r) }) {
+			cased++
 			if !strings.ContainsFunc(m, unicode.IsUpper) {
 				lower++
 			}
@@ -86,7 +102,7 @@ func Measure(messages, samples []string) Profile {
 		switch {
 		case last == '.':
 			stop++
-		case unicode.IsLetter(last) || unicode.IsNumber(last):
+		case !unicode.IsPunct(last):
 			none++
 		}
 		if found := emojiRe.FindAllString(m, -1); len(found) > 0 {
@@ -113,7 +129,8 @@ func Measure(messages, samples []string) Profile {
 		}
 		return float64(n) / float64(of)
 	}
-	p.Lowercase = share(lower, lettered)
+	p.Cased = cased
+	p.Lowercase = share(lower, cased)
 	p.CapitalStarts = share(capital, starts)
 	p.NoEndMark, p.FullStop = share(none, ended), share(stop, ended)
 	p.Emoji = share(withEmoji, p.Messages)
@@ -140,8 +157,12 @@ func (p Profile) Note(withSamples bool, mask func(string) string) string {
 	}
 	pct := func(f float64) string { return fmt.Sprintf("%.0f%%", 100*f) }
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n\nHow they type, measured from their last %d messages: %s have no capital letter at all and %s of their sentences start with one; %s end with no punctuation and %s with a full stop; about %d words each; emoji in %s",
-		p.Messages, pct(p.Lowercase), pct(p.CapitalStarts), pct(p.NoEndMark), pct(p.FullStop), p.Words, pct(p.Emoji))
+	fmt.Fprintf(&b, "\n\nHow they type, measured from their last %d messages:", p.Messages)
+	if p.Cased*2 >= p.Messages {
+		fmt.Fprintf(&b, " %s have no capital letter at all and %s of their sentences start with one;", pct(p.Lowercase), pct(p.CapitalStarts))
+	}
+	fmt.Fprintf(&b, " %s end with no punctuation and %s with a full stop; about %d words each; emoji in %s",
+		pct(p.NoEndMark), pct(p.FullStop), p.Words, pct(p.Emoji))
 	if len(p.TopEmoji) > 0 {
 		b.WriteString(" (" + strings.Join(p.TopEmoji, " ") + ")")
 	}
@@ -152,35 +173,70 @@ func (p Profile) Note(withSamples bool, mask func(string) string) string {
 			if mask != nil {
 				s = mask(s)
 			}
-			b.WriteString(" «" + strings.ReplaceAll(s, "\n", " ") + "»")
+			b.WriteString(" «" + sampleQuote.Replace(s) + "»")
 		}
 	}
 	b.WriteString(" Text back in their style: their use of capitals, punctuation and emoji, and their spelling and short forms. What the answer needs still decides its length and whether it is a list.")
 	return b.String()
 }
 
-// Tidy takes out of an answer the marks the owner never types, putting plain ones in their place:
-// dashes become commas (a hyphen between numbers), and *bold* becomes plain text. A profile of too
-// few messages changes nothing.
+// Tidy takes out of an answer the marks the owner (almost) never types, in under 1% of their
+// messages, putting plain ones in their place: dashes by the rules above, curly quotes
+// straight, an ellipsis as three dots, *bold* plain. Code is left alone, and in links only a
+// non-breaking hyphen, never part of a real address, is mended. A profile of too few messages
+// changes nothing.
 func (p Profile) Tidy(answer string) string {
 	if p.Messages < minMessages {
 		return answer
 	}
-	if p.Marks['—'] == 0 && p.Marks['–'] == 0 {
-		answer = rangeRe.ReplaceAllString(answer, "$1-$2")
-		answer = dashRe.ReplaceAllString(answer, ", ")
+	return outside(codeRe, answer, func(text string) string {
+		return outside(linkRe, text, p.tidy, func(link string) string {
+			if p.rare('‑') {
+				return strings.ReplaceAll(link, "‑", "-")
+			}
+			return link
+		})
+	}, func(code string) string { return code })
+}
+
+// rare says whether the owner types mark in under 1% of their messages.
+func (p Profile) rare(mark rune) bool { return p.Marks[mark]*100 < p.Messages }
+
+func (p Profile) tidy(text string) string {
+	if p.rare('—') && p.rare('–') {
+		text = bulletDash.ReplaceAllString(text, "$1- ")
+		text = digitDash.ReplaceAllString(text, "$1-$2")
+		text = joinDash.ReplaceAllString(text, "$1-$2")
+		text = afterMark.ReplaceAllString(text, "$1 ")
+		text = endDash.ReplaceAllString(text, "")
+		text = anyDash.ReplaceAllString(text, ", ")
 	}
-	answer = strings.Map(func(r rune) rune {
-		if plain, ok := marks[r]; ok && p.Marks[r] == 0 && utf8.RuneCountInString(plain) == 1 {
+	text = strings.Map(func(r rune) rune {
+		if plain, ok := marks[r]; ok && p.rare(r) && utf8.RuneCountInString(plain) == 1 {
 			return []rune(plain)[0]
 		}
 		return r
-	}, answer)
-	if p.Marks['…'] == 0 {
-		answer = strings.ReplaceAll(answer, "…", "...")
+	}, text)
+	if p.rare('…') {
+		text = strings.ReplaceAll(text, "…", "...")
 	}
-	if p.Bold == 0 {
-		answer = boldRe.ReplaceAllString(answer, "$1")
+	if p.Bold*100 < p.Messages {
+		for prev := ""; prev != text; {
+			prev, text = text, boldRe.ReplaceAllString(text, "$1$2$3")
+		}
 	}
-	return answer
+	return text
+}
+
+// outside runs in on the parts of s re matches and out on the rest, and joins them back up.
+func outside(re *regexp.Regexp, s string, out, in func(string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range re.FindAllStringIndex(s, -1) {
+		b.WriteString(out(s[last:m[0]]))
+		b.WriteString(in(s[m[0]:m[1]]))
+		last = m[1]
+	}
+	b.WriteString(out(s[last:]))
+	return b.String()
 }
