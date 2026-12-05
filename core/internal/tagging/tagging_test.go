@@ -432,7 +432,7 @@ func TestFitsABatchToItsInputTokens(t *testing.T) {
 
 func TestPassesOverOldMessagesAndRetagsEditedOnes(t *testing.T) {
 	r := newRig(t)
-	old := r.say(msg{body: "from last week", sentAt: time.Now().Add(-7 * 24 * time.Hour)})
+	old := r.say(msg{body: "from last week", sentAt: today.Add(-7 * 24 * time.Hour)})
 	edited := r.say(msg{body: "call at 4 tomorrow"})
 	m := (&model{locality: llm.Local}).script(
 		`{"tagged":[{"line":1,"tags":["reminder"],"task":"","mine":true,"reminder":"Call","due":"2026-11-27 16:00"}]}`,
