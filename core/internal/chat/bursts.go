@@ -2,7 +2,6 @@ package chat
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -19,6 +18,8 @@ const (
 	// halfAtLeast how long each half must be.
 	halveFrom   = 400
 	halfAtLeast = 120
+	// tinyPart is the shortest a message of three may be; a shorter one makes it two.
+	tinyPart = 60
 )
 
 var (
@@ -52,35 +53,45 @@ func Bursts(body, head, tail string) []string {
 	return parts
 }
 
-// even joins blocks, in order, into n messages whose longest is as short as it can be; between
-// equal choices, the earlier messages are the longer ones.
+// even joins blocks, in order, into n messages as close to the same length as they can be (the
+// least sum of squared lengths); between equal choices, the earlier messages are the longer ones.
+// Three messages fall back to two when one of them would be tiny.
 func even(blocks []string, n int) []string {
-	size := func(from, to int) int {
-		total := 2 * (to - from - 1)
-		for _, b := range blocks[from:to] {
-			total += utf8.RuneCountInString(b)
-		}
-		return total
+	prefix := make([]int, len(blocks)+1)
+	for i, b := range blocks {
+		prefix[i+1] = prefix[i] + utf8.RuneCountInString(b)
 	}
-	best, bestLongest := []int(nil), -1
-	try := func(cuts []int) {
-		longest, from := 0, 0
-		for _, to := range append(cuts, len(blocks)) {
-			longest = max(longest, size(from, to))
-			from = to
+	size := func(from, to int) int { return prefix[to] - prefix[from] + 2*(to-from-1) }
+	var best []int
+	bestCost, bestShortest := -1, 0
+	try := func(sizes ...int) bool {
+		cost, shortest := 0, sizes[0]
+		for _, l := range sizes {
+			cost += l * l
+			shortest = min(shortest, l)
 		}
-		if bestLongest < 0 || longest < bestLongest {
-			best, bestLongest = slices.Clone(cuts), longest
+		if bestCost >= 0 && cost >= bestCost {
+			return false
 		}
+		bestCost, bestShortest = cost, shortest
+		return true
 	}
-	for i := len(blocks) - 1; i >= 1; i-- {
+	last := len(blocks)
+	for i := last - 1; i >= 1; i-- {
 		if n == 2 {
-			try([]int{i})
+			if try(size(0, i), size(i, last)) {
+				best = []int{i}
+			}
 			continue
 		}
-		for j := len(blocks) - 1; j > i; j-- {
-			try([]int{i, j})
+		for j := last - 1; j > i; j-- {
+			if try(size(0, i), size(i, j), size(j, last)) {
+				best = []int{i, j}
+			}
 		}
+	}
+	if n == 3 && bestShortest < tinyPart {
+		return even(blocks, 2)
 	}
 	var parts []string
 	from := 0
