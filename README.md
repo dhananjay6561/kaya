@@ -108,6 +108,12 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   and tool notes under the answer they belong to; the messages are queued together, so they arrive
   in order, and memory keeps them as one answer. A concrete next step she can really do may close
   it; a vague offer of help never does.
+- **Texts the way you type.** Kaya measures how you write from your own last 500 messages (never
+  her own): how often you use capitals, how you end a message, emoji, how long your messages are,
+  and keeps a few of your questions to her as samples. Each answer is written in that style, and
+  any mark you never type (em dashes, curly quotes, *bold*) is taken out in code. The profile is
+  measured again every six hours, so it follows you as your typing changes, and works the same for
+  anyone who runs Kaya.
 - **Answers from your chats.** Ask "what did Rahul say about Saturday?", "usne ab kya bola?" or
   "¿qué dijo María ayer?" and a small model first works out what to search for: who you mean (even
   from your last question), what about, whether you want the newest messages, and which days. Kaya
