@@ -14,9 +14,20 @@ import (
 // DefaultExchanges is how many past exchanges ReadConversation reads when asked for none.
 const DefaultExchanges = 50
 
+// AnswerSQL is the whole of exchange e's answer whose first message is a: then the rest of the
+// messages it went out as, in the order sent, a blank line apart, leaving out any deleted.
+const AnswerSQL = `concat_ws(E'\n\n', a.body, (
+  SELECT string_agg(p.body, E'\n\n' ORDER BY u.n)
+  FROM unnest(e.answer_part_wa_ids) WITH ORDINALITY u(wa_id, n)
+  JOIN messages p ON p.chat_id = a.chat_id AND p.wa_id = u.wa_id AND p.from_me AND p.deleted_at IS NULL))`
+
+// AnswerIDsSQL lists the message ids of the rest of exchange e's answer whose first message is a.
+const AnswerIDsSQL = `ARRAY(SELECT p.id FROM messages p
+  WHERE p.chat_id = a.chat_id AND p.wa_id = ANY(e.answer_part_wa_ids) AND p.from_me)`
+
 const conversationSQL = `
 SELECT q.id, coalesce(nullif(btrim(q.body), ''), (SELECT t.text FROM transcripts t WHERE t.message_id = q.id AND t.state = 'done')) AS question,
-       a.body AS answer, q.sent_at
+       ` + AnswerSQL + ` AS answer, q.sent_at
 FROM (SELECT * FROM exchanges ORDER BY id DESC LIMIT $1 * 2) e
 JOIN messages q ON q.id = e.question_message_id
 JOIN messages a ON a.chat_id = q.chat_id AND a.wa_id = e.answer_wa_id AND a.from_me
