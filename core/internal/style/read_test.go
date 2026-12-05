@@ -81,6 +81,12 @@ func TestReadMeasuresOnlyWhatTheOwnerTyped(t *testing.T) {
 	r.sentByKaya(answer)
 	r.exec("INSERT INTO exchanges (question_message_id, answer_wa_id) VALUES ($1, $2)", question, answer)
 	r.say(r.self, true, "A Note They Never Asked Kaya About.")
+	forwarded, _ := r.say(r.friends, true, "Forwarded News — With A Dash.")
+	r.exec("UPDATE messages SET forwarded = true WHERE id = $1", forwarded)
+	r.say(r.friends, true, "Sent By Kaya Long Ago — Its Request Is Gone.")
+	r.exec(`INSERT INTO pending_actions (kind, target_jid, summary, payload, state, expires_at, shown_at, shown_wa_id, decided_at, decided_by)
+		VALUES ('send_message', '120363000000000001@g.us', 'Send', '{"text": "Sent By Kaya Long Ago — Its Request Is Gone."}', 'done',
+		        now() + interval '10 minutes', now(), '3EB0SHOWN', now(), 1)`)
 	command, _ := r.say(r.self, true, "/status")
 	r.exec("INSERT INTO exchanges (question_message_id, answer_wa_id) VALUES ($1, '3EB0SLASHANSWER')", command)
 
@@ -115,5 +121,17 @@ func TestLearnerMeasuresAgainOnlyAfterAWhile(t *testing.T) {
 	now = now.Add(refresh)
 	if later, _ := l.Profile(bg); later.Messages != 61 {
 		t.Fatalf("did not measure again after %s: %d", refresh, later.Messages)
+	}
+}
+
+func TestReadIsEmptyUntilTheOwnersChatIsKnown(t *testing.T) {
+	r := newRig(t)
+	for range 60 {
+		r.say(r.self, true, "Kaya Wrote This — Long Ago.")
+	}
+	r.exec("DELETE FROM connection_state")
+	p, err := Read(bg, r.core)
+	if err != nil || p.Messages != 0 {
+		t.Fatalf("got %d messages, %v", p.Messages, err)
 	}
 }
