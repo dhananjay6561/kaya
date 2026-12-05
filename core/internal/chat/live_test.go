@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/dhananjay6561/kaya/kit/store"
 	"io"
 	"log/slog"
 	"os"
@@ -29,6 +28,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/tagging"
 	"github.com/dhananjay6561/kaya/core/internal/tools"
 	"github.com/dhananjay6561/kaya/core/internal/web"
+	"github.com/dhananjay6561/kaya/kit/store"
 )
 
 // TestLiveGroq asks the real Groq one made-up question from testdata/live.json, chosen by
