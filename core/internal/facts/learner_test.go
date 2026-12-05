@@ -396,12 +396,19 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestAOneQuestionMessageStatesNothing(t *testing.T) {
 	for message, want := range map[string]bool{
-		"March mai maine Ritu ko bday wish kiya tha?": true,
-		"did I call Sam in May??":                     true,
-		"I moved to Pune. any good cafes?":            false,
-		"main Keploy mein DevRel hoon":                false,
-		"yaad rakhna meri behen Priya hai":            false,
-		"kya?\nhaan main Pune mein hoon":              false,
+		"March mai maine Ritu ko bday wish kiya tha?":  true,
+		"did I call Sam in May??":                      true,
+		"is 2.5 enough?":                               true,
+		"Sam ko call kiya tha? 🤔":                      true,
+		"kya maine bola tha?!":                         true,
+		"क्या मैंने कहा था？":                           true,
+		"I moved to Pune. any good cafes?":             false,
+		"I moved to Pune, any good cafes?":             false,
+		"yaad rakhna meri behen Priya hai, theek hai?": false,
+		"मैं पुणे में रहता हूँ। कोई अच्छा कैफ़े?": false,
+		"main Keploy mein DevRel hoon":     false,
+		"yaad rakhna meri behen Priya hai": false,
+		"kya?\nhaan main Pune mein hoon":   false,
 	} {
 		if got := asksOnly(message); got != want {
 			t.Errorf("asksOnly(%q) = %v, want %v", message, got, want)
