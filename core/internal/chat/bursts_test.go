@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBursts(t *testing.T) {
@@ -129,4 +130,35 @@ func TestBurstsNeverCutAParagraph(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestEvenBalancesEveryMessageAndAvoidsTinyOnes(t *testing.T) {
+	block := func(n int) string { return strings.Repeat("x", n) }
+	got := even([]string{block(100), block(100), block(100), block(100), block(900)}, 3)
+	if len(got) != 3 || len(got[0]) != 202 || len(got[1]) != 202 || len(got[2]) != 900 {
+		t.Fatalf("got lengths %d", lengths(got))
+	}
+	got = even([]string{block(10), block(590), block(10)}, 3)
+	if len(got) != 2 {
+		t.Fatalf("a three-way split with a tiny message should be two, got lengths %d", lengths(got))
+	}
+}
+
+func TestBurstsStaysFastOnManyShortParagraphs(t *testing.T) {
+	body := strings.TrimSuffix(strings.Repeat("ok.\n\n", 1600), "\n\n")
+	started := time.Now()
+	if got := Bursts(body, "", ""); len(got) != 3 || strings.Join(got, "\n\n") != body {
+		t.Fatalf("got %d messages", len(got))
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("took %s", took)
+	}
+}
+
+func lengths(parts []string) []int {
+	out := make([]int, len(parts))
+	for i, p := range parts {
+		out[i] = len(p)
+	}
+	return out
 }
