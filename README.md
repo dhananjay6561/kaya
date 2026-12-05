@@ -102,7 +102,11 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   the recent conversation. Try it from a terminal: `docker compose exec core /core search "money"`.
 - **Talks like a friend, not a bot.** Kaya texts like a close friend who happens to be scarily
   capable: short, warm, cheeky, in your language and script, and honest about what she can and
-  cannot do yet.
+  cannot do yet. A long answer goes out as two or three short messages, the way a friend texts: the
+  answer, then the details, then a short closing line or a next step she can really do. It is split
+  only between paragraphs (or, for one long paragraph, at a sentence), never inside a list or code,
+  with links and tool notes under the answer they belong to; the messages are queued together, so
+  they arrive in order, and memory keeps them as one answer.
 - **Answers from your chats.** Ask "what did Rahul say about Saturday?", "usne ab kya bola?" or
   "¿qué dijo María ayer?" and a small model first works out what to search for: who you mean (even
   from your last question), what about, whether you want the newest messages, and which days. Kaya
@@ -504,7 +508,8 @@ erDiagram
     exchanges {
         bigint id PK
         bigint question_message_id UK
-        text answer_wa_id "Kaya's answer"
+        text answer_wa_id "Kaya's answer, its first message"
+        text_array answer_part_wa_ids "the rest, when sent as a few"
         timestamptz created_at
     }
     chunks {
@@ -643,7 +648,8 @@ erDiagram
 each chunk is a few messages of one chat embedded as one vector, and each indexed message points at
 its chunk. `commands` is the inbox of what DJ typed in his own
 chat; finished rows are deleted after 30 days. `exchanges` is the conversation memory, one row per
-question and answer, kept for good. `facts` is what Kaya knows about DJ, told with `/remember` or
+question and answer, kept for good; a long answer Kaya sent as a few messages is one row, its first
+message in `answer_wa_id` and the rest, in order, in `answer_part_wa_ids`. `facts` is what Kaya knows about DJ, told with `/remember` or
 learned from his exchanges; `fact_learning` is how far the learner has read them, moved in the same
 transaction as the facts each exchange gave. `message_tags` has a row for every new message tagging
 has read, `tasks` the tasks and reminders it found, and `tagging` where it started and what it spent
@@ -907,7 +913,8 @@ TEST_DATABASE_URL=postgres://kaya:kaya@localhost:5432/kaya make test
   files are the spec; change one only together with a deliberate change of behaviour.
 - **Live tests.** A few tests ask the real Groq (and, for web search, a real SearXNG) and check
   behaviour no fake can: tools are called when they should be, answers carry the right links and
-  times, planted messages change nothing, and no phone number reaches a search engine. They run
+  times, long answers split into short messages in sensible places, planted messages change
+  nothing, and no phone number reaches a search engine. They run
   only with the `live` build tag and a key, and wait between questions to stay inside Groq's free
   limits:
 
