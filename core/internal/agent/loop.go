@@ -130,7 +130,8 @@ func (o *Options) defaults() error {
 
 // Run asks the model r with the tools offered, runs the calls it makes and asks again with the
 // results, until it answers without calling one. A call the provider could not read is asked
-// again once. When ctx ends, or a tool fails with a fatal error, Run stops with that error.
+// again once; when that fails too and r made it call a tool, it is asked a last time without
+// making it. When ctx ends, or a tool fails with a fatal error, Run stops with that error.
 func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) {
 	if err := o.defaults(); err != nil {
 		return Result{}, err
@@ -150,6 +151,14 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 	for round := 0; ; round++ {
 		c, err := o.LLM.Complete(ctx, r)
 		var failed *llm.Error
+		if err != nil && errors.As(err, &failed) && failed.Code == llm.BadToolCall && r.ToolChoice != "" && retried {
+			// A provider refuses an answer given instead of the tool call it was made to make. Asked
+			// again as it was and still answering, the model is asked once more free to choose.
+			o.Logger.Warn("the model answered instead of making the tool call it had to; asking again without making it", "tool", r.ToolChoice)
+			r.ToolChoice = ""
+			round--
+			continue
+		}
 		if err != nil && errors.As(err, &failed) && failed.Code == llm.BadToolCall && !retried {
 			o.Logger.Warn("the model made a tool call the provider could not read; asking again")
 			retried = true
