@@ -2,6 +2,7 @@ package chat
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -11,9 +12,9 @@ const (
 	// burstFrom is how long an answer must be before it goes out as a few messages; anything
 	// shorter reads fine as one.
 	burstFrom = 280
-	// closingUpTo is how long the last block may be and still go out on its own, as the closing
-	// line or offer after the details; a longer one stays with them.
-	closingUpTo = 320
+	// threeFrom is how long an answer must be before it may go out as three messages; below it,
+	// two, as the app Kaya is modelled on mostly sends.
+	threeFrom = 600
 	// halveFrom is how long one paragraph must be before it is split in two at a sentence, and
 	// halfAtLeast how long each half must be.
 	halveFrom   = 400
@@ -25,32 +26,68 @@ var (
 	bareLink = regexp.MustCompile(`^(?:https?://\S+\s*)+$`)
 )
 
-// Bursts splits a long answer into two or three WhatsApp messages, the way a friend texts: the
-// answer, then the details, then a short closing line. It splits only between paragraphs, never
-// inside one, a list or code, and keeps a paragraph ending in a colon with what follows it. head
-// goes under the first message, since the links and tool notes there are about the answer; tail
-// goes under the last. A short answer, or one with nothing to split it at, comes back as one.
+// Bursts splits a long answer into two WhatsApp messages, or three when it is really long, the
+// way a friend texts, with the cuts where the messages come out most even. It splits only between
+// paragraphs, never inside one, a list or code, and keeps a paragraph ending in a colon with what
+// follows it; one long paragraph is halved at a sentence. head goes under the first message, since
+// the links and tool notes there are about the answer; tail goes under the last. A short answer,
+// or one with nothing to split it at, comes back as one.
 func Bursts(body, head, tail string) []string {
 	whole := join(body, tail, head)
 	blocks := paragraphs(body)
 	if len(blocks) == 1 {
 		blocks = halve(blocks[0])
 	}
-	if len(blocks) < 2 || utf8.RuneCountInString(body) < burstFrom {
+	length := utf8.RuneCountInString(body)
+	if len(blocks) < 2 || length < burstFrom {
 		return []string{whole}
 	}
-	parts := []string{blocks[0]}
-	rest := blocks[1:]
-	var closing string
-	if last := rest[len(rest)-1]; len(rest) >= 2 && utf8.RuneCountInString(last) <= closingUpTo {
-		closing, rest = last, rest[:len(rest)-1]
+	n := 2
+	if length >= threeFrom && len(blocks) >= 3 {
+		n = 3
 	}
-	parts = append(parts, strings.Join(rest, "\n\n"))
-	if closing != "" {
-		parts = append(parts, closing)
-	}
+	parts := even(blocks, n)
 	parts[0] = join(parts[0], head)
 	parts[len(parts)-1] = join(parts[len(parts)-1], tail)
+	return parts
+}
+
+// even joins blocks, in order, into n messages whose longest is as short as it can be; between
+// equal choices, the earlier messages are the longer ones.
+func even(blocks []string, n int) []string {
+	size := func(from, to int) int {
+		total := 2 * (to - from - 1)
+		for _, b := range blocks[from:to] {
+			total += utf8.RuneCountInString(b)
+		}
+		return total
+	}
+	best, bestLongest := []int(nil), -1
+	try := func(cuts []int) {
+		longest, from := 0, 0
+		for _, to := range append(cuts, len(blocks)) {
+			longest = max(longest, size(from, to))
+			from = to
+		}
+		if bestLongest < 0 || longest < bestLongest {
+			best, bestLongest = slices.Clone(cuts), longest
+		}
+	}
+	for i := len(blocks) - 1; i >= 1; i-- {
+		if n == 2 {
+			try([]int{i})
+			continue
+		}
+		for j := len(blocks) - 1; j > i; j-- {
+			try([]int{i, j})
+		}
+	}
+	var parts []string
+	from := 0
+	for _, to := range append(best, len(blocks)) {
+		parts = append(parts, strings.Join(blocks[from:to], "\n\n"))
+		from = to
+	}
 	return parts
 }
 
