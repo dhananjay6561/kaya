@@ -245,10 +245,15 @@ func TestNamesKayasAnswersInTheOwnChat(t *testing.T) {
 	if err := r.admin.QueryRow(bg, "SELECT wa_id FROM messages WHERE id = $1", a).Scan(&answerWaID); err != nil {
 		t.Fatal(err)
 	}
-	r.exec("INSERT INTO exchanges (question_message_id, answer_wa_id) VALUES ($1, $2)", q, answerWaID)
+	more := r.add(msg{chat: self, fromMe: true, ago: 89 * time.Minute, body: str("Ask me anything.")})
+	var moreWaID string
+	if err := r.admin.QueryRow(bg, "SELECT wa_id FROM messages WHERE id = $1", more).Scan(&moreWaID); err != nil {
+		t.Fatal(err)
+	}
+	r.exec("INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES ($1, $2, ARRAY[$3])", q, answerWaID, moreWaID)
 	r.pass()
 	got := strings.Join(r.fake.texts(), "|")
-	if !strings.Contains(got, "Me: who are you?") || !strings.Contains(got, "Kaya: I'm Kaya.") {
+	if !strings.Contains(got, "Me: who are you?") || !strings.Contains(got, "Kaya: I'm Kaya.") || !strings.Contains(got, "Kaya: Ask me anything.") {
 		t.Fatalf("sent %q", got)
 	}
 }

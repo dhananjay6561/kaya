@@ -195,6 +195,22 @@ func TestRecallFindsOlderExchangesAndLeavesOutTheExcludedAndOtherChats(t *testin
 	}
 }
 
+func TestRecallBringsBackTheWholeOfAnAnswerSentAsAFew(t *testing.T) {
+	r := newRig(t)
+	self := r.one("INSERT INTO chats (kind, contact_id) VALUES ('direct', $1) RETURNING id", r.me)
+	r.exchange(self, 60*24*60, "best biryani place", "Try Paradise.")
+	more := r.add(msg{chat: self, fromMe: true, ago: 60*24*time.Hour - 20*time.Second, body: str("Order the mutton biryani there.")})
+	r.exec("UPDATE exchanges SET answer_part_wa_ids = ARRAY[(SELECT wa_id FROM messages WHERE id = $1)]", more)
+	r.pass()
+	got, err := r.recaller().Recall(bg, "best biryani place", nil, time.Time{}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Answer != "Try Paradise.\n\nOrder the mutton biryani there." {
+		t.Fatalf("recalled %+v", got)
+	}
+}
+
 func TestRecallIsNotCrowdedOutByARecentConversationOnTheSameTopic(t *testing.T) {
 	r := newRig(t)
 	self := r.one("INSERT INTO chats (kind, contact_id) VALUES ('direct', $1) RETURNING id", r.me)
