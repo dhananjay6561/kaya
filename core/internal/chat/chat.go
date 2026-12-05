@@ -110,9 +110,11 @@ const (
 	cutShort        = "(Cut short here. Ask for less, or for the rest.)"
 	goingInCircles  = "I went round in circles with my tools on that one. Try asking another way."
 	maxProposalNote = 300
-	// samplesFrom is the context size from which DJ's own messages go along as style samples;
-	// below it only the numbers do, so they never push the conversation out.
-	samplesFrom = 3000
+	// styleFrom is the context size from which how DJ types goes along with every question; below
+	// it the note would push the recent conversation out, so only the marks he never types are
+	// taken out of the answer. styleWait is how long reading it may take.
+	styleFrom = 3000
+	styleWait = 2 * time.Second
 )
 
 // New checks the options and returns a Chat.
@@ -159,18 +161,23 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	}
 	var typing style.Profile
 	if o.Style != nil {
-		if p, err := o.Style(ctx); err == nil {
-			typing = p
-		} else {
-			o.Logger.Warn("could not read how they type; answering without it", logging.Err(err))
+		read, cancel := context.WithTimeout(ctx, styleWait)
+		var err error
+		typing, err = o.Style(read)
+		cancel()
+		if err != nil {
+			o.Logger.Warn("could not read how they type; using what was known", "messages", typing.Messages, logging.Err(err))
 		}
 	}
-	styleNote := typing.Note(o.LLM.ContextTokens() >= samplesFrom, func(s string) string {
-		if privacy == nil {
-			return s
-		}
-		return privacy.Mask(s, "")
-	})
+	styleNote := ""
+	if o.LLM.ContextTokens() >= styleFrom {
+		styleNote = typing.Note(true, func(s string) string {
+			if privacy == nil {
+				return s
+			}
+			return privacy.Mask(s, "")
+		})
+	}
 	offered, toolTokens := o.Tools, c.toolTokens
 	var excerpts, unknown, known []string
 	var chatSearch memory.ChatSearch

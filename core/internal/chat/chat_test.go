@@ -412,12 +412,16 @@ func TestReplyWritesInTheOwnersStyle(t *testing.T) {
 		t.Fatalf("the system message lacks their style: %q", system)
 	}
 
-	small := llm.NewStub(llm.StubOptions{ContextTokens: 2000, Reply: func(llm.Request) string { return "ok" }})
-	reply(t, newChat(t, Options{LLM: small, Style: func(context.Context) (style.Profile, error) { return typing, nil }}), "x")
-	if system := small.Requests()[0].Messages[0].Content; !strings.Contains(system, "How they type") || strings.Contains(system, "«") {
-		t.Fatal("at a small budget only the numbers go along, never the samples")
+	small := llm.NewStub(llm.StubOptions{ContextTokens: 2000, Reply: func(llm.Request) string { return "a — b" }})
+	got = reply(t, newChat(t, Options{LLM: small, Style: func(context.Context) (style.Profile, error) { return typing, nil }}), "x")
+	if system := small.Requests()[0].Messages[0].Content; strings.Contains(system, "How they type") || got.Text != "a, b" {
+		t.Fatalf("at a small budget the note must stay out and the answer still be tidied: %q", got.Text)
 	}
 
+	stale := llm.NewStub(llm.StubOptions{ContextTokens: 4000, Reply: func(llm.Request) string { return "a — b" }})
+	if got := reply(t, newChat(t, Options{LLM: stale, Style: func(context.Context) (style.Profile, error) { return typing, errors.New("db away") }}), "x"); got.Text != "a, b" {
+		t.Fatalf("the last profile known is used when reading fails: %q", got.Text)
+	}
 	failing := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return "a — b" }})
 	if got := reply(t, newChat(t, Options{LLM: failing, Style: func(context.Context) (style.Profile, error) { return style.Profile{}, errors.New("db away") }}), "x"); got.Text != "a — b" {
 		t.Fatalf("without a profile the answer is left as it is: %q", got.Text)
