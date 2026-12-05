@@ -275,8 +275,18 @@ func TestACallTheProviderCouldNotReadIsAskedAgainOnce(t *testing.T) {
 	forced := question
 	forced.ToolChoice = "echo"
 	res, err = Run(bg, Options{LLM: m, Tools: registry(t, echoTool(new([]string))), Logger: quiet}, forced)
-	if err != nil || res.Completion.Text != "fine" || len(m.requests) != 3 || m.requests[1].ToolChoice != "echo" || m.requests[2].ToolChoice != "" {
+	if err != nil || res.Completion.Text != "fine" || !res.Unforced || len(m.requests) != 3 ||
+		m.requests[0].ToolChoice != "echo" || m.requests[1].ToolChoice != "echo" || m.requests[2].ToolChoice != "" {
 		t.Fatalf("a forced call answered instead should be asked again as it was, then unforced: %+v, %v, %d requests", res, err, len(m.requests))
+	}
+	m = &model{locality: llm.Local, steps: []step{failing(llm.BadToolCall), failing(llm.BadToolCall), failing(llm.BadToolCall), answer("unused")}}
+	if _, err := Run(bg, Options{LLM: m, Tools: registry(t, echoTool(new([]string))), Logger: quiet}, forced); !errors.As(err, &failed) || len(m.requests) != 3 {
+		t.Fatalf("three failures should end after three requests: %v after %d", err, len(m.requests))
+	}
+	m = &model{locality: llm.Local, steps: []step{calls(call("a", "echo", `{"text":"x"}`)), failing(llm.BadToolCall), failing(llm.BadToolCall), answer("unused")}}
+	res, err = Run(bg, Options{LLM: m, Tools: registry(t, echoTool(new([]string))), Logger: quiet}, forced)
+	if !errors.As(err, &failed) || len(m.requests) != 3 || res.Unforced {
+		t.Fatalf("after the forced round a failure gets one plain retry only: %v after %d", err, len(m.requests))
 	}
 	m = &model{locality: llm.Local, steps: []step{failing(llm.RateLimited), answer("unused")}}
 	if _, err := Run(bg, Options{LLM: m, Tools: registry(t, echoTool(new([]string))), Logger: quiet}, question); !errors.As(err, &failed) || len(m.requests) != 1 {
