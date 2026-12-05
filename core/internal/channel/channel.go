@@ -66,6 +66,7 @@ type Channel interface {
 	Check(ctx context.Context) error
 	Send(ctx context.Context, m OutgoingMessage, o SendOptions) (SentMessage, error)
 	// SendAll sends ms one after another, in order, as one answer: all of them are queued or none.
+	// When some are not sent it returns the ones that were, in order, with the first failure.
 	SendAll(ctx context.Context, ms []OutgoingMessage, o SendOptions) ([]SentMessage, error)
 	// Follow waits for a message already queued under key; nil if none was queued.
 	Follow(ctx context.Context, key string) (*SentMessage, error)

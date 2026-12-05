@@ -155,6 +155,24 @@ func TestQueuesTheMessagesOfOneAnswerTogetherInOrder(t *testing.T) {
 	}
 }
 
+func TestReturnsTheMessagesSentWhenTheGatewayGaveUpOnOne(t *testing.T) {
+	r := newSendRig(t)
+	r.linked()
+	g := r.channel(nil)
+	ms := []OutgoingMessage{{IdempotencyKey: "p:chat", Text: "answer"}, {IdempotencyKey: "p:chat:2", Text: "tips"}, {IdempotencyKey: "p:chat:3", Text: "offer"}}
+	sending := background(func() ([]SentMessage, error) { return g.SendAll(bg, ms, SendOptions{TextMayChange: true}) })
+	eventually(t, "the queued requests", func() bool { return len(r.queued()) == 3 })
+	rows := r.queued()
+	r.gatewaySends(rows[0].id, "3EB0FIRST")
+	exec(t, r.admin, "UPDATE send_requests SET state = 'failed', error = 'expired', finished_at = now() WHERE id = $1", rows[1].id)
+	r.gatewaySends(rows[2].id, "3EB0THIRD")
+	got := await(t, sending)
+	var failed *SendFailedError
+	if !errors.As(got.err, &failed) || failed.Code != "expired" || len(got.value) != 2 || got.value[0].ID != "3EB0FIRST" || got.value[1].ID != "3EB0THIRD" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func TestSendsARepeatedIdempotencyKeyOnlyOnce(t *testing.T) {
 	r := newSendRig(t)
 	r.linked()

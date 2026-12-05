@@ -107,14 +107,15 @@ func (s *Stub) Send(ctx context.Context, m OutgoingMessage, o SendOptions) (Sent
 	return result, nil
 }
 
-// SendAll records ms in order, each once per idempotency key.
+// SendAll records ms in order, each once per idempotency key, and stops at the first that fails.
 func (s *Stub) SendAll(ctx context.Context, ms []OutgoingMessage, o SendOptions) ([]SentMessage, error) {
-	sent := make([]SentMessage, len(ms))
-	for i, m := range ms {
-		var err error
-		if sent[i], err = s.Send(ctx, m, o); err != nil {
-			return nil, err
+	var sent []SentMessage
+	for _, m := range ms {
+		one, err := s.Send(ctx, m, o)
+		if err != nil {
+			return sent, err
 		}
+		sent = append(sent, one)
 	}
 	return sent, nil
 }

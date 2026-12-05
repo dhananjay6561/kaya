@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,14 +58,17 @@ func (w *watched) Send(ctx context.Context, m channel.OutgoingMessage, o channel
 }
 
 func (w *watched) SendAll(ctx context.Context, ms []channel.OutgoingMessage, o channel.SendOptions) ([]channel.SentMessage, error) {
-	sent := make([]channel.SentMessage, len(ms))
-	for i, m := range ms {
-		var err error
-		if sent[i], err = w.Send(ctx, m, o); err != nil {
-			return nil, err
+	var sent []channel.SentMessage
+	var failed error
+	for _, m := range ms {
+		one, err := w.Send(ctx, m, o)
+		if err != nil {
+			failed = cmp.Or(failed, err)
+			continue
 		}
+		sent = append(sent, one)
 	}
-	return sent, nil
+	return sent, failed
 }
 
 func (w *watched) sent() []channel.OutgoingMessage { return w.Sent() }
@@ -425,6 +429,36 @@ func TestSendsALongAnswerAsItsMessagesInOrderAndRemembersThemAll(t *testing.T) {
 	_, retried, err := r.ch.Receive(bg, "dal makhani kahan se", again)
 	if err != nil || !slices.Equal(retried.AnswerIDs, handled.AnswerIDs) || len(r.ch.sent()) != 3 || calls != 1 {
 		t.Fatalf("a retry follows every message already sent: %+v %v, %d calls", retried, err, calls)
+	}
+}
+
+func TestRemembersTheMessagesThatWentWhenTheRestOfAnAnswerExpired(t *testing.T) {
+	expired := func(m channel.OutgoingMessage) error {
+		if strings.HasSuffix(m.IdempotencyKey, ":chat:2") {
+			return &channel.SendFailedError{RequestID: m.IdempotencyKey, Code: "expired"}
+		}
+		return nil
+	}
+	r := newRig(t, rigOptions{fail: expired, chat: func(context.Context, channel.IncomingMessage) (ChatAnswer, error) {
+		return ChatAnswer{Text: "answer\n\ntips\n\noffer", Parts: []string{"answer", "tips", "offer"}, Remember: true}, nil
+	}})
+	_, handled, err := r.ch.Receive(bg, "dal makhani kahan se", now)
+	if err != nil || len(handled.AnswerIDs) != 2 {
+		t.Fatalf("got %+v %v", handled, err)
+	}
+	for _, m := range r.ch.sent() {
+		if strings.Contains(m.Text, "nothing was done") {
+			t.Fatalf("DJ was told nothing was done after getting the answer: %q", m.Text)
+		}
+	}
+
+	all := newRig(t, rigOptions{fail: func(channel.OutgoingMessage) error {
+		return &channel.SendFailedError{Code: "expired"}
+	}, chat: func(context.Context, channel.IncomingMessage) (ChatAnswer, error) {
+		return ChatAnswer{Text: "a\n\nb", Parts: []string{"a", "b"}, Remember: true}, nil
+	}})
+	if _, handled, err := all.ch.Receive(bg, "x", now); err == nil || len(handled.AnswerIDs) != 0 {
+		t.Fatalf("an answer none of which was sent still fails: %+v %v", handled, err)
 	}
 }
 
