@@ -110,6 +110,9 @@ const (
 	cutShort        = "(Cut short here. Ask for less, or for the rest.)"
 	goingInCircles  = "I went round in circles with my tools on that one. Try asking another way."
 	maxProposalNote = 300
+	// unchecked goes under an answer to a question that needed the web when the model answered
+	// without searching, so DJ knows nothing in it was checked.
+	unchecked = "(Not checked on the web, this one is from what I know.)"
 	// styleFrom is the context size from which how DJ types goes along with every question; below
 	// it the note would push the recent conversation out, so only the marks he never types are
 	// taken out of the answer. styleWait is how long reading it may take.
@@ -208,6 +211,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	var sources []string
 	var evidence []agent.Shown
 	var owner, forced string
+	var unforced bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -224,6 +228,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 			}
 		}
 		sources, evidence = res.Sources, res.Evidence
+		unforced = unforced || res.Unforced
 		if err != nil {
 			return completion, err
 		}
@@ -385,6 +390,9 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 			return withNotes(Answer{Text: "I ran out of room before I could answer. Try a narrower question."}, notes), nil
 		}
 		return withNotes(Answer{Text: "I had no answer to that. Try asking another way."}, notes), nil
+	}
+	if unforced && len(evidence) == 0 {
+		notes = append(notes, unchecked)
 	}
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
 	answer = ClipTo(answer, o.MaxReplyLength)
