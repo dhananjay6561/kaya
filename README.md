@@ -102,11 +102,12 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   the recent conversation. Try it from a terminal: `docker compose exec core /core search "money"`.
 - **Talks like a friend, not a bot.** Kaya texts like a close friend who happens to be scarily
   capable: short, warm, cheeky, in your language and script, and honest about what she can and
-  cannot do yet. A long answer goes out as two or three short messages, the way a friend texts: the
-  answer, then the details, then a short closing line or a next step she can really do. It is split
-  only between paragraphs (or, for one long paragraph, at a sentence), never inside a list or code,
-  with links and tool notes under the answer they belong to; the messages are queued together, so
-  they arrive in order, and memory keeps them as one answer.
+  cannot do yet. A long answer goes out as two short messages, or three when it is really long, the
+  way a friend texts, a second or two apart and about even in size. It is split only between
+  paragraphs (or, for one long paragraph, at a sentence), never inside a list or code, with links
+  and tool notes under the answer they belong to; the messages are queued together, so they arrive
+  in order, and memory keeps them as one answer. A concrete next step she can really do may close
+  it; a vague offer of help never does.
 - **Answers from your chats.** Ask "what did Rahul say about Saturday?", "usne ab kya bola?" or
   "¿qué dijo María ayer?" and a small model first works out what to search for: who you mean (even
   from your last question), what about, whether you want the newest messages, and which days. Kaya
