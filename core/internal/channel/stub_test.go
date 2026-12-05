@@ -83,12 +83,12 @@ func TestStubDeliversToEveryHandlerUntilItUnsubscribes(t *testing.T) {
 	})
 	s.OnMessage(func(_ context.Context, m IncomingMessage) (Handled, error) {
 		seen = append(seen, "b:"+m.Text)
-		return Handled{AnswerID: "3EB0B"}, nil
+		return Handled{AnswerIDs: []string{"3EB0B"}}, nil
 	})
 	_, handled, _ := s.Receive(bg, "one", ReceiveOptions{})
 	off()
 	_, _, _ = s.Receive(bg, "two", ReceiveOptions{})
-	if !slices.Equal(seen, []string{"a:one", "b:one", "b:two"}) || handled.AnswerID != "3EB0B" {
+	if !slices.Equal(seen, []string{"a:one", "b:one", "b:two"}) || !slices.Equal(handled.AnswerIDs, []string{"3EB0B"}) {
 		t.Fatalf("seen %v, handled %+v", seen, handled)
 	}
 }

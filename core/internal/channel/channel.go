@@ -49,9 +49,10 @@ type SentMessage struct {
 	SentAt time.Time
 }
 
-// Handled is what a handler reports back: the answer that makes the message part of the conversation.
+// Handled is what a handler reports back: the answer that makes the message part of the
+// conversation, as the messages it was sent as, in order.
 type Handled struct {
-	AnswerID string
+	AnswerIDs []string
 }
 
 // Handler deals with one incoming message. ctx ends when the channel stops.
@@ -64,6 +65,8 @@ type Channel interface {
 	Stop()
 	Check(ctx context.Context) error
 	Send(ctx context.Context, m OutgoingMessage, o SendOptions) (SentMessage, error)
+	// SendAll sends ms one after another, in order, as one answer: all of them are queued or none.
+	SendAll(ctx context.Context, ms []OutgoingMessage, o SendOptions) ([]SentMessage, error)
 	// Follow waits for a message already queued under key; nil if none was queued.
 	Follow(ctx context.Context, key string) (*SentMessage, error)
 	// OnMessage adds a handler and returns a function that removes it.

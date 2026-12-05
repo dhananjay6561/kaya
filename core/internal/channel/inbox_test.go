@@ -393,7 +393,7 @@ func TestKeepsTheExchangeAHandlerReports(t *testing.T) {
 	r.record(r.message(fixture{body: str("/status")}), slash)
 	r.start(func(_ context.Context, m IncomingMessage) (Handled, error) {
 		if m.Text == "a question" {
-			return Handled{AnswerID: "3EB0THEANSWER"}, nil
+			return Handled{AnswerIDs: []string{"3EB0THEANSWER"}}, nil
 		}
 		return Handled{}, nil
 	}, nil, nil)
@@ -621,7 +621,7 @@ func TestFinishesACommandEvenWhenAStopLandsRightAfterItsHandler(t *testing.T) {
 	box.Start(func(context.Context, IncomingMessage) (Handled, error) {
 		go func() { box.Stop(); close(stopped) }()
 		time.Sleep(20 * time.Millisecond)
-		return Handled{AnswerID: "3EB0ANSWERED"}, nil
+		return Handled{AnswerIDs: []string{"3EB0ANSWERED"}}, nil
 	}, func() bool { return true })
 	<-stopped
 	if got := states(r.commands()); !slices.Equal(got, []string{"done"}) {

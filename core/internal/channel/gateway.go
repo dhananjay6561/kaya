@@ -315,40 +315,61 @@ func (g *Gateway) waitFor(ctx context.Context, id string, m *OutgoingMessage, te
 // Send queues m as a request, to DJ's own chat unless m.To says otherwise, and waits until the
 // gateway has sent it or given up.
 func (g *Gateway) Send(ctx context.Context, m OutgoingMessage, o SendOptions) (SentMessage, error) {
-	if err := ctx.Err(); err != nil {
+	sent, err := g.SendAll(ctx, []OutgoingMessage{m}, o)
+	if err != nil {
 		return SentMessage{}, err
+	}
+	return sent[0], nil
+}
+
+// SendAll queues ms in one go, in order, and waits until the gateway has sent each one or given
+// up. The gateway takes requests in the order they were queued, so the messages arrive in order,
+// and since all of them are queued or none, a stop halfway never leaves the rest unsent.
+func (g *Gateway) SendAll(ctx context.Context, ms []OutgoingMessage, o SendOptions) ([]SentMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	wait, done, err := g.waitContext(ctx)
 	if err != nil {
-		return SentMessage{}, err
+		return nil, err
 	}
 	defer done()
-	if err := checkOutgoing(m); err != nil {
-		return SentMessage{}, err
-	}
-	id := RequestIDFor(m.IdempotencyKey)
-	sent, found, err := g.outcome(wait, id, &m, o.TextMayChange)
-	if err != nil {
-		if wait.Err() != nil {
-			return SentMessage{}, stopped(wait)
+	ids := make([]string, len(ms))
+	var missing []int
+	for i := range ms {
+		if err := checkOutgoing(ms[i]); err != nil {
+			return nil, err
 		}
-		return SentMessage{}, err
-	}
-	if sent != nil {
-		return *sent, nil
-	}
-	if !found {
-		if err := g.enqueue(wait, id, m, o); err != nil {
+		ids[i] = RequestIDFor(ms[i].IdempotencyKey)
+		_, found, err := g.outcome(wait, ids[i], &ms[i], o.TextMayChange)
+		if err != nil {
 			if wait.Err() != nil {
-				return SentMessage{}, stopped(wait)
+				return nil, stopped(wait)
 			}
-			return SentMessage{}, err
+			return nil, err
+		}
+		if !found {
+			missing = append(missing, i)
 		}
 	}
-	return g.waitFor(wait, id, &m, o.TextMayChange)
+	if len(missing) > 0 {
+		if err := g.enqueue(wait, ids, ms, missing, o); err != nil {
+			if wait.Err() != nil {
+				return nil, stopped(wait)
+			}
+			return nil, err
+		}
+	}
+	sent := make([]SentMessage, len(ms))
+	for i := range ms {
+		if sent[i], err = g.waitFor(wait, ids[i], &ms[i], o.TextMayChange); err != nil {
+			return nil, err
+		}
+	}
+	return sent, nil
 }
 
-func (g *Gateway) enqueue(ctx context.Context, id string, m OutgoingMessage, o SendOptions) error {
+func (g *Gateway) enqueue(ctx context.Context, ids []string, ms []OutgoingMessage, missing []int, o SendOptions) error {
 	connection, err := gateway.ReadConnection(ctx, g.o.DB)
 	if err != nil {
 		return err
@@ -360,27 +381,42 @@ func (g *Gateway) enqueue(ctx context.Context, id string, m OutgoingMessage, o S
 	if ttl == 0 {
 		ttl = g.o.TTL
 	}
-	var replyTo *contracts.ReplyTo
-	if m.ReplyTo != "" {
-		replyTo = &contracts.ReplyTo{WAID: m.ReplyTo, SenderJID: connection.OwnJID}
+	type row struct {
+		id, payload string
+		expires     time.Time
 	}
-	to, auth := connection.OwnJID, contracts.Authorization{Kind: contracts.AuthSelfChat}
-	if m.To != "" {
-		to, auth = m.To, contracts.Authorization{Kind: contracts.AuthConfirmed, ActionID: m.ActionID}
+	rows := make([]row, 0, len(missing))
+	for _, i := range missing {
+		m := ms[i]
+		var replyTo *contracts.ReplyTo
+		if m.ReplyTo != "" {
+			replyTo = &contracts.ReplyTo{WAID: m.ReplyTo, SenderJID: connection.OwnJID}
+		}
+		to, auth := connection.OwnJID, contracts.Authorization{Kind: contracts.AuthSelfChat}
+		if m.To != "" {
+			to, auth = m.To, contracts.Authorization{Kind: contracts.AuthConfirmed, ActionID: m.ActionID}
+		}
+		request, err := contracts.NewSendRequest(to, m.Text, auth, replyTo, ttl)
+		if err != nil {
+			return err
+		}
+		request.ID = ids[i]
+		raw, err := g.o.Validator.EncodeSendRequest(request)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, row{id: ids[i], payload: string(raw), expires: request.ExpiresAt.Time})
 	}
-	request, err := contracts.NewSendRequest(to, m.Text, auth, replyTo, ttl)
-	if err != nil {
-		return err
-	}
-	request.ID = id
-	raw, err := g.o.Validator.EncodeSendRequest(request)
-	if err != nil {
-		return err
-	}
-	_, err = g.o.DB.Exec(ctx,
-		"INSERT INTO send_requests (id, payload, expires_at) VALUES ($1, $2::jsonb, $3) ON CONFLICT (id) DO NOTHING",
-		id, string(raw), request.ExpiresAt.Time)
-	return err
+	return g.o.DB.InTx(ctx, func(tx pgx.Tx) error {
+		for _, r := range rows {
+			if _, err := tx.Exec(ctx,
+				"INSERT INTO send_requests (id, payload, expires_at) VALUES ($1, $2::jsonb, $3) ON CONFLICT (id) DO NOTHING",
+				r.id, r.payload, r.expires); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Follow waits for whatever was queued under key, whatever it said; nil if nothing was.
