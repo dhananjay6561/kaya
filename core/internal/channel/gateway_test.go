@@ -391,7 +391,7 @@ func TestCommandsReachTheHandlerThroughTheGatewayEvents(t *testing.T) {
 	seen := make(chan IncomingMessage, 1)
 	g.OnMessage(func(_ context.Context, m IncomingMessage) (Handled, error) {
 		seen <- m
-		return Handled{AnswerID: "3EB0ANSWER"}, nil
+		return Handled{AnswerIDs: []string{"3EB0ANSWER"}}, nil
 	})
 	typed := r.message(fixture{body: str("hello kaya")})
 	stored, err := contracts.NewEvent(contracts.EventMessageStored, typed)

@@ -107,6 +107,18 @@ func (s *Stub) Send(ctx context.Context, m OutgoingMessage, o SendOptions) (Sent
 	return result, nil
 }
 
+// SendAll records ms in order, each once per idempotency key.
+func (s *Stub) SendAll(ctx context.Context, ms []OutgoingMessage, o SendOptions) ([]SentMessage, error) {
+	sent := make([]SentMessage, len(ms))
+	for i, m := range ms {
+		var err error
+		if sent[i], err = s.Send(ctx, m, o); err != nil {
+			return nil, err
+		}
+	}
+	return sent, nil
+}
+
 // Follow returns what was sent under key, if anything.
 func (s *Stub) Follow(ctx context.Context, key string) (*SentMessage, error) {
 	if err := ctx.Err(); err != nil {
@@ -178,7 +190,7 @@ func deliverTo(ctx context.Context, handlers []handlerEntry, m IncomingMessage) 
 			errs = append(errs, err)
 			continue
 		}
-		if first.AnswerID == "" {
+		if len(first.AnswerIDs) == 0 {
 			first = handled
 		}
 	}
