@@ -300,3 +300,28 @@ func TestAnyProviderIsRefusedWithAReason(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestGoogleIsOffUntilItsClientIsSetAndThenNeedsEverything(t *testing.T) {
+	if cfg := load(t, env(valid)); cfg.Google.ClientID != "" || cfg.Google.RedirectURL != "" {
+		t.Fatalf("google is on with nothing set: %+v", cfg.Google)
+	}
+	key := strings.Repeat("ab", 32)
+	cfg := load(t, env(valid, "GOOGLE_CLIENT_ID", "id.apps.googleusercontent.com", "GOOGLE_CLIENT_SECRET", "secret", "GOOGLE_TOKEN_KEY", key, "CORE_PORT", "3100"))
+	if cfg.Google.ClientID != "id.apps.googleusercontent.com" || cfg.Google.ClientSecret != "secret" || cfg.Google.TokenKey[0] != 0xab || cfg.Google.TokenKey[31] != 0xab ||
+		cfg.Google.RedirectURL != "http://127.0.0.1:3100/google/callback" {
+		t.Fatalf("got %+v", cfg.Google)
+	}
+	got := problems(t, env(valid, "GOOGLE_CLIENT_ID", "id", "GOOGLE_TOKEN_KEY", "short", "GOOGLE_REDIRECT_URL", "http://127.0.0.1:3000/elsewhere"))
+	for _, want := range []string{
+		"GOOGLE_CLIENT_SECRET: required once GOOGLE_CLIENT_ID is set",
+		"GOOGLE_TOKEN_KEY: must be 64 hex characters (openssl rand -hex 32)",
+		"GOOGLE_REDIRECT_URL: must be an http:// or https:// address ending in /google/callback",
+	} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("%q missing from %v", want, got)
+		}
+	}
+	if got := problems(t, env(valid, "GOOGLE_CLIENT_SECRET", "secret")); !slices.Contains(got, "GOOGLE_CLIENT_ID: required once GOOGLE_CLIENT_SECRET or GOOGLE_TOKEN_KEY is set") {
+		t.Fatalf("got %v", got)
+	}
+}
