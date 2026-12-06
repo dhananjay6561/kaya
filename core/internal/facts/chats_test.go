@@ -93,6 +93,9 @@ func TestChatLearnerReadsOnlyWhatTheOwnerTypedAndKeepsFactsAndANote(t *testing.T
 	if got := r.one("SELECT message_id FROM facts"); got != job {
 		t.Errorf("the fact came from message %d, want %d", got, job)
 	}
+	if req := m.requests()[0]; req.Tier != llm.Heavy || req.Schema == nil {
+		t.Errorf("request = %+v", req)
+	}
 	asked := m.requests()[0].Messages[1].Content
 	for _, want := range []string{
 		"] to Rahul: main Keploy mein DevRel hoon yaar\n",

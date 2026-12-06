@@ -36,7 +36,8 @@ type ChatOptions struct {
 	// NewMasker is required for a cloud model: DJ's messages are masked before they leave.
 	NewMasker func() Masker
 	// TokensPerDay is the most model tokens learning from chats spends in a day in DJ's time zone;
-	// when it is spent, it waits for the next day. TokensPerMinute paces it within a minute.
+	// when it is spent, it waits for the next day. TokensPerMinute paces it within a minute, well
+	// under the heavy model's allowance, which DJ's questions share.
 	TokensPerDay    int
 	TokensPerMinute int
 	// Every is the longest one of DJ's messages waits to be read, and Enough how many waiting make
@@ -142,7 +143,7 @@ func NewChatLearner(o ChatOptions) (*ChatLearner, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	o.TokensPerMinute = cmp.Or(o.TokensPerMinute, 3000)
+	o.TokensPerMinute = cmp.Or(o.TokensPerMinute, 2000)
 	o.Enough = cmp.Or(o.Enough, 40)
 	o.InputTokens = cmp.Or(o.InputTokens, 2500)
 	o.FactTokens = cmp.Or(o.FactTokens, 1500)
@@ -497,11 +498,13 @@ func (c *ChatLearner) render(self int64, groups map[int64]bool, lines []search.C
 	return r
 }
 
+// ask sends a batch to the heavy model: the routine one wrote notes from things never said and
+// missed lasting facts in live checks, and a wrong note would reach every answer.
 func (c *ChatLearner) ask(ctx context.Context, system, user string) (string, int, error) {
 	askCtx, cancel := context.WithTimeout(ctx, chatTimeout)
 	defer cancel()
 	completion, err := c.o.LLM.Complete(askCtx, llm.Request{
-		Tier: llm.Routine, Effort: llm.Medium, MaxTokens: chatMaxTokens,
+		Tier: llm.Heavy, Effort: llm.Medium, MaxTokens: chatMaxTokens,
 		Messages: []llm.Message{{Role: llm.System, Content: system}, {Role: llm.User, Content: user}},
 		Schema:   &llm.Schema{Name: "learned", Schema: json.RawMessage(chatSchema)},
 	})
