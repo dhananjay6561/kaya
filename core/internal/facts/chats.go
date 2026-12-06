@@ -457,16 +457,13 @@ func (c *ChatLearner) groups(ctx context.Context, lines []search.ChatLine) (map[
 type rendered struct {
 	system, user string
 	numbered     []search.ChatLine
-	privacy      Masker
 }
 
 func (c *ChatLearner) render(self int64, groups map[int64]bool, lines []search.ChatLine, kept []Fact, n Note) rendered {
 	system := chatInstructs + "\n\nToday is " + c.o.Now().In(c.o.Zone).Format("Monday 2 January 2006, 15:04") + " (" + c.o.Zone.String() + ")."
-	var privacy Masker
 	var masker search.Masker
 	if c.o.LLM.Locality() == llm.Cloud {
-		privacy = c.o.NewMasker()
-		masker = privacy
+		masker = c.o.NewMasker()
 	}
 	byChat := map[int64][]int{}
 	var order []int64
@@ -516,7 +513,7 @@ func (c *ChatLearner) render(self int64, groups map[int64]bool, lines []search.C
 	for k, i := range shown {
 		u.WriteString(strconv.Itoa(k+1) + ". [" + lines[i].SentAt.In(c.o.Zone).Format("Mon 2 Jan 2006 15:04") + "] " + where[i] + ": " + texts[i] + "\n")
 	}
-	r := rendered{system: system, user: u.String(), privacy: privacy, numbered: make([]search.ChatLine, len(lines))}
+	r := rendered{system: system, user: u.String(), numbered: make([]search.ChatLine, len(lines))}
 	for k, i := range shown {
 		r.numbered[k] = lines[i]
 	}
