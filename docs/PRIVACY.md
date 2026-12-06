@@ -20,21 +20,27 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
   they do.
 - **What is stored:** the account's address and Google's id for it, the permissions granted, and a
   refresh token, encrypted (AES-256-GCM) in your own database with a key that only you hold.
-  Access tokens are kept in memory only.
+  Access tokens are kept in memory only. Kaya's answers are kept like the rest of your
+  conversation with it, so an answer that mentions something from your Google account (an event's
+  name, say) is stored in your database with it, as is an action waiting for your yes.
 - **How it is used:** to do what you ask Kaya in your own chat, such as reading your calendar to
   answer "am I free on Saturday?". Anything that changes something in your Google account happens
   only after you say yes.
-- **Who else sees it:** to answer a question, Kaya sends the parts it needs to the language model
-  provider you configured (for example Groq), with phone numbers, emails, codes and similar
-  details hidden first. It is sent for that answer only. Google data is never sold, never used for
-  advertising, and never shared with anyone else.
+- **Who else sees it:** the services you configured, and no one else.
+  - *The language model provider* (for example Groq) gets the parts Kaya needs to answer you.
+    Phone numbers, emails, codes and similar details are hidden first; names, titles and places
+    are not. Because Kaya remembers your conversation, an answer that mentioned Google data can be
+    sent to that provider again later, as part of the conversation or when Kaya learns facts
+    about you from it.
+  - *The embeddings provider* (for example Voyage), if you use one for search, gets your chats to
+    index them, your conversation with Kaya included.
+  - *Search engines* get only the words of a web search. Kaya does not search the web in a
+    message that read your calendar, tasks or chats.
+  
+  Google data is never sold and never used for advertising.
 - **How to take it back:** tell Kaya "disconnect google", which deletes the stored token and gives
   the access up at Google, or remove Kaya at <https://myaccount.google.com/permissions>. Deleting
   Kaya's database deletes everything it stored.
-
-Kaya's use of information received from Google APIs follows the
-[Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
-including its Limited Use requirements.
 
 ## Questions
 
