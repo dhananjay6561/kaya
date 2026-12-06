@@ -421,6 +421,29 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   Google (when Google cannot be reached he is told to remove Kaya in his Google account). Errors
   from Google carry its error code only, never a code, token or request. `Account.Has` reads a
   granted scope by either name Google uses, for the tools that will need more than the address.
+- **Google Calendar (decision 124).** `google.Calendar` talks to the Calendar API as a connected
+  account, with tokens from `google.Accounts`: it follows no redirect, a token Google refuses
+  (401) is dropped and replaced once, a refusal for want of permission is `ErrNoAccess`, and a
+  limit or an outage is neither. `calendar_events` takes a local date or time for `from` and `to`
+  (with no `to`, the rest of that day; at most two months, within two years of today), reads the
+  account's own calendar and every other one shown in Google Calendar (`calendarList`, selected
+  and not hidden, at most 10; only his own when the list may not be read; another calendar that
+  fails is counted and passed over), asks Google only for the fields used (name, place, times,
+  who made it, his answer; never descriptions, guests or meeting links), expands repeats and
+  leaves cancelled events out. It is an untrusted, private tool with room for 1,200 tokens. What
+  the model gets is built so that nobody else's text can crowd out his day: first his own plans
+  (events he made, or invitations he accepted), up to 30, in full; then, under their own
+  heading, what other people put on his calendar (unanswered invitations, events on shared
+  calendars, ones he declined), up to 10, each name cut at 60 characters with no place; a
+  "NOT COMPLETE" line near the top whenever anything was cut or a calendar could not be read;
+  and invisible marks that reorder or hide text removed. `calendar_add` is an outward tool: code
+  reads the times (a date alone is an all-day event, no end is one hour or one day), refuses a
+  past time or one more than three years off, checks links in the name and place, and proposes
+  the exact event to DJ; after his yes the executor adds it to his own calendar, with no guests,
+  and says what Google kept, or says plainly when it cannot tell whether it was added. Both
+  tools settle on the account by `google.Find` and need their scope on it
+  (`calendar.events.readonly` to read, `calendar.events.owned` to add); without it the model is
+  told to send a login link. The login asks for those two and `calendar.calendarlist.readonly`.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes

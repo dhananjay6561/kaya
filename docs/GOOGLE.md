@@ -75,6 +75,16 @@ must be connected again, and asking Kaya to connect does that.
 
 ## What Kaya asks Google for
 
-Only what the Google tools built so far need. Today that is your account's address and nothing
-else; each later tool (calendar, mail, files) adds its own permission, read-only where reading is
-all it does, and Kaya asks you to connect again when a new one is needed.
+Only what the Google tools built so far need, all on one Google screen:
+
+| Permission | Why |
+|---|---|
+| Your email address | To tell you which account is connected |
+| View events on all your calendars | To answer what is on your calendar and whether you are free |
+| See, create, change and delete events on calendars you own | To add an event after your yes. Kaya only ever adds; Google has no narrower permission for that, and this one cannot touch calendars others share with you |
+| See the list of your calendars | To read every calendar you keep shown, not only your main one |
+
+Mail and files come with the tools that need them. If you connected before a tool existed, Kaya
+asks you to connect once more when you first use it. With calendar access Google shows a "Google
+hasn't verified this app" screen, because the app is your own and unreviewed: choose *Advanced →
+Go to Kaya*, and keep the boxes ticked.

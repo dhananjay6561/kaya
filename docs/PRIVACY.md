@@ -14,10 +14,12 @@ run it on. Nothing is sent to the authors of Kaya, and Kaya has no analytics, ad
 When you connect a Google account, you do it through an OAuth client you made yourself in your own
 Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
 
-- **What Kaya asks for:** only what the Google features you use need. Today that is your account's
-  email address, so Kaya can tell you which account is connected. Calendar, Gmail and Drive
-  features each ask for their own permission when they arrive, read-only where reading is all
-  they do.
+- **What Kaya asks for:** only what the Google features built so far need: your account's email
+  address, so Kaya can tell you which account is connected, and your calendar (to see events and
+  the list of your calendars, and to add an event to a calendar you own after your yes; never to
+  change a calendar someone shares with you). Of an event Kaya reads only its name, place, times
+  and your answer to it, never its description, guests or meeting link. Gmail and Drive features
+  each ask for their own permission when they arrive.
 - **What is stored:** the account's address and Google's id for it, the permissions granted, and a
   refresh token, encrypted (AES-256-GCM) in your own database with a key that only you hold.
   Access tokens are kept in memory only. Kaya's answers are kept like the rest of your
