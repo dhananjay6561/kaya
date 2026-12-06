@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -247,7 +248,7 @@ func (r *Runner) Handle(ctx context.Context, waID, message string) (string, bool
 	if ok, err := r.Store.Answers(ctx, *open, messageID); err != nil || !ok {
 		return "", false, err
 	}
-	meaning, err := r.Judge(ctx, open.Summary, message)
+	meaning, err := r.Judge(ctx, asked(open.Summary), message)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return "", false, context.Cause(ctx)
@@ -276,7 +277,7 @@ func (r *Runner) late(ctx context.Context, messageID int64, message string) (str
 	if err != nil || lapsed == nil {
 		return "", false, err
 	}
-	if meaning, err := r.Judge(ctx, lapsed.Summary, message); err != nil || meaning != Yes {
+	if meaning, err := r.Judge(ctx, asked(lapsed.Summary), message); err != nil || meaning != Yes {
 		return "", false, nil
 	}
 	return "That one waited too long, so I did nothing. Ask me again if you still want it.", true, nil
@@ -301,6 +302,15 @@ func (r *Runner) run(ctx context.Context, a Action) (string, bool, error) {
 		return answer, true, r.Store.Finish(ctx, a, false, answer)
 	}
 	return result, true, r.Store.Finish(ctx, a, true, result)
+}
+
+// asked is what the reader of DJ's reply is told he was asked: the first line of the question,
+// which says what kind of action it is and is written by code. The rest (a message's text, a
+// mail's subject, an event's name) may hold words other people wrote, and whether a reply means
+// yes never depends on them.
+func asked(summary string) string {
+	line, _, _ := strings.Cut(summary, "\n")
+	return text.Clip(line, 160)
 }
 
 // ConfirmLine is what Kaya puts at the top of her answer when she proposes an action, so DJ always
