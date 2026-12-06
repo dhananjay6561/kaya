@@ -48,6 +48,10 @@ type ChatOptions struct {
 	Settle time.Duration
 	// MaxAge is how far back learning reads, the first time and after a long stop.
 	MaxAge time.Duration
+	// Pending is how long a batch stops short of one of DJ's own messages that cannot be read yet,
+	// a voice note waiting for its transcript or a question to Kaya not answered yet, before it is
+	// passed over.
+	Pending time.Duration
 	// InputTokens caps the messages one call reads, and FactTokens the kept facts shown with them.
 	InputTokens int
 	FactTokens  int
@@ -145,11 +149,12 @@ func NewChatLearner(o ChatOptions) (*ChatLearner, error) {
 	}
 	o.TokensPerMinute = cmp.Or(o.TokensPerMinute, 2000)
 	o.Enough = cmp.Or(o.Enough, 40)
-	o.InputTokens = cmp.Or(o.InputTokens, 2500)
-	o.FactTokens = cmp.Or(o.FactTokens, 1500)
+	o.InputTokens = cmp.Or(o.InputTokens, 2000)
+	o.FactTokens = cmp.Or(o.FactTokens, 1200)
 	o.Every = cmp.Or(o.Every, time.Hour)
 	o.Settle = cmp.Or(o.Settle, 10*time.Minute)
 	o.MaxAge = cmp.Or(o.MaxAge, 7*24*time.Hour)
+	o.Pending = cmp.Or(o.Pending, time.Hour)
 	o.Poll = cmp.Or(o.Poll, time.Minute)
 	o.RetryMin = cmp.Or(o.RetryMin, 5*time.Second)
 	o.RetryMax = cmp.Or(o.RetryMax, 5*time.Minute)
@@ -261,6 +266,19 @@ const ownSQL = `m.id > (SELECT message_id FROM chat_learning) AND m.from_me AND 
 
 var readable = search.Readable("m")
 
+// pendingSQL is the first of DJ's own messages past the cursor that may still become one to read,
+// stored within $2 seconds: a voice note with no transcript yet, or a message in his own chat ($1)
+// that is no command, nothing Kaya sent and no answer, with no exchange yet (it is answered first).
+// A batch ends before it, so the cursor never moves past it; with none, it is the largest id.
+const pendingSQL = `SELECT coalesce(min(m.id), 9223372036854775807) FROM messages m
+WHERE m.id > (SELECT message_id FROM chat_learning) AND m.from_me AND NOT m.forwarded AND m.deleted_at IS NULL
+  AND m.created_at > now() - make_interval(secs => $2)
+  AND (m.kind = 'voice' AND NOT EXISTS (SELECT 1 FROM transcripts tr WHERE tr.message_id = m.id)
+       OR m.chat_id = $1 AND m.kind = 'text' AND coalesce(m.body, '') !~ '^\s*/'
+          AND NOT EXISTS (SELECT 1 FROM send_requests r WHERE r.wa_id = m.wa_id)
+          AND NOT EXISTS (SELECT 1 FROM exchanges e
+                          WHERE e.question_message_id = m.id OR e.answer_wa_id = m.wa_id OR m.wa_id = ANY(e.answer_part_wa_ids)))`
+
 func (c *ChatLearner) paused(ctx context.Context) error {
 	st, err := c.o.Pause.State(ctx)
 	if err != nil {
@@ -326,8 +344,12 @@ func (c *ChatLearner) next(ctx context.Context) (bool, int, error) {
 	if err := c.o.DB.QueryRow(ctx, "SELECT message_id FROM chat_learning").Scan(&from); err != nil {
 		return false, 0, err
 	}
-	all, err := search.ReadChatLines(ctx, c.o.DB, ownSQL+" ORDER BY m.id LIMIT "+strconv.Itoa(readAhead),
-		self, c.o.MaxAge.Seconds(), c.o.Settle.Seconds())
+	var pending int64
+	if err := c.o.DB.QueryRow(ctx, pendingSQL, self, c.o.Pending.Seconds()).Scan(&pending); err != nil {
+		return false, 0, err
+	}
+	all, err := search.ReadChatLines(ctx, c.o.DB, ownSQL+" AND m.id < $4 ORDER BY m.id LIMIT "+strconv.Itoa(readAhead),
+		self, c.o.MaxAge.Seconds(), c.o.Settle.Seconds(), pending)
 	if err != nil || len(all) == 0 {
 		return false, 0, err
 	}
