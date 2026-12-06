@@ -94,8 +94,17 @@ func TestLatestIsTheNewestFileHeHimselfSentToHisOwnChat(t *testing.T) {
 	r.file(r.selfChat, r.me, true, "document", "admit card.pdf", "remote", 10*time.Minute)
 	photo := r.file(r.selfChat, r.me, true, "image", "", "stored", time.Minute)
 	got, err := r.sent.Latest(bg, 30*time.Minute)
-	if err != nil || got.MessageID != photo || got.Kind != "image" || got.Name != "" || got.MIME != "application/pdf" || got.Size != 9 || got.SentAt.IsZero() {
+	if err != nil || got.MessageID != photo || got.Kind != "image" || got.Name != "" || got.MIME != "application/pdf" || got.Size != 9 || got.SentAt.IsZero() || got.Forwarded {
 		t.Fatalf("got %+v, %v", got, err)
+	}
+	r.file(r.selfChat, r.me, true, "document", "from a clock that runs ahead.pdf", "remote", -40*time.Minute)
+	if got, err := r.sent.Latest(bg, 30*time.Minute); err != nil || got.MessageID != photo {
+		t.Fatalf("a file stamped in the future must not stand in front of the newest one: %+v, %v", got, err)
+	}
+	passed := r.file(r.selfChat, r.me, true, "document", "passed on.pdf", "remote", time.Second)
+	r.exec("UPDATE messages SET forwarded = true WHERE id = $1", passed)
+	if got, err := r.sent.Latest(bg, 30*time.Minute); err != nil || got.MessageID != passed || !got.Forwarded {
+		t.Fatalf("a file he passed on is his to upload, and is marked: %+v, %v", got, err)
 	}
 }
 
@@ -127,6 +136,19 @@ func TestOpenAsksForTheFileWaitsAndReadsItByItsHashOnly(t *testing.T) {
 	never := r.file(r.selfChat, r.me, true, "document", "never.pdf", "remote", time.Minute)
 	if _, _, err := r.sent.Open(bg, never); !errors.Is(err, ErrLate) {
 		t.Fatalf("a file that never comes: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret")
+	_ = os.WriteFile(outside, []byte("PRIVATE"), 0o600)
+	linkSha := strings.Repeat("ef", 32)
+	_ = os.MkdirAll(filepath.Join(r.sent.MediaDir, linkSha[:2]), 0o750)
+	if err := os.Symlink(outside, filepath.Join(r.sent.MediaDir, linkSha[:2], linkSha)); err != nil {
+		t.Fatal(err)
+	}
+	planted := r.file(r.selfChat, r.me, true, "document", "planted.pdf", "stored", time.Minute)
+	r.exec("UPDATE media SET sha256 = $2 WHERE message_id = $1", planted, linkSha)
+	if f, _, err := r.sent.Open(bg, planted); err == nil {
+		_ = f.Close()
+		t.Fatal("a link in the media folder that leads outside it was followed")
 	}
 	theirs := r.file(r.friendChat, r.friend, false, "document", "theirs.pdf", "stored", time.Minute)
 	r.exec("UPDATE media SET sha256 = $2 WHERE message_id = $1", theirs, sha)
