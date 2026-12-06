@@ -49,47 +49,71 @@ func (a api) call(ctx context.Context, email, method, target string, query url.V
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
+	var header http.Header
+	if body != nil {
+		header = http.Header{"Content-Type": {"application/json"}}
+	}
+	_, answer, err := a.send(ctx, email, method, target, header, sent)
+	if err != nil || out == nil {
+		return err
+	}
+	if err := json.Unmarshal(answer, out); err != nil {
+		return errors.New("the answer of " + a.name + " was not valid JSON")
+	}
+	return nil
+}
+
+// send sends one request as the account and returns the headers and the body of a good answer.
+func (a api) send(ctx context.Context, email, method, target string, header http.Header, body []byte) (http.Header, []byte, error) {
 	for attempt := 0; ; attempt++ {
 		token, err := a.tokens.Token(ctx, email)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(sent))
+		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 		if err != nil {
-			return errors.New("could not build the request to " + a.name)
+			return nil, nil, errors.New("could not build the request to " + a.name)
+		}
+		for name, values := range header {
+			req.Header[name] = values
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
 		res, err := a.client().Do(req)
 		if err != nil {
-			var urlErr *url.Error
-			if errors.As(err, &urlErr) {
-				err = urlErr.Err
-			}
-			return fmt.Errorf("could not reach %s: %w", a.name, err)
+			return nil, nil, a.unreached(err)
 		}
 		answer, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 		_ = res.Body.Close()
 		if err != nil {
-			return fmt.Errorf("could not read the answer of %s: %w", a.name, err)
+			return nil, nil, fmt.Errorf("could not read the answer of %s: %w", a.name, err)
 		}
-		switch {
-		case res.StatusCode == http.StatusUnauthorized && attempt == 0:
+		if res.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			a.tokens.Refused(email)
 			continue
-		case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden && scopeRefused(answer):
-			return ErrNoAccess
-		case res.StatusCode/100 != 2:
-			return &Error{Status: res.StatusCode, Code: apiReason(answer)}
 		}
-		if out == nil {
-			return nil
+		if err := refusal(res.StatusCode, answer); err != nil {
+			return nil, nil, err
 		}
-		if err := json.Unmarshal(answer, out); err != nil {
-			return errors.New("the answer of " + a.name + " was not valid JSON")
-		}
-		return nil
+		return res.Header, answer, nil
 	}
+}
+
+// unreached is a request that got no answer, without the address asked.
+func (a api) unreached(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	return fmt.Errorf("could not reach %s: %w", a.name, err)
+}
+
+// refusal is the error an answer's status stands for; nil for a good one.
+func refusal(status int, answer []byte) error {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden && scopeRefused(answer):
+		return ErrNoAccess
+	case status/100 != 2:
+		return &Error{Status: status, Code: apiReason(answer)}
+	}
+	return nil
 }
