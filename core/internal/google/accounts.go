@@ -125,6 +125,10 @@ func (a *Accounts) forget(email string) {
 	delete(a.cached, email)
 }
 
+// Refused drops the access token kept for an account after Google refused it, so the next call to
+// Token asks for a fresh one, and finds out then if the account's access is gone.
+func (a *Accounts) Refused(email string) { a.forget(strings.ToLower(strings.TrimSpace(email))) }
+
 // Begin makes a link for DJ to open: Google asks him which account to connect and what to allow,
 // then sends his browser to the callback. Links that expired or were used are cleared first.
 func (a *Accounts) Begin(ctx context.Context) (string, error) {
