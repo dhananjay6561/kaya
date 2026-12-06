@@ -292,3 +292,106 @@ func TestLatelyNoteRefusesPlaceholdersAndSecretsAndCutsLongOnes(t *testing.T) {
 		t.Errorf("a long note was not cut: %d runes", len([]rune(got)))
 	}
 }
+
+func TestChatLearnerStopsShortOfMessagesNotReadableYet(t *testing.T) {
+	r := newRig(t)
+	friend, _ := r.chats()
+	question, _ := r.typed(r.chat, true, 20*time.Minute, "aaj bukhar hai, kal interview kaise du?")
+	r.exec("UPDATE messages SET created_at = now() - interval '15 minutes' WHERE id = $1", question)
+	r.typed(friend, true, 15*time.Minute, "kal milte hain office mein")
+	m := &model{locality: llm.Local}
+	c := r.chatLearner(m, func(o *ChatOptions) { o.Enough = 1 })
+	if found, _, err := c.next(bg); found || err != nil || len(m.requests()) != 0 || r.one("SELECT message_id FROM chat_learning") != 0 {
+		t.Fatalf("read past a question not answered yet: found %v, err %v", found, err)
+	}
+	r.exec("INSERT INTO exchanges (question_message_id, answer_wa_id) VALUES ($1, '3EB0ANSWERED')", question)
+	if _, _, err := c.next(bg); err != nil {
+		t.Fatal(err)
+	}
+	if asked := m.requests()[0].Messages[1].Content; !strings.Contains(asked, "to you: aaj bukhar hai") || !strings.Contains(asked, "to Rahul: kal milte hain") {
+		t.Fatalf("both messages should be read once the question was answered:\n%s", asked)
+	}
+
+	voice, _ := r.typed(friend, true, 20*time.Minute, "")
+	r.exec("UPDATE messages SET kind = 'voice', body = NULL, created_at = now() - interval '15 minutes' WHERE id = $1", voice)
+	r.typed(friend, true, 15*time.Minute, "aur haan, Pune shift ho raha hu")
+	if found, _, _ := c.next(bg); found || len(m.requests()) != 1 {
+		t.Fatalf("read past a voice note waiting for its transcript")
+	}
+	r.exec("INSERT INTO transcripts (message_id, state, text) VALUES ($1, 'done', 'main Fernhill Labs join kar raha hu next month')", voice)
+	if _, _, err := c.next(bg); err != nil {
+		t.Fatal(err)
+	}
+	if asked := m.requests()[1].Messages[1].Content; !strings.Contains(asked, "(voice note) main Fernhill Labs join kar raha hu") {
+		t.Fatalf("the voice note's transcript was not read:\n%s", asked)
+	}
+	r.exec("UPDATE messages SET created_at = now() - interval '2 hours' WHERE id = $1", voice)
+}
+
+func TestChatLearnerPassesOverAPendingMessageAfterAWhile(t *testing.T) {
+	r := newRig(t)
+	friend, _ := r.chats()
+	r.typed(r.chat, true, 3*time.Hour, "a question Kaya never answered, it failed")
+	r.typed(friend, true, 3*time.Hour, "kal milte hain office mein")
+	m := &model{locality: llm.Local}
+	if found, _, err := r.chatLearner(m, func(o *ChatOptions) { o.Enough = 1 }).next(bg); !found || err != nil {
+		t.Fatalf("a message pending for two hours should be passed over: found %v, %v", found, err)
+	}
+	if asked := m.requests()[0].Messages[1].Content; strings.Contains(asked, "never answered") || !strings.Contains(asked, "kal milte hain") {
+		t.Fatalf("request:\n%s", asked)
+	}
+}
+
+func TestChatLearnerStopsMovingWhenTheModelKeepsRefusing(t *testing.T) {
+	r := newRig(t)
+	friend, _ := r.chats()
+	for range 4 {
+		r.typed(friend, true, time.Hour, "kal milte hain office mein")
+	}
+	rejected := &llm.Error{Code: llm.Rejected}
+	m := &model{locality: llm.Local}
+	for range 12 {
+		m.script(rejected)
+	}
+	c := r.chatLearner(m, nil)
+	var err error
+	for range 3 {
+		if _, _, err = c.next(bg); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, errRefused) {
+		t.Fatalf("err %v", err)
+	}
+	moved := r.one("SELECT message_id FROM chat_learning")
+	if _, _, err := c.next(bg); !errors.Is(err, errRefused) || r.one("SELECT message_id FROM chat_learning") != moved {
+		t.Fatalf("kept moving past messages while every call is refused: %v", err)
+	}
+	if r.one("SELECT usage_tokens FROM chat_learning") == 0 {
+		t.Fatal("refused calls cost nothing against the allowance")
+	}
+}
+
+func TestChatLearnerRefusesFactsFromQuestionsAndWithoutTheirMessage(t *testing.T) {
+	r := newRig(t)
+	friend, _ := r.chats()
+	r.typed(friend, true, 2*time.Hour, "tera bhai Canada gaya na?")
+	r.typed(friend, true, time.Hour, "main Fernhill Labs mein hoon ab")
+	m := (&model{locality: llm.Local}).script(`{"facts":[{"text":"Brother moved to Canada","replaces":0,"from_question":false,"line":1},` +
+		`{"text":"Works at Fernhill Labs","replaces":0,"from_question":false,"line":9},` +
+		`{"text":"Works at Fernhill Labs now","replaces":0,"from_question":false,"line":2}],"forget":[],"lately":""}`)
+	if _, _, err := r.chatLearner(m, func(o *ChatOptions) { o.Enough = 1 }).next(bg); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.texts(), []string{"learned: Works at Fernhill Labs now"})
+}
+
+func TestForPromptPutsTheNoteAfterToldFacts(t *testing.T) {
+	note := Note{Text: "Fever on Sunday 6 December", Through: time.Date(2026, 12, 6, 8, 30, 0, 0, time.UTC)}
+	line := note.Line(kolkata)
+	all := []Fact{{Text: "Name is Dev", Source: Told}, {Text: "Works at Fernhill Labs", Source: Learned}}
+	same(t, ForPrompt(all, note, kolkata), []string{"Name is Dev", line, "Works at Fernhill Labs"})
+	same(t, ForPrompt(all[:1], note, kolkata), []string{"Name is Dev", line})
+	same(t, ForPrompt(all, Note{}, kolkata), []string{"Name is Dev", "Works at Fernhill Labs"})
+	same(t, ForPrompt(nil, note, kolkata), []string{line})
+}
