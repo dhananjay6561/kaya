@@ -36,9 +36,22 @@ func (b *googleBook) Disconnect(_ context.Context, email string) (google.Account
 	return acc, b.revoked, nil
 }
 
-func TestGoogleAccountPutsTheLinkUnderTheAnswerAndNeverInItsResult(t *testing.T) {
-	b := &googleBook{}
-	tool := GoogleAccount(b, kolkata(t))
+// googleOutbox records what a tool sent DJ as messages of their own.
+type googleOutbox struct {
+	sent []string
+	err  error
+}
+
+func (o *googleOutbox) send(_ context.Context, key, text string) error {
+	if o.err == nil {
+		o.sent = append(o.sent, key+" | "+text)
+	}
+	return o.err
+}
+
+func TestGoogleAccountSendsTheLinkAsItsOwnMessageNeverInItsResultOrANote(t *testing.T) {
+	b, out := &googleBook{}, &googleOutbox{}
+	tool := GoogleAccount(b, kolkata(t), out.send)
 	if _, err := agent.NewRegistry(tool); err != nil {
 		t.Fatal(err)
 	}
@@ -47,11 +60,20 @@ func TestGoogleAccountPutsTheLinkUnderTheAnswerAndNeverInItsResult(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(notes(), []string{"https://accounts.example/auth?state=abc"}) {
-		t.Fatalf("notes %q", notes())
+	if len(out.sent) != 1 || !strings.HasPrefix(out.sent[0], "google:login:") ||
+		!strings.HasSuffix(out.sent[0], " | Google login link (works once, for 10 minutes):\nhttps://accounts.example/auth?state=abc") ||
+		strings.Contains(strings.SplitN(out.sent[0], " | ", 2)[0], "abc") {
+		t.Fatalf("sent %q", out.sent)
+	}
+	if len(notes()) != 0 {
+		t.Fatalf("the link must not be a note, which is remembered: %q", notes())
 	}
 	if strings.Contains(got, "https://") || !strings.Contains(got, "10 minutes") || !strings.Contains(got, "No Google account is connected yet.") {
 		t.Fatalf("result %q", got)
+	}
+	out.err = errors.New("whatsapp is away")
+	if _, err := tool.Run(ctx, json.RawMessage(`{"action":"connect"}`)); err == nil {
+		t.Fatal("a link that could not be sent was reported as sent")
 	}
 }
 
@@ -61,9 +83,10 @@ func TestGoogleAccountStatusNamesAccountsAndMakesNoLink(t *testing.T) {
 		{Email: "b@example.com", Broken: true},
 	}}
 	ctx, notes := agent.CollectNotes(bg)
-	got, err := GoogleAccount(b, kolkata(t)).Run(ctx, json.RawMessage(`{"action":"status"}`))
-	if err != nil || b.links != 0 || len(notes()) != 0 {
-		t.Fatalf("links %d, notes %q, err %v", b.links, notes(), err)
+	out := &googleOutbox{}
+	got, err := GoogleAccount(b, kolkata(t), out.send).Run(ctx, json.RawMessage(`{"action":"status"}`))
+	if err != nil || b.links != 0 || len(notes()) != 0 || len(out.sent) != 0 {
+		t.Fatalf("links %d, notes %q, sent %q, err %v", b.links, notes(), out.sent, err)
 	}
 	if got != "Connected Google accounts: a@example.com (since 7 Dec 2026); b@example.com (Google took the access away: it must be connected again)." {
 		t.Fatalf("got %q", got)

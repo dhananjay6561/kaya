@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,15 +26,17 @@ type GoogleAccounts interface {
 	LinkTTL() time.Duration
 }
 
-// GoogleAccount connects a Google account or says which are connected. The login link is a note
-// under the answer, written by code: Google asks DJ which account, so none is named here.
-func GoogleAccount(g GoogleAccounts, zone *time.Location) agent.Tool {
+// GoogleAccount connects a Google account or says which are connected. The login link goes to DJ
+// through send as a message of its own, written by code, so it is never in the model's context,
+// in the answer or in the conversation Kaya remembers. Google asks him which account, so none is
+// named here.
+func GoogleAccount(g GoogleAccounts, zone *time.Location, send func(ctx context.Context, key, text string) error) agent.Tool {
 	return agent.Tool{
 		Name: "google_account",
 		Description: "Connect one of the owner's Google accounts (Gmail, Calendar, Drive) to you, or see which are connected. " +
 			"Use action connect when they ask to connect, link or log in to Google, or when a Google tool says an account must be " +
-			"connected: a login link is put under your answer by itself, so never write a link, and Google asks them which " +
-			"account. Use action status for which accounts are connected.",
+			"connected: a login link is sent to them by itself as its own message, so never write a link, and Google asks " +
+			"them which account. Use action status for which accounts are connected.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {"action": {"type": "string", "enum": ["connect", "status"]}},
@@ -59,8 +63,12 @@ func GoogleAccount(g GoogleAccounts, zone *time.Location) agent.Tool {
 			if err != nil {
 				return "", err
 			}
-			agent.AddNote(ctx, link)
-			return fmt.Sprintf("A login link was put under your answer; do not write one. Tell them in a line or two: open it on the "+
+			sum := sha256.Sum256([]byte(link))
+			text := fmt.Sprintf("Google login link (works once, for %d minutes):\n%s", int(g.LinkTTL().Minutes()), link)
+			if err := send(ctx, "google:login:"+hex.EncodeToString(sum[:8]), text); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("A login link was just sent to them as its own message; do not write one. Tell them in a line or two: open it on the "+
 				"computer you run on, pick the Google account and allow access; it works once, for %d minutes. If they open it on "+
 				"their phone the last page will not load: they should copy that page's address and send it to you. %s",
 				int(g.LinkTTL().Minutes()), status), nil
