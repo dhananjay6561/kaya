@@ -387,7 +387,7 @@ func (s *Searcher) Recall(ctx context.Context, question string, exclude []int64,
 	var all []found
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT e.id, q.id, a.id || ans.ids, q.body, ans.body, q.sent_at,
+			SELECT e.id, q.id, a.id || ans.ids, q.body, ans.body, q.sent_at, e.from_others,
 			       to_tsvector('simple', q.body || ' ' || ans.body) @@ websearch_to_tsquery('simple', $3),
 			       ts_rank(to_tsvector('simple', q.body || ' ' || ans.body), websearch_to_tsquery('simple', $3))
 			FROM exchanges e
@@ -406,7 +406,7 @@ func (s *Searcher) Recall(ctx context.Context, question string, exclude []int64,
 			var exchangeID int64
 			var answers []int64
 			var rank float32
-			if err := row.Scan(&exchangeID, &f.ID, &answers, &f.Question, &f.Answer, &f.At, &f.words, &rank); err != nil {
+			if err := row.Scan(&exchangeID, &f.ID, &answers, &f.Question, &f.Answer, &f.At, &f.FromOthers, &f.words, &rank); err != nil {
 				return f, err
 			}
 			f.Question = text.Trim(f.Question)
