@@ -18,6 +18,7 @@ type rig struct {
 	t           *testing.T
 	core, admin *store.DB
 	own, chat   int64
+	rahul       int64
 	seq         int
 }
 
