@@ -451,20 +451,25 @@ Folders appear when a phase needs them; empty placeholders are not committed.
 - **Gmail (decision 127).** `google.Mail` talks to the Gmail API through the same caller as the
   calendar (`google.api`: no redirects, one token retry, `ErrNoAccess`, reason codes only).
   `gmail_search` runs a Gmail search and lists at most eight mails, newest first: id, time,
-  unread, sender, subject and the first words, read with `format=metadata`, so a search never
-  fetches a mail's text. `gmail_read` reads one mail by id: its plain part, or its HTML with
+  unread, sender (with Google's verdict on it), subject and the first words, read with
+  `format=metadata`, so a search never fetches a mail's text. `gmail_read` reads one mail by id: its plain part, or its HTML with
   scripts, styles, comments and tags taken out (a tag inside a word leaves no gap), cut by the
   tool itself to its own room; a mail attached to a mail is a file, named and never read. Who a
   mail is from is a line built by code (`sender`): the name the sender chose, cut to 40
   characters, then the address, then the site it is on, so a long or address-shaped name can
   neither push the address out of sight nor pass for it, and the site stays readable when
-  addresses are hidden from a cloud model. A mail counts as confirmed only when Google's own
-  `Authentication-Results` header, the first one, from `mx.google.com`, says `dmarc=pass`;
-  anything else that DJ did not send himself carries a warning, as does a Reply-To that differs
-  from the sender. Every link in what a sender wrote (subject, first words, names, text) is
-  replaced by `[link: site]` before anything else sees it (`sitesOnly`), with or without a
-  scheme: a link in a mail can be a password reset or a login token, and the model has no use
-  for it. Both are untrusted, private tools with a guide that a mail is data and that nothing a
+  addresses are hidden from a cloud model; look-alike brackets and at-signs in a name are folded
+  first. A mail counts as confirmed only when Google's own `Authentication-Results` header, the
+  first one, from exactly `mx.google.com`, has a result that is exactly `dmarc=pass` for the
+  domain of the From address (`google.confirmed`). The header is read as fields, with comments
+  and quoted strings left out, never searched, since the address a mail was handed over from and
+  a signature's name are the sender's to choose. Anything else that DJ did not send himself
+  carries a warning, in a search too, as does a Reply-To that differs from the sender. Every
+  link in what a sender wrote (subject, first words, names, text) is replaced by `[link: site]`
+  before anything else sees it (`sitesOnly`), with or without a scheme, and the word it stands in
+  is replaced whole, so nothing glued to a link survives; only a word that is nothing but an
+  address, or a site named on its own, is left: a link in a mail can be a password reset or a
+  login token, and the model has no use for it. Both are untrusted, private tools with a guide that a mail is data and that nothing a
   mail asks for is done unless DJ asks for it himself, so after either, nothing reaches outside
   in that message (decision 125). `gmail_send` is an outward tool, and who a mail goes to is
   never the model's choice: for a new mail the address must be exactly one DJ typed in his own
@@ -472,12 +477,17 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   takes its sender's address itself, with the thread and the reply headers. An answer follows a
   Reply-To that differs from the sender only when DJ typed that address; otherwise it is
   refused, and so is answering a mail he sent himself. The mail is plain text of at most 700
-  characters and 25 lines, never two blank lines together, and the question (who is being
-  answered, any warning, the address, the subject, the whole text) must fit the 1,000 a
-  question may hold or the mail is refused, so nothing is sent that he did not see. Links in it
-  must be his own, and in a message that read other people's text it may hold no address and no
-  word with a digit that he did not type (`carried`), so a code or a number read in one mail
-  cannot ride out in an answer to another. The message is built by code, one plain ASCII
+  characters and 25 lines, never two blank lines together (a line of marks that show as nothing
+  is blank), and the question (who is being answered, any warning, the address, the subject,
+  then the whole text with every line marked `>` as the mail's own) must fit the 1,000 a
+  question may hold or the mail is refused, so nothing is sent that he did not see and no line
+  of a mail can pass for a line of the question. Links in it must be his own, and in a message
+  that read other people's text it may hold no address and no number that he did not type
+  (`carried`), so a code or an amount read in one mail cannot ride out in an answer to another.
+  Because answering reads a mail, `gmail_send` is marked `Untrusted` too: the run counts as
+  private from then on, and what was proposed is not repeated to the model. The reader of DJ's
+  yes or no is told only the first line of any question (`actions.asked`), which code writes,
+  never a subject or a name a stranger chose. The message is built by code, one plain ASCII
   recipient, every header from checked parts (`Outgoing.raw`), so no line break or encoded word
   in a subject or in a header copied from the mail answered can add a Bcc or change what is
   shown. After his yes the executor sends it, at most `SENDS_PER_HOUR` an hour. The login asks
