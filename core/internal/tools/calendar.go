@@ -62,6 +62,13 @@ type GoogleLister interface {
 // calendarAccount settles on the account a calendar tool works with: the one named, or the only
 // one connected, and only when Google granted it scope. Otherwise the model is told what to do.
 func calendarAccount(ctx context.Context, accounts GoogleLister, name, scope string) (google.Account, error) {
+	return googleAccount(ctx, accounts, name, scope, "calendar")
+}
+
+// googleAccount settles on the account a Google tool works with: the one named, or the only one
+// connected, and only when Google granted it scope for service ("calendar", "mail"). Otherwise the
+// model is told what to do.
+func googleAccount(ctx context.Context, accounts GoogleLister, name, scope, service string) (google.Account, error) {
 	all, err := accounts.List(ctx)
 	if err != nil {
 		return google.Account{}, err
@@ -78,24 +85,27 @@ func calendarAccount(ctx context.Context, accounts GoogleLister, name, scope str
 		return google.Account{}, agent.Problemf("connected accounts are %s; ask them which one they mean", strings.Join(emails, ", "))
 	}
 	if acc.Broken || !acc.Has(scope) {
-		return google.Account{}, calendarAccess(acc.Email)
+		return google.Account{}, googleAccess(acc.Email, service)
 	}
 	return acc, nil
 }
 
-func calendarAccess(email string) error {
-	return agent.Problemf("%s has not allowed calendar access; use google_account with action connect so they can allow it "+
-		"(they must keep the calendar boxes ticked on Google's screen), then try again", email)
+func googleAccess(email, service string) error {
+	return agent.Problemf("%s has not allowed %s access; use google_account with action connect so they can allow it "+
+		"(they must keep the %s boxes ticked on Google's screen), then try again", email, service, service)
 }
 
 // calendarFailure turns a failure of the calendar into what the model is told.
-func calendarFailure(err error, email string) error {
+func calendarFailure(err error, email string) error { return googleFailure(err, email, "calendar") }
+
+// googleFailure turns a failure of a Google service into what the model is told.
+func googleFailure(err error, email, service string) error {
 	var refused *google.Error
 	switch {
 	case errors.Is(err, google.ErrNoAccess), errors.Is(err, google.ErrBroken), errors.Is(err, google.ErrNotConnected):
-		return calendarAccess(email)
+		return googleAccess(email, service)
 	case errors.As(err, &refused):
-		return agent.Problemf("Google Calendar refused that (%s); tell them it did not work just now", refused.Code)
+		return agent.Problemf("Google refused that (%s); tell them it did not work just now", refused.Code)
 	}
 	return err
 }
