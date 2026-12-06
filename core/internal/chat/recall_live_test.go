@@ -206,10 +206,14 @@ func TestLiveRecallAnswers(t *testing.T) {
 		{SentAt: at(time.November, 20, 21, 10), Sender: "Arjun", Text: "flight 12 dec ki book kar di, sab apna apna paisa bhejo"},
 		{SentAt: at(time.November, 20, 21, 14), Sender: "Meera", Text: "main 13 ko pahunchungi, office hai 12 ko"},
 	}}}
-	june := memory.Exchange{ID: 41, Question: "Meera se june mai koi baat hui thi?",
-		Answer: "Meera ke saath June ka koi chat nahi mila.", At: recallNow.Add(-time.Minute)}
-	someoneElse := memory.Exchange{ID: 12, Question: "maine Shreya ko last kya bola tha?",
-		Answer: "Tumne Shreya ko likha tha: *Hey Shreya, kaise ho?*", At: recallNow.Add(-8 * 24 * time.Hour)}
+	june := memory.Exchange{
+		ID: 41, Question: "Meera se june mai koi baat hui thi?",
+		Answer: "Meera ke saath June ka koi chat nahi mila.", At: recallNow.Add(-time.Minute),
+	}
+	someoneElse := memory.Exchange{
+		ID: 12, Question: "maine Shreya ko last kya bola tha?",
+		Answer: "Tumne Shreya ko likha tha: *Hey Shreya, kaise ho?*", At: recallNow.Add(-8 * 24 * time.Hour),
+	}
 	cases := []recallCase{
 		{
 			name: "found", question: "March mai maine Kavya ko bday wish kiya tha?",

@@ -211,7 +211,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	var sources []string
 	var evidence []agent.Shown
 	var owner, forced string
-	var unforced bool
+	var unforced, private, webLeftOut bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -229,6 +229,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 		}
 		sources, evidence = res.Sources, res.Evidence
 		unforced = unforced || res.Unforced
+		private = private || res.Private || built.Excerpts > 0
 		if err != nil {
 			return completion, err
 		}
@@ -305,8 +306,14 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 		}
 		// A question that needs the web is answered from a search, never from an old answer,
 		// which may be stale or made up, so recall is skipped and the search comes first.
+		// With excerpts of their chats in the request nothing is looked up outside, so the search
+		// is not made at all and the answer says it was not checked.
 		if web && o.Tools != nil && slices.Contains(o.Tools.Names(), "web_search") {
-			forced = "web_search"
+			if len(excerpts) > 0 {
+				webLeftOut = true
+			} else {
+				forced = "web_search"
+			}
 		}
 	}
 	if searched && forced == "" && o.Tools != nil {
@@ -376,6 +383,13 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 		}
 		return r
 	}, typing.Tidy(ToWhatsApp(reply)))
+	// An answer written after other people's private text was read shows no link of the model's
+	// own making: one planted there could carry what Kaya read to whoever DJ's tap reaches.
+	if private {
+		for _, link := range agent.StrangeLinks(answer, owner, sources) {
+			answer = strings.ReplaceAll(answer, link, "(link removed)")
+		}
+	}
 	ranOut := completion.FinishReason == llm.FinishLength
 	if garbled(answer) {
 		o.Logger.Warn("the model's answer was garbled; it is not shown")
@@ -391,7 +405,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 		}
 		return withNotes(Answer{Text: "I had no answer to that. Try asking another way."}, notes), nil
 	}
-	if unforced && len(evidence) == 0 {
+	if (unforced || webLeftOut) && len(evidence) == 0 {
 		notes = append(notes, unchecked)
 	}
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
