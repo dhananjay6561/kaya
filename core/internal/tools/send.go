@@ -55,6 +55,7 @@ func SendMessage(chats ChatFinder, db *store.DB) agent.Tool {
 		Outward:  true,
 		Chats:    true,
 		Grounded: []string{"to"},
+		LinksIn:  []string{"text"},
 		Propose: func(ctx context.Context, raw json.RawMessage) (actions.Proposal, error) {
 			var args struct {
 				To   string `json:"to"`

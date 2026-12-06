@@ -70,9 +70,10 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 			// A reminder that asks Kaya to do something runs later with nobody watching, on words
 			// kept now: it is never set in a message that brought in other people's text, which
 			// could have planted those words.
-			if args.Ask && agent.HoldsPrivate(ctx) {
+			if args.Ask && agent.ReadOthers(ctx) {
 				return "", agent.Problemf("a reminder that asks you to do something later cannot be set in a message that read " +
-					"their chats, tasks or calendar. Set a plain reminder (ask false), or tell them to ask for it in a message of its own.")
+					"other people's text (their chats, tasks, calendar, a web page or search results). Set a plain reminder " +
+					"(ask false), or tell them to ask for it in a message of its own.")
 			}
 			j, err := plan(args.Text, args.At, args.InMinutes, args.Repeat, args.Every, args.Weekdays, args.Until, args.Ask, zone, now())
 			if err != nil {
@@ -194,6 +195,9 @@ func ListReminders(book JobBook, zone *time.Location, now func() time.Time) agen
 		Name:        "list_reminders",
 		Description: "The owner's reminders and scheduled messages that are set, soonest first, each with its number for cancel_reminder.",
 		Parameters:  json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
+		// What a reminder says was written by the model, maybe in a message that read other
+		// people's text, so it comes back as data.
+		Untrusted: true,
 		Run: func(ctx context.Context, _ json.RawMessage) (string, error) {
 			list, err := book.List(ctx)
 			if err != nil {

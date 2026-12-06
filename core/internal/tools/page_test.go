@@ -129,3 +129,13 @@ func TestALinkCarryingAPrivateDetailIsNeverOpened(t *testing.T) {
 		t.Fatal("reading a page reaches outside and must be marked so")
 	}
 }
+
+func TestALinkTheOwnerTypedIsOpenedWhateverItCarries(t *testing.T) {
+	f := &fetcher{page: web.Page{}}
+	tool := ReadPage(f, llm.NewStub(llm.StubOptions{}), private)
+	link := "https://shop.example/order?id=9876543210"
+	ctx := agent.WithOwnerWords(bg, "mera order dekho shop.example/order?id=9876543210")
+	if _, err := tool.Run(ctx, []byte(`{"url":`+strconv.Quote(link)+`,"looking_for":"order status"}`)); f.asked != link {
+		t.Fatalf("the owner's own link was not opened: %v", err)
+	}
+}
