@@ -317,7 +317,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   forwarded, never a message Kaya sent for him (by its send request, or the confirmed action that
   carried its text) or one of her answers, and in his own chat only his questions to Kaya, no
   commands, notices or alerts; only messages at least 10 minutes old (so a voice note has its
-  transcript) and sent in the last day, which is also how far it reads back on its first start.
+  transcript) and that reached Kaya in the last day: that is how far its first start reads back, and
+  messages that arrive late after a stop are still read, while a backlog the allowance cannot reach
+  within a day is passed over.
   A batch ends before the first of his own messages that may still become readable (a voice note
   with no transcript yet, or a message in his own chat that is no command, send or answer and has
   no exchange yet, because it is answered first), so the cursor never moves past one; after an
@@ -326,11 +328,15 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   words are moved past without being read; the rest, as many as fit 2,000 tokens, go to the heavy model
   (strict JSON, medium effort, at most 1,536 answer tokens) with the kept facts that fit 1,200 tokens, the note so far and when
   its newest message was sent, each message numbered, dated and marked with where it went ("to
-  Rahul", "in the group ...", "to you" for his own chat) and, when someone else sent the readable
-  message just before his in that chat within six hours, "replying to Name "..."" ahead of what he
-  wrote (cut at 200 characters; the prompt calls it context only, never a source or instructions),
-  each chat's lines, the other side's included, readied and masked as search readies chunks with one
-  mask session per batch. The rules ask for nothing guessed, nothing from a what-if, a joke or a
+  Rahul", "in the group ...", "to you" for his own chat) and, when his message answers someone,
+  `replying to "Name": "..."` ahead of "the owner wrote: ...": the message he quoted with WhatsApp's
+  reply, or else the last message before his in that chat, of any kind, within six hours, counted
+  only when someone else sent it and it can be read (a sticker or photo in between means no
+  context, never an older line). The prompt calls it context only, never a source or instructions.
+  Each chat's lines, the other side's included, are readied and masked as search readies chunks
+  with one mask session per batch, and the other side's text is cut to about 200 characters only
+  after masking, never inside a placeholder; names are quoted. Context is found for every candidate
+  before the batch is picked, so each line is charged its real cost against the 2,000 tokens. The rules ask for nothing guessed, nothing from a what-if, a joke or a
   line that needs a conversation it cannot see: a wrong fact is worse than a missing one. The model returns facts (as the exchange
   learner's, plus the number of the message each came from), facts to drop, and the note rewritten:
   one to three sentences on how he is, what he is busy with and plans with their weekday and date,

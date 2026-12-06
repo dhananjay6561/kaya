@@ -143,7 +143,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   for 36 hours, right after the facts you told it yourself, so "kal ke liye tips do" gets interview tips instead of "kal kya plan hai?",
   and `/facts` shows it on top. Guesses, jokes, what-ifs, messages written for someone else,
   other people's words and lives, codes, numbers and addresses are never kept. It reads back over
-  the last day on its first start and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (80,000 by
+  the last day on its first start (and reads what arrives late after a stop) and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (80,000 by
   default; 0 turns it off).
 - **Tags and tasks from your chats.** Every new message in your other chats is read once, a few
   minutes after it arrives, a chat at a time in batches, and tagged: important (a question to you,
