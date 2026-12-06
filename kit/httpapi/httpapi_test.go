@@ -293,3 +293,29 @@ func TestARouteCanExtendItsWriteDeadline(t *testing.T) {
 		t.Fatalf("the route could not reach the connection through the middleware: %v", deadline)
 	}
 }
+
+func TestOnlyTheServicesOwnHostsAreServed(t *testing.T) {
+	h := NewHandler(Options{Service: "core", Hosts: LocalHosts(3000), Routes: map[string]http.Handler{
+		"/google/callback": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("done")) }),
+	}})
+	ask := func(host, path string) int {
+		req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, own := range []string{"127.0.0.1:3000", "localhost:3000", "LOCALHOST:3000", "[::1]:3000"} {
+		if ask(own, "/health") != http.StatusOK || ask(own, "/google/callback") != http.StatusOK {
+			t.Errorf("host %q was refused", own)
+		}
+	}
+	for _, other := range []string{"evil.example:3000", "127.0.0.1:3000.evil.example", "127.0.0.1", "127.0.0.1:3001", ""} {
+		if ask(other, "/health") != http.StatusNotFound || ask(other, "/google/callback") != http.StatusNotFound {
+			t.Errorf("a request for host %q was served", other)
+		}
+	}
+	if get(t, NewHandler(Options{Service: "core"}), "/health", nil).Code != http.StatusOK {
+		t.Fatal("with no hosts set, every host is served")
+	}
+}
