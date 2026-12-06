@@ -182,7 +182,7 @@ func (d *Drive) Upload(ctx context.Context, email string, f NewFile) (DriveFile,
 	ctx, cancel := context.WithTimeout(ctx, uploadTimeout)
 	defer cancel()
 	a := d.api()
-	header, _, err := a.send(ctx, email, http.MethodPost, d.base()+"/upload/drive/v3/files?uploadType=resumable", http.Header{
+	header, _, err := a.send(ctx, email, http.MethodPost, d.base()+"/upload/drive/v3/files?uploadType=resumable&fields="+url.QueryEscape(fileFields), http.Header{
 		"Content-Type": {"application/json; charset=UTF-8"}, "X-Upload-Content-Type": {FileType(f.MIME)},
 		"X-Upload-Content-Length": {strconv.FormatInt(f.Size, 10)},
 	}, described)
@@ -192,14 +192,14 @@ func (d *Drive) Upload(ctx context.Context, email string, f NewFile) (DriveFile,
 	// Google answers with the address to send the bytes to. It is used only when it is the upload
 	// address asked, so the file and the token can go nowhere else.
 	session := header.Get("Location")
-	if !strings.HasPrefix(session, d.base()+"/upload/drive/v3/files?") {
+	if !strings.HasPrefix(session, d.base()+"/upload/drive/v3/files?") || strings.ContainsAny(session, "#\\ ") {
 		return DriveFile{}, errors.New("drive gave no address to upload to")
 	}
 	token, err := d.Tokens.Token(ctx, email)
 	if err != nil {
 		return DriveFile{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, session+"&fields="+url.QueryEscape(fileFields), io.LimitReader(f.Content, f.Size))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, session, io.LimitReader(f.Content, f.Size))
 	if err != nil {
 		return DriveFile{}, errors.New("could not build the request to drive")
 	}
