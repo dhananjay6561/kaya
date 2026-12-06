@@ -82,6 +82,9 @@ type Config struct {
 	Telephony   string
 	// TaggingTokensPerDay is the most routine-model tokens tagging spends a day; 0 turns tagging off.
 	TaggingTokensPerDay int
+	// ChatLearningTokensPerDay is the most routine-model tokens learning from DJ's own chats spends
+	// a day; 0 turns it off.
+	ChatLearningTokensPerDay int
 	// AlertsPerHour is the most alert messages Kaya sends DJ in an hour; 0 turns alerts off.
 	AlertsPerHour int
 	// SendsPerHour is the most messages Kaya sends to other chats for DJ in an hour, each after his
@@ -201,6 +204,18 @@ func Load(getenv func(string) string, baseDir string) (Config, error) {
 			fail("TAGGING_TOKENS_PER_DAY", "must be 0 (off) or at least 5000")
 		default:
 			cfg.TaggingTokensPerDay = n
+		}
+	}
+	cfg.ChatLearningTokensPerDay = 50_000
+	if raw := strings.TrimSpace(getenv("CHAT_LEARNING_TOKENS_PER_DAY")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		switch {
+		case err != nil:
+			fail("CHAT_LEARNING_TOKENS_PER_DAY", "must be a whole number")
+		case n != 0 && n < 5000:
+			fail("CHAT_LEARNING_TOKENS_PER_DAY", "must be 0 (off) or at least 5000")
+		default:
+			cfg.ChatLearningTokensPerDay = n
 		}
 	}
 	cfg.AlertsPerHour = 10
