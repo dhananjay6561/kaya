@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func newMail(t *testing.T, routes map[string]func(http.ResponseWriter, *http.Request)) (*Mail, *calendarFake) {
@@ -43,6 +45,9 @@ func TestSearchListsTheNewestMailsThatMatch(t *testing.T) {
 	}
 	if q := f.requests[1].URL.Query(); q.Get("format") != "metadata" || strings.Contains(q.Get("fields"), "body") {
 		t.Fatalf("a search must read no mail's words: %v", q)
+	}
+	if !s.Unconfirmed || !slices.Contains(f.requests[1].URL.Query()["metadataHeaders"], "Authentication-Results") {
+		t.Fatalf("a search must ask for Google's verdict on the sender and go by it: %+v", s)
 	}
 }
 
@@ -150,27 +155,69 @@ func TestAddressReadsExactlyOneAddress(t *testing.T) {
 }
 
 func TestAMailIsConfirmedOnlyByGooglesOwnVerdict(t *testing.T) {
-	mailWith := func(labels, headers string) string {
-		return `{"id":"18c2f0a1b2c3d4e5","labelIds":[` + labels + `],"payload":{"mimeType":"text/plain","headers":[{"name":"From","value":"a@example.org"}` + headers + `],"body":{"data":"` + b64("hi") + `"}}}`
+	mailWith := func(labels, from, headers string) string {
+		return `{"id":"18c2f0a1b2c3d4e5","labelIds":[` + labels + `],"payload":{"mimeType":"text/plain","headers":[{"name":"From","value":"` + from + `"}` + headers + `],"body":{"data":"` + b64("hi") + `"}}}`
 	}
-	header := func(v string) string { return `,{"name":"Authentication-Results","value":"` + v + `"}` }
-	for name, c := range map[string]struct {
-		body        string
+	header := func(v string) string {
+		quoted, _ := json.Marshal(v)
+		return `,{"name":"Authentication-Results","value":` + string(quoted) + `}`
+	}
+	bank := "Bank <alerts@bank.example>"
+	for _, c := range []struct {
+		name, body  string
 		unconfirmed bool
 	}{
-		"google says pass":          {mailWith(`"INBOX"`, header("mx.google.com; dkim=pass; dmarc=pass (p=REJECT)")), false},
-		"google says fail":          {mailWith(`"INBOX"`, header("mx.google.com; dmarc=fail")), true},
-		"no dmarc result at all":    {mailWith(`"INBOX"`, header("mx.google.com; spf=pass smtp.mailfrom=evil.example")), true},
-		"dmarc none":                {mailWith(`"INBOX"`, header("mx.google.com; dmarc=none")), true},
-		"no verdict header":         {mailWith(`"INBOX"`, ""), true},
-		"only the sender's own":     {mailWith(`"INBOX"`, header("mail.evil.example; dmarc=pass")), true},
-		"sender's above is ignored": {mailWith(`"INBOX"`, header("mx.google.com; dmarc=fail")+header("mx.google.com; dmarc=pass")), true},
-		"his own sent mail":         {mailWith(`"SENT"`, ""), false},
+		{"google says pass", mailWith(`"INBOX"`, bank, header("mx.google.com; dkim=pass header.i=@bank.example; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=bank.example")), false},
+		{"folded over lines", mailWith(`"INBOX"`, bank, header("mx.google.com;\r\n       spf=pass smtp.mailfrom=x@bank.example;\r\n       dmarc=pass (p=NONE)\r\n header.from=bank.example")), false},
+		{"google says fail", mailWith(`"INBOX"`, bank, header("mx.google.com; dmarc=fail (p=NONE) header.from=bank.example")), true},
+		{"no dmarc result at all", mailWith(`"INBOX"`, bank, header("mx.google.com; spf=pass smtp.mailfrom=evil.example")), true},
+		{"dmarc none", mailWith(`"INBOX"`, bank, header("mx.google.com; dmarc=none header.from=bank.example")), true},
+		{"no verdict header", mailWith(`"INBOX"`, bank, ""), true},
+		{"only the sender's own", mailWith(`"INBOX"`, bank, header("mail.evil.example; dmarc=pass header.from=bank.example")), true},
+		{"the sender's below google's", mailWith(`"INBOX"`, bank, header("mx.google.com; dmarc=fail header.from=bank.example")+header("mx.google.com; dmarc=pass header.from=bank.example")), true},
+		{"a pass for another domain", mailWith(`"INBOX"`, bank, header("mx.google.com; dmarc=pass (p=NONE) header.from=evil.example")), true},
+		{"a pass for a look-alike's parent", mailWith(`"INBOX"`, "x@bank.example.evil.example", header("mx.google.com; dmarc=pass header.from=bank.example")), true},
+		{"pass in the handing-over address", mailWith(`"INBOX"`, bank, header("mx.google.com; spf=pass (google.com: domain of dmarc=pass@evil.example designates 203.0.113.9 as permitted sender) smtp.mailfrom=dmarc=pass@evil.example; dmarc=fail (p=NONE) header.from=bank.example")), true},
+		{"pass in the handing-over address, no dmarc", mailWith(`"INBOX"`, bank, header("mx.google.com; spf=pass smtp.mailfrom=bounce+dmarc=pass@evil.example header.from=bank.example")), true},
+		{"pass in a signature's name", mailWith(`"INBOX"`, bank, header("mx.google.com; dkim=pass header.i=dmarc=pass@evil.example header.from=bank.example")), true},
+		{"pass in a quoted address", mailWith(`"INBOX"`, bank, header(`mx.google.com; spf=pass smtp.mailfrom="x; dmarc=pass header.from=bank.example"@evil.example; dmarc=fail header.from=bank.example`)), true},
+		{"pass in a comment with quotes", mailWith(`"INBOX"`, bank, header(`mx.google.com; spf=pass (domain of "x) ; dmarc=pass header.from=bank.example ("@evil.example ok) smtp.mailfrom=x@evil.example`)), true},
+		{"a quote left open", mailWith(`"INBOX"`, bank, header(`mx.google.com; spf=pass smtp.mailfrom="x@evil.example; dmarc=pass header.from=bank.example`)), true},
+		{"a look-alike of google's name", mailWith(`"INBOX"`, bank, header("mx.google.com.evil.example; dmarc=pass header.from=bank.example")), true},
+		{"a word that starts with pass", mailWith(`"INBOX"`, bank, header("mx.google.com; dmarc=pass-through header.from=bank.example")), true},
+		{"a from that cannot be read", mailWith(`"INBOX"`, "a@bank.example, b@bank.example", header("mx.google.com; dmarc=pass header.from=bank.example")), true},
+		{"his own sent mail", mailWith(`"SENT"`, bank, ""), false},
 	} {
 		m, _ := newMail(t, map[string]func(http.ResponseWriter, *http.Request){"GET /users/me/messages/18c2f0a1b2c3d4e5": answer(c.body)})
 		got, err := m.Read(bg, "dev@example.com", "18c2f0a1b2c3d4e5")
 		if err != nil || got.Unconfirmed != c.unconfirmed {
-			t.Errorf("%s: unconfirmed %v, want %v (%v)", name, got.Unconfirmed, c.unconfirmed, err)
+			t.Errorf("%s: unconfirmed %v, want %v (%v)", c.name, got.Unconfirmed, c.unconfirmed, err)
+		}
+	}
+}
+
+func TestALongSubjectGoesAsShortEncodedWordsOneToALine(t *testing.T) {
+	for _, subject := range []string{strings.Repeat("\U0001F600", 200), "=?UTF-8?B?eA==?= " + strings.Repeat("a", 190), strings.Repeat("क", 200), "bell\x07 and del\x7f"} {
+		raw, err := Outgoing{To: "a@example.org", Subject: subject, Body: "x"}.raw()
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, _, _ := strings.Cut(raw, "\r\n\r\n")
+		decoded := ""
+		for _, line := range strings.Split(head, "\r\n") {
+			if len(line) > 76 || strings.IndexFunc(line, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0 {
+				t.Fatalf("a header line of %d bytes, or one not plain: %q", len(line), line)
+			}
+			if word, ok := strings.CutPrefix(strings.TrimPrefix(line, "Subject:"), " =?UTF-8?b?"); ok {
+				part, err := base64.StdEncoding.DecodeString(strings.TrimSuffix(word, "?="))
+				if err != nil || !utf8.Valid(part) {
+					t.Fatalf("an encoded word that splits a character: %q, %v", word, err)
+				}
+				decoded += string(part)
+			}
+		}
+		if want := string([]rune(subject)[:min(200, len([]rune(subject)))]); decoded != want {
+			t.Errorf("subject %q went as %q", want, decoded)
 		}
 	}
 }
@@ -210,7 +257,7 @@ func TestASubjectThatLooksEncodedIsEncodedOnceMoreAndOddAddressesAreRefused(t *t
 	separator := string(rune(0x2028))
 	for _, bad := range []string{
 		`"priya@good.example` + separator + `"@evil.example`, "priya" + separator + "x@evil.example", "a@[1.2.3.4]",
-		"alerts@hdfcb" + string(rune(0x430)) + "nk.example", `"a b"@example.org`, "a@localhost",
+		"alerts@hdfcb" + string(rune(0x430)) + "nk.example", `"a b"@example.org`, "a@localhost", "a@1.2.3.4", "a@example.123",
 	} {
 		if got := Address(bad); got != "" {
 			t.Errorf("Address(%q) = %q, want none", bad, got)

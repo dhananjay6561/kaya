@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"mime"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Scopes the mail tools ask for, the narrowest that do the job: reading mail, and sending it.
@@ -47,6 +47,12 @@ type MailSummary struct {
 	// Snippet is the start of the mail as Gmail shows it in a list.
 	Snippet string
 	Unread  bool
+	// Unconfirmed says Google's own check did not confirm the mail came from the address in its
+	// From (anything but a DMARC pass for that address's domain in Google's own verdict), so it
+	// may be forged. It is never set for a mail DJ sent himself.
+	Unconfirmed bool
+	// Sent says DJ sent the mail himself.
+	Sent bool
 }
 
 // MailMessage is a whole mail.
@@ -61,12 +67,6 @@ type MailMessage struct {
 	Text string
 	// Attachments are the names of the files it carries; their contents are never read.
 	Attachments []string
-	// Unconfirmed says Google's own check did not confirm the mail came from the address in its
-	// From (anything but a DMARC pass in Google's own verdict), so it may be forged. It is never
-	// set for a mail DJ sent himself.
-	Unconfirmed bool
-	// Sent says DJ sent the mail himself.
-	Sent bool
 }
 
 // Outgoing is a mail to send.
@@ -138,8 +138,60 @@ func (j mailJSON) summary() MailSummary {
 	}
 	for _, l := range j.Labels {
 		s.Unread = s.Unread || l == "UNREAD"
+		s.Sent = s.Sent || l == "SENT"
 	}
+	// Google's own verdict is the first Authentication-Results header, which it writes on top;
+	// one a sender added below it is never read.
+	s.Unconfirmed = !s.Sent && !confirmed(j.Payload.header("Authentication-Results"), Address(s.From))
 	return s
+}
+
+// confirmed says whether Google's verdict on a mail says it passed DMARC for the domain of from,
+// the address in its From. The verdict is read as fields and never searched: what sits in a
+// comment or in quotes is the sender's to choose (the address a mail was handed over from, the
+// name on a signature) and is left out, so neither can pass for Google's word.
+func confirmed(verdict, from string) bool {
+	at := strings.LastIndex(from, "@")
+	if at < 0 {
+		return false
+	}
+	var b strings.Builder
+	depth, quoted, escaped := 0, false, false
+	for _, r := range verdict {
+		switch {
+		case escaped:
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case quoted:
+			quoted = r != '"'
+		case r == '"':
+			quoted = true
+		case r == '(':
+			depth++
+		case r == ')':
+			depth = max(depth-1, 0)
+			b.WriteByte(' ')
+		case depth == 0:
+			b.WriteRune(r)
+		}
+	}
+	parts := strings.Split(strings.ToLower(b.String()), ";")
+	if quoted || depth > 0 || strings.TrimSpace(parts[0]) != "mx.google.com" {
+		return false
+	}
+	for _, part := range parts[1:] {
+		fields := strings.Fields(part)
+		if len(fields) == 0 || fields[0] != "dmarc=pass" {
+			continue
+		}
+		for _, f := range fields[1:] {
+			if f == "header.from="+from[at+1:] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Search returns the newest mails that match a Gmail search, at most limit, and whether there
@@ -165,7 +217,7 @@ func (m *Mail) Search(ctx context.Context, email, query string, limit int) ([]Ma
 		}
 		var j mailJSON
 		err := m.call(ctx, email, http.MethodGet, "/users/me/messages/"+found.ID, url.Values{
-			"format": {"metadata"}, "metadataHeaders": {"From", "To", "Subject"}, "fields": {summaryPart},
+			"format": {"metadata"}, "metadataHeaders": {"From", "To", "Subject", "Authentication-Results"}, "fields": {summaryPart},
 		}, nil, &j)
 		var refused *Error
 		if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
@@ -182,16 +234,16 @@ func (m *Mail) Search(ctx context.Context, email, query string, limit int) ([]Ma
 var (
 	// tagRe is what of a page is no words at all: scripts, styles and the head, closed or not, and
 	// comments.
-	tagRe     = regexp.MustCompile(`(?is)<script\b.*?(?:</script\s*>|\z)|<style\b.*?(?:</style\s*>|\z)|<head\b.*?(?:</head\s*>|\z)|<!--.*?(?:-->|\z)`)
-	breakRe   = regexp.MustCompile(`(?i)<(?:br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>`)
-	anyTagRe  = regexp.MustCompile(`(?s)</?[a-zA-Z][^>]*>`)
-	blankRe   = regexp.MustCompile(`[ \t\r\f\v\x{00a0}]+`)
-	linesRe   = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+`)
-	dmarcPass = regexp.MustCompile(`(?i)\bdmarc\s*=\s*pass\b`)
-	refRe     = regexp.MustCompile(`^<[\x21-\x3b\x3d\x3f-\x7e]{1,200}>$`)
+	tagRe    = regexp.MustCompile(`(?is)<script\b.*?(?:</script\s*>|\z)|<style\b.*?(?:</style\s*>|\z)|<head\b.*?(?:</head\s*>|\z)|<!--.*?(?:-->|\z)`)
+	breakRe  = regexp.MustCompile(`(?i)<(?:br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>`)
+	anyTagRe = regexp.MustCompile(`(?s)</?[a-zA-Z][^>]*>`)
+	blankRe  = regexp.MustCompile(`[ \t\r\f\v\x{00a0}]+`)
+	linesRe  = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+`)
+	refRe    = regexp.MustCompile(`^<[\x21-\x3b\x3d\x3f-\x7e]{1,200}>$`)
 	// addressRe is an address Kaya will write to: plain letters, digits and the usual marks, with
-	// a dotted host name. Anything rarer is refused rather than guessed at.
-	addressRe = regexp.MustCompile(`^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}$`)
+	// a dotted host name that ends in a name, not a number. Anything rarer is refused rather than
+	// guessed at.
+	addressRe = regexp.MustCompile(`^[a-z0-9._%+-]{1,64}@(?:[a-z0-9-]{1,63}\.){1,8}[a-z][a-z0-9-]{1,62}$`)
 )
 
 // textOf is the words of HTML: scripts, styles and tags gone, entities read, one break a line. A
@@ -248,13 +300,6 @@ func (m *Mail) Read(ctx context.Context, email, id string) (MailMessage, error) 
 		MailSummary: j.summary(), ReplyTo: j.Payload.header("Reply-To"),
 		MessageID: j.Payload.header("Message-ID"), References: j.Payload.header("References"),
 	}
-	for _, l := range j.Labels {
-		out.Sent = out.Sent || l == "SENT"
-	}
-	// Google's own verdict is the first Authentication-Results header, which it writes on top;
-	// one a sender added below it is never read.
-	verdict := j.Payload.header("Authentication-Results")
-	out.Unconfirmed = !out.Sent && (!strings.HasPrefix(strings.ToLower(verdict), "mx.google.com") || !dmarcPass.MatchString(verdict))
 	var plain, page strings.Builder
 	walk(j.Payload, &plain, &page, &out.Attachments, 0)
 	words := plain.String()
@@ -322,11 +367,25 @@ func (o Outgoing) raw() (string, error) {
 	if r := []rune(subject); len(r) > 200 {
 		subject = string(r[:200])
 	}
+	encoded := subject
 	// A subject that looks like an encoded word is encoded once more, so the reader sees the
-	// characters DJ approved and not what they would decode to.
-	encoded := mime.BEncoding.Encode("UTF-8", subject)
-	if strings.Contains(subject, "=?") {
-		encoded = "=?UTF-8?b?" + base64.StdEncoding.EncodeToString([]byte(subject)) + "?="
+	// characters DJ approved and not what they would decode to. Encoded words are short and one
+	// to a line, so no header line grows past what a mail server takes.
+	if strings.Contains(subject, "=?") || strings.IndexFunc(subject, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0 {
+		var words []string
+		chunk := ""
+		flush := func() {
+			words = append(words, "=?UTF-8?b?"+base64.StdEncoding.EncodeToString([]byte(chunk))+"?=")
+			chunk = ""
+		}
+		for _, r := range subject {
+			if len(chunk)+utf8.RuneLen(r) > 30 {
+				flush()
+			}
+			chunk += string(r)
+		}
+		flush()
+		encoded = strings.Join(words, "\r\n ")
 	}
 	var b strings.Builder
 	b.WriteString("To: <" + to + ">\r\n")
