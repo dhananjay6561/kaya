@@ -42,15 +42,22 @@ is lost or changed, the accounts only need connecting again.
 
 ## 3. Connect an account
 
-Ask Kaya in your own chat, in any words: "google connect kar do". Under the answer is a link that
-works once, for 10 minutes.
+Ask Kaya in your own chat, in any words: "google connect kar do". She sends a login link as a
+message of its own, which works once, for 10 minutes. Code writes that message: the link is never
+shown to the model and is no part of the conversation Kaya remembers.
 
 - **On the computer Kaya runs on:** open the link, pick the account, allow access. The last page
-  says "Google connected: you@gmail.com", and Kaya says the same in your chat.
+  says "Google connected: you@gmail.com", and Kaya says the same in your chat. This needs core's
+  port published to that computer's own `127.0.0.1`, which `compose.mac.yml` does; where it is
+  not published, use the phone way below from any device.
 - **On your phone:** Google's last step goes to `http://127.0.0.1:...`, which is the computer Kaya
   runs on, so on a phone that page does not load. Copy its address from the browser's address bar
-  and send it to Kaya as a message; she finishes the connection from it. The address is handled by
-  code and never shown to the model.
+  and send it to Kaya as a message (with or without other words around it); she finishes the
+  connection from it. That message is handled by code alone: it is never shown to a model and
+  never becomes part of the conversation she remembers.
+
+Saying no on Google's screen spends the link; ask for a new one to try again. Kaya only messages
+you about links she made herself, so a made-up callback address tells you nothing.
 
 You can connect more than one account by asking again. "Which Google account is connected?" lists
 them, and "disconnect google" removes one after your yes and gives the access up at Google too.

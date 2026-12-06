@@ -146,11 +146,12 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   the last day on its first start (and reads what arrives late after a stop) and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (80,000 by
   default; 0 turns it off).
 - **Your Google account, connected by asking.** With an OAuth client of your own set up once
-  ([docs/GOOGLE.md](docs/GOOGLE.md)), "google connect kar do" puts a login link under Kaya's
-  answer, written by code and never by the model. Google's own screen asks which account, so no
+  ([docs/GOOGLE.md](docs/GOOGLE.md)), "google connect kar do" makes Kaya send a login link as a
+  message of its own, written by code: the model never sees it and it is not part of the
+  conversation she remembers. Google's own screen asks which account, so no
   account is named in any setting. The link works once, for 10 minutes, with PKCE; Google sends
   the browser back to Kaya's own port, and when you opened it on your phone you send Kaya the
-  address of the page that would not load. The refresh token is kept sealed (AES-256-GCM) in the
+  address of the page that would not load, which code takes before any model and never remembers. The refresh token is kept sealed (AES-256-GCM) in the
   database and access tokens only in memory, refreshed as needed. `/status` shows what is
   connected, "disconnect google" removes an account after your yes and gives the access up at
   Google, and an account Google took the access of is flagged to connect again. Gmail, Calendar
@@ -574,6 +575,7 @@ erDiagram
     }
     google_accounts {
         bigint id PK
+        text subject UK "Google's own id for the account"
         text email UK "as Google reported it"
         bytea refresh_token "sealed, AES-256-GCM"
         text_array scopes "what Google granted"

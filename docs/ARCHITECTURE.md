@@ -364,26 +364,34 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   anywhere: the tool `google_account` (connect, status) makes a link with `google.Accounts.Begin`,
   which stores a random state and a PKCE verifier in `google_links` for 10 minutes and returns
   Google's consent address (`prompt=consent select_account`, `access_type=offline`,
-  `include_granted_scopes`, S256 challenge, the scopes of the Google tools built so far), and adds
-  it to the answer as a note, so the link DJ gets is written by code and the model never sees or
-  writes it. Google's screen asks which account. The browser comes back to core's own
-  `/google/callback` (`GOOGLE_REDIRECT_URL`, by default `http://127.0.0.1:CORE_PORT/...`, a route
-  added through `httpapi.Options.Routes`, so it shares the request ids, logging of the path only,
-  and panic recovery): the link is spent in one statement, the code is exchanged with the
-  verifier, Google's userinfo names the verified address, and the refresh token is sealed with
-  AES-256-GCM under `GOOGLE_TOKEN_KEY`, bound to that address, and upserted into
-  `google_accounts`; the link then records the account, so the same callback coming again (a
-  reload, a retry after a crash) says what it connected instead of failing. DJ sees a small page
-  and a message in his own chat, keyed by the link. When he opened the link on another device the
-  last page cannot load there, so he sends its address to Kaya: `Accounts.Pasted` runs before the
-  action judge and the model in `commands.Decide`, takes only a message that is exactly the
-  callback address with a state, and finishes the same way. Access tokens live only in memory and
-  are refreshed a minute before they expire; when Google answers `invalid_grant` the account is
-  marked broken, `/status` says it must be connected again, and connecting again mends it, while
-  an outage marks nothing. `google_disconnect` is an outward tool: it only proposes, and after
-  DJ's yes the account's row is deleted and the token revoked at Google (when Google cannot be
-  reached he is told to remove Kaya in his Google account). Errors from Google carry its error
-  code only, never a code, token or request.
+  `include_granted_scopes`, S256 challenge, the scopes of the Google tools built so far), and
+  sends it to DJ as a message of its own. The link is never in the tool's result, the answer or a
+  note, so the model never sees it and it is not in the conversation Kaya remembers. Google's
+  screen asks which account. The browser comes back to core's own `/google/callback`
+  (`GOOGLE_REDIRECT_URL`, by default `http://127.0.0.1:CORE_PORT/...`, a route added through
+  `httpapi.Options.Routes`, so it shares the request ids, logging of the path only, and panic
+  recovery, and extends its own write deadline since Google can take longer than the server
+  allows): the link is spent in one statement, the code is exchanged with the verifier, Google's
+  userinfo gives the account's own id and verified address, and the refresh token is sealed with
+  AES-256-GCM under `GOOGLE_TOKEN_KEY`, bound to that address, and upserted into `google_accounts`
+  by Google's id, so a changed address is the same account; the link then records the account, so
+  the same callback coming again (a reload, a retry after a crash) says what it connected instead
+  of failing. Saying no on Google's screen spends the link too. DJ sees a small page, written
+  first, and then a message in his own chat sent apart from it, only for a link the callback
+  really decided and under a key of the link and its outcome: a made-up state tells him nothing,
+  and a no followed by a yes can never hide the yes. When he opened the link on another device the
+  last page cannot load there, so he sends its address to Kaya: `commands.Options.Private` runs
+  `Accounts.Pasted` before the action judge and the model, finds the callback address anywhere in
+  his message, finishes the same way, and answers like a notice, so the message is never
+  remembered as an exchange or read by a learner. Access tokens live only in memory and are
+  refreshed a minute before they expire, under a lock of their own account, so one account's slow
+  refresh never holds up another; when Google answers `invalid_grant` the token that was refused
+  is marked broken (never one stored since), `/status` says the account must be connected again,
+  and connecting again mends it, while an outage marks nothing. `google_disconnect` is an outward
+  tool: it only proposes, and after DJ's yes the account's row is deleted and the token revoked at
+  Google (when Google cannot be reached he is told to remove Kaya in his Google account). Errors
+  from Google carry its error code only, never a code, token or request. `Account.Has` reads a
+  granted scope by either name Google uses, for the tools that will need more than the address.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes
