@@ -19,8 +19,8 @@ type private struct {
 	othersReturning bool
 }
 
-func withPrivate(ctx context.Context, held bool) (context.Context, *private) {
-	p := &private{held: held, others: held}
+func withPrivate(ctx context.Context, held, others bool) (context.Context, *private) {
+	p := &private{held: held, others: held || others}
 	return context.WithValue(ctx, privateKey{}, p), p
 }
 
@@ -40,11 +40,12 @@ func (p *private) read() {
 	p.othersReturning = true
 }
 
-// ever says whether the run held private text at any point, this round's results included.
-func (p *private) ever() bool {
+// ever says whether the run held private text at any point, and whether it read any text other
+// people wrote, this round's results included.
+func (p *private) ever() (held, others bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.held || p.returning
+	return p.held || p.returning, p.others || p.othersReturning
 }
 
 // returned notes that a tool gave private text back in this round.
@@ -83,15 +84,14 @@ func ReadOthers(ctx context.Context) bool {
 // CollectPrivate returns ctx as a run that holds private text (and so other people's text) or
 // not, for running a tool outside the loop, as tests do.
 func CollectPrivate(ctx context.Context, held bool) context.Context {
-	ctx, _ = withPrivate(ctx, held)
+	ctx, _ = withPrivate(ctx, held, false)
 	return ctx
 }
 
 // CollectOthers returns ctx as a run that read other people's public text, such as a page, and no
 // private text, for tests.
 func CollectOthers(ctx context.Context) context.Context {
-	ctx, p := withPrivate(ctx, false)
-	p.others = true
+	ctx, _ = withPrivate(ctx, false, true)
 	return ctx
 }
 
