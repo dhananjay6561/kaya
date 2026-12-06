@@ -345,7 +345,8 @@ func quoted(body string) string {
 // carried is the first thing in a mail's text that looks like a detail lifted from somewhere: an
 // address, or a word with a number in it such as an amount or a code, that DJ did not type
 // himself. A word with one number in it passes when he typed that number ("Rs.2500" for his
-// "2500"); a word with more must be his as a whole. "" when there is none.
+// "2500"), and so does one of numbers and marks alone when he typed each ("10:30"); a word with
+// letters and more than one number, as a code has, must be his as a whole. "" when there is none.
 func carried(ctx context.Context, body string) string {
 	for _, token := range strings.Fields(brackets.Replace(body)) {
 		token = strings.Trim(token, wrapping)
@@ -358,8 +359,14 @@ func carried(ctx context.Context, body string) string {
 			if agent.OwnerWroteToken(ctx, token) {
 				continue
 			}
-			if numbers := numberRe.FindAllString(token, -1); len(numbers) != 1 || !agent.OwnerWroteNumber(ctx, numbers[0]) {
+			numbers := numberRe.FindAllString(token, -1)
+			if len(numbers) > 1 && strings.IndexFunc(token, unicode.IsLetter) >= 0 {
 				return token
+			}
+			for _, n := range numbers {
+				if !agent.OwnerWroteNumber(ctx, n) {
+					return token
+				}
 			}
 		}
 	}
@@ -449,6 +456,7 @@ func MailSend(book MailBook, accounts GoogleLister, ownJID func(ctx context.Cont
 				if err != nil {
 					return actions.Proposal{}, googleFailure(err, acc.Email, "mail")
 				}
+				agent.NotePrivate(ctx)
 				from, reply := google.Address(m.From), google.Address(m.ReplyTo)
 				switch {
 				case m.Sent:
@@ -456,8 +464,8 @@ func MailSend(book MailBook, accounts GoogleLister, ownJID func(ctx context.Cont
 				case from == "":
 					return actions.Proposal{}, agent.Problemf("the address that mail came from cannot be read; ask them to type who it should go to")
 				case m.ReplyTo != "" && reply != from && !agent.OwnerWroteAddress(ctx, reply):
-					return actions.Proposal{}, agent.Problemf("that mail came from %s but asks for answers at another address (%s); tell them so, "+
-						"and send only if they type the address themselves", from, cmpOr(reply, "one that cannot be read"))
+					return actions.Proposal{}, agent.Problemf("that mail asks for answers at another address than the one it came from; tell them " +
+						"so (gmail_read shows both), and send only if they type the address themselves")
 				}
 				p.To = from
 				if reply != "" {
@@ -487,7 +495,7 @@ func MailSend(book MailBook, accounts GoogleLister, ownJID func(ctx context.Cont
 				}
 			}
 			if formats.MatchString(p.To[:strings.LastIndex(p.To, "@")+1]) {
-				return actions.Proposal{}, agent.Problemf("the address %s cannot be shown to them exactly as it is, so a mail to it cannot be sent from here; tell them to send this one themselves", p.To)
+				return actions.Proposal{}, agent.Problemf("the address this would go to cannot be shown to them exactly as it is, so the mail cannot be sent from here; tell them to send this one themselves")
 			}
 			jid, err := ownJID(ctx)
 			if err != nil {
