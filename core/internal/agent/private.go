@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"sync"
 )
 
@@ -153,4 +154,12 @@ func NotOwnerWord(ctx context.Context, text string) string {
 		}
 	}
 	return ""
+}
+
+// OwnerSaid says whether DJ wrote s, such as an address, in the words this run was given, letter
+// case aside.
+func OwnerSaid(ctx context.Context, s string) bool {
+	owner, _ := ctx.Value(ownerKey{}).(string)
+	s = strings.ToLower(strings.TrimSpace(s))
+	return s != "" && strings.Contains(strings.ToLower(owner), s)
 }
