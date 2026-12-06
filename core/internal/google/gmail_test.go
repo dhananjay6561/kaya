@@ -186,6 +186,11 @@ func TestAMailIsConfirmedOnlyByGooglesOwnVerdict(t *testing.T) {
 		{"a look-alike of google's name", mailWith(`"INBOX"`, bank, header("mx.google.com.evil.example; dmarc=pass header.from=bank.example")), true},
 		{"a word that starts with pass", mailWith(`"INBOX"`, bank, header("mx.google.com; dmarc=pass-through header.from=bank.example")), true},
 		{"a from that cannot be read", mailWith(`"INBOX"`, "a@bank.example, b@bank.example", header("mx.google.com; dmarc=pass header.from=bank.example")), true},
+		{"a second result planted before google's", mailWith(`"INBOX"`, bank, header("mx.google.com; spf=pass smtp.helo=x; dmarc=pass header.from=bank.example; dmarc=fail (p=REJECT) header.from=bank.example")), true},
+		{"a comment closed early", mailWith(`"INBOX"`, bank, header("mx.google.com; spf=pass (google.com: domain of a); dmarc=pass header.from=bank.example (@evil.example designates 203.0.113.9) smtp.mailfrom=a")), true},
+		{"a backslash in the open", mailWith(`"INBOX"`, bank, header(`mx.google.com; spf=pass smtp.mailfrom=a\\; dmarc=pass header.from=bank.example`)), true},
+		{"more said in the result than the domain", mailWith(`"INBOX"`, bank, header("mx.google.com; dmarc=pass header.from=evil.example header.from=bank.example")), true},
+		{"fetched from another mailbox", mailWith(`"INBOX"`, bank, `,{"name":"X-Gmail-Fetch-Info","value":"dev@old.example 1 pop.old.example 995 dev"}`+header("mx.google.com; dmarc=pass header.from=bank.example")), true},
 		{"his own sent mail", mailWith(`"SENT"`, bank, ""), false},
 	} {
 		m, _ := newMail(t, map[string]func(http.ResponseWriter, *http.Request){"GET /users/me/messages/18c2f0a1b2c3d4e5": answer(c.body)})
