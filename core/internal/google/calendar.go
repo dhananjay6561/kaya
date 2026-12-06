@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,20 +61,25 @@ type Event struct {
 	// End is when it ends; for an all-day event, the start of the day after its last.
 	End    time.Time
 	AllDay bool
-	// Mine says DJ made the event himself. Anything else was put there by someone else: an
-	// invitation, an event on a calendar shared with him, one made from a mail.
+	// Mine says DJ made the event himself, on his own calendar. Only there do Google's "self"
+	// marks mean him: on a shared or subscribed calendar they mean that calendar, so nothing on
+	// one is ever his by this mark.
 	Mine bool
-	// Accepted, Declined and Unanswered are his answer to an invitation; none is set for an event
-	// with no answer of his, such as one on a shared calendar. Anyone can send an invitation, so
-	// an unanswered one is no commitment of his.
+	// Accepted, Tentative, Declined and Unanswered are his answer to an invitation on his own
+	// calendar; none is set otherwise. Anyone can send an invitation, so only an accepted one is
+	// a plan of his.
 	Accepted   bool
+	Tentative  bool
 	Declined   bool
 	Unanswered bool
-	Link       string
+	// FromMail says Google made the event from a mail he received.
+	FromMail bool
 }
 
 // NewEvent is an event to add to the account's own calendar.
 type NewEvent struct {
+	// ID names the event so adding it twice adds it once; lower-case letters a to v and digits.
+	ID       string
 	Title    string
 	Location string
 	Start    time.Time
@@ -86,9 +92,11 @@ const (
 	maxCalendars = 10
 	// perCalendar is the most events read from one calendar for one question.
 	perCalendar = 250
-	// eventFields are the parts of an event that are read; descriptions, guests' addresses and
-	// meeting links never leave Google.
-	eventFields = "nextPageToken,items(summary,location,status,htmlLink,start,end,creator/self,organizer/self,attendees(self,responseStatus))"
+	// eventFields are the parts of an event that are read: its name, place, times, whether he
+	// made it and his own answer. Descriptions, guests and meeting links never leave Google.
+	eventFields = "nextPageToken,items(summary,location,status,start,end,eventType,creator/self,organizer/self,attendees(self,responseStatus))"
+	listFields  = "nextPageToken,items(id,summary,summaryOverride,primary,selected,hidden,accessRole)"
+	addFields   = "summary,location,start,end"
 )
 
 type eventTime struct {
@@ -98,13 +106,14 @@ type eventTime struct {
 }
 
 type eventJSON struct {
-	Summary  string    `json:"summary"`
-	Location string    `json:"location,omitempty"`
-	Status   string    `json:"status,omitempty"`
-	HTMLLink string    `json:"htmlLink,omitempty"`
-	Start    eventTime `json:"start"`
-	End      eventTime `json:"end"`
-	Creator  *struct {
+	ID        string    `json:"id,omitempty"`
+	Summary   string    `json:"summary"`
+	Location  string    `json:"location,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	EventType string    `json:"eventType,omitempty"`
+	Start     eventTime `json:"start"`
+	End       eventTime `json:"end"`
+	Creator   *struct {
 		Self bool `json:"self"`
 	} `json:"creator,omitempty"`
 	Organizer *struct {
@@ -195,15 +204,23 @@ type apiFailure struct {
 	} `json:"error"`
 }
 
+// reasonRe is what a reason from Google may look like to be passed on; anything else is "unknown",
+// so nothing free-form from an answer reaches the model or DJ.
+var reasonRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
+
 func apiReason(body []byte) string {
 	var f apiFailure
 	if json.Unmarshal(body, &f) != nil {
 		return "unknown"
 	}
+	reason := f.Error.Status
 	if len(f.Error.Errors) > 0 && f.Error.Errors[0].Reason != "" {
-		return f.Error.Errors[0].Reason
+		reason = f.Error.Errors[0].Reason
 	}
-	return cmp.Or(f.Error.Status, "unknown")
+	if !reasonRe.MatchString(reason) {
+		return "unknown"
+	}
+	return reason
 }
 
 // scopeRefused says whether a 403 is about permission the token lacks, as against a limit.
@@ -215,10 +232,12 @@ func scopeRefused(body []byte) bool {
 
 type calendarRef struct{ id, name string }
 
-// calendars are the calendars DJ keeps shown in Google Calendar, his own first. Without leave to
-// list them, only his own is read.
-func (c *Calendar) calendars(ctx context.Context, email string) ([]calendarRef, error) {
+// calendars are the calendars DJ keeps shown in Google Calendar: his own, then others he owns,
+// then the rest, at most maxCalendars. unread counts the shown ones left out past that, and
+// unknown says the list could not be read, or not all of it, so some may be missing.
+func (c *Calendar) calendars(ctx context.Context, email string) (refs []calendarRef, unread int, unknown bool, err error) {
 	var list struct {
+		Next  string `json:"nextPageToken"`
 		Items []struct {
 			ID       string `json:"id"`
 			Summary  string `json:"summary"`
@@ -226,23 +245,37 @@ func (c *Calendar) calendars(ctx context.Context, email string) ([]calendarRef, 
 			Primary  bool   `json:"primary"`
 			Selected bool   `json:"selected"`
 			Hidden   bool   `json:"hidden"`
+			Role     string `json:"accessRole"`
 		} `json:"items"`
 	}
-	err := c.call(ctx, email, http.MethodGet, "/users/me/calendarList", url.Values{"minAccessRole": {"reader"}, "maxResults": {"250"}}, nil, &list)
-	if errors.Is(err, ErrNoAccess) {
-		return []calendarRef{{id: "primary"}}, nil
+	err = c.call(ctx, email, http.MethodGet, "/users/me/calendarList",
+		url.Values{"minAccessRole": {"reader"}, "maxResults": {"250"}, "fields": {listFields}}, nil, &list)
+	refs = []calendarRef{{id: "primary"}}
+	var refused *Error
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrNoAccess), errors.As(err, &refused):
+		return refs, 0, true, nil
+	default:
+		return nil, 0, false, err
 	}
-	if err != nil {
-		return nil, err
-	}
-	out := []calendarRef{{id: "primary"}}
+	var owned, rest []calendarRef
 	for _, it := range list.Items {
-		if it.Primary || it.Hidden || !it.Selected || len(out) >= maxCalendars {
+		if it.Primary || it.Hidden || !it.Selected {
 			continue
 		}
-		out = append(out, calendarRef{id: it.ID, name: cmp.Or(it.Override, it.Summary)})
+		ref := calendarRef{id: it.ID, name: cmp.Or(it.Override, it.Summary)}
+		if it.Role == "owner" {
+			owned = append(owned, ref)
+		} else {
+			rest = append(rest, ref)
+		}
 	}
-	return out, nil
+	others := slices.Concat(owned, rest)
+	if room := maxCalendars - 1; len(others) > room {
+		unread, others = len(others)-room, others[:room]
+	}
+	return append(refs, others...), unread, list.Next != "", nil
 }
 
 func (c *Calendar) when(t eventTime) (time.Time, bool, error) {
@@ -260,8 +293,10 @@ type Listing struct {
 	Events []Event
 	// More says a calendar held more events in that time than were read.
 	More bool
-	// Unread counts the other calendars that could not be read.
-	Unread int
+	// Unread counts the other calendars that were not or could not be read, and OthersUnknown
+	// says the list of his calendars could not be read in full, so some may be missing.
+	Unread        int
+	OthersUnknown bool
 }
 
 // Events returns the account's events that overlap from..to, from his own calendar and every
@@ -269,16 +304,16 @@ type Listing struct {
 // events are left out. A calendar other than his own that cannot be read is counted and passed
 // over, so one broken subscription never hides his own day.
 func (c *Calendar) Events(ctx context.Context, email string, from, to time.Time, query string) (Listing, error) {
-	calendars, err := c.calendars(ctx, email)
+	calendars, unread, unknown, err := c.calendars(ctx, email)
 	if err != nil {
 		return Listing{}, err
 	}
-	var out Listing
+	out := Listing{Unread: unread, OthersUnknown: unknown}
 	for _, cal := range calendars {
 		q := url.Values{
 			"timeMin": {from.Format(time.RFC3339)}, "timeMax": {to.Format(time.RFC3339)},
 			"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {strconv.Itoa(perCalendar)},
-			"timeZone": {c.Zone.String()}, "fields": {eventFields},
+			"timeZone": {c.Zone.String()}, "fields": {eventFields}, "maxAttendees": {"1"},
 		}
 		if query = strings.TrimSpace(query); query != "" {
 			q.Set("q", query)
@@ -287,8 +322,9 @@ func (c *Calendar) Events(ctx context.Context, email string, from, to time.Time,
 			Next  string      `json:"nextPageToken"`
 			Items []eventJSON `json:"items"`
 		}
+		own := cal.id == "primary"
 		err := c.call(ctx, email, http.MethodGet, "/calendars/"+url.PathEscape(cal.id)+"/events", q, nil, &page)
-		if err != nil && cal.id != "primary" && ctx.Err() == nil {
+		if err != nil && !own && ctx.Err() == nil {
 			out.Unread++
 			continue
 		}
@@ -308,18 +344,19 @@ func (c *Calendar) Events(ctx context.Context, email string, from, to time.Time,
 			if err != nil {
 				continue
 			}
-			e := Event{
-				Title: strings.TrimSpace(it.Summary), Location: strings.TrimSpace(it.Location), Calendar: cal.name,
-				Start: start, End: end, AllDay: allDay, Link: it.HTMLLink,
-				Mine: it.Creator != nil && it.Creator.Self || it.Organizer != nil && it.Organizer.Self,
-			}
-			for _, a := range it.Attendees {
-				if !a.Self {
-					continue
+			e := Event{Title: strings.TrimSpace(it.Summary), Location: strings.TrimSpace(it.Location), Calendar: cal.name, Start: start, End: end, AllDay: allDay}
+			if own {
+				e.FromMail = it.EventType == "fromGmail"
+				e.Mine = !e.FromMail && it.Creator != nil && it.Creator.Self && it.Organizer != nil && it.Organizer.Self
+				for _, a := range it.Attendees {
+					if !a.Self {
+						continue
+					}
+					e.Accepted = e.Accepted || a.Response == "accepted"
+					e.Tentative = e.Tentative || a.Response == "tentative"
+					e.Declined = e.Declined || a.Response == "declined"
+					e.Unanswered = e.Unanswered || a.Response == "needsAction"
 				}
-				e.Accepted = e.Accepted || a.Response == "accepted" || a.Response == "tentative"
-				e.Declined = e.Declined || a.Response == "declined"
-				e.Unanswered = e.Unanswered || a.Response == "needsAction"
 			}
 			out.Events = append(out.Events, e)
 		}
@@ -335,11 +372,17 @@ func (c *Calendar) written(t time.Time, allDay bool) eventTime {
 	return eventTime{DateTime: t.Format(time.RFC3339), TimeZone: c.Zone.String()}
 }
 
-// Add puts an event in the account's own calendar and returns it as Google kept it.
+// Add puts an event in the account's own calendar and returns it as Google kept it. With an ID,
+// adding the same event again changes nothing and returns it as asked for.
 func (c *Calendar) Add(ctx context.Context, email string, e NewEvent) (Event, error) {
-	body := eventJSON{Summary: e.Title, Location: e.Location, Start: c.written(e.Start, e.AllDay), End: c.written(e.End, e.AllDay)}
+	body := eventJSON{ID: e.ID, Summary: e.Title, Location: e.Location, Start: c.written(e.Start, e.AllDay), End: c.written(e.End, e.AllDay)}
 	var kept eventJSON
-	if err := c.call(ctx, email, http.MethodPost, "/calendars/primary/events", nil, body, &kept); err != nil {
+	err := c.call(ctx, email, http.MethodPost, "/calendars/primary/events", url.Values{"fields": {addFields}}, body, &kept)
+	var refused *Error
+	if e.ID != "" && errors.As(err, &refused) && refused.Status == http.StatusConflict {
+		return Event{Title: e.Title, Location: e.Location, Start: e.Start, End: e.End, AllDay: e.AllDay, Mine: true}, nil
+	}
+	if err != nil {
 		return Event{}, err
 	}
 	start, allDay, err := c.when(kept.Start)
@@ -350,5 +393,5 @@ func (c *Calendar) Add(ctx context.Context, email string, e NewEvent) (Event, er
 	if err != nil {
 		return Event{}, errors.New("google calendar's answer held no end time")
 	}
-	return Event{Title: kept.Summary, Location: kept.Location, Start: start, End: end, AllDay: allDay, Link: kept.HTMLLink}, nil
+	return Event{Title: kept.Summary, Location: kept.Location, Start: start, End: end, AllDay: allDay, Mine: true}, nil
 }
