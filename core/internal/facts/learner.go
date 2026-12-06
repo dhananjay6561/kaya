@@ -343,9 +343,12 @@ func (l *Learner) save(ctx context.Context, e exchange, out learned) error {
 	return err
 }
 
-// shown is the kept facts the model sees, as numbered lines, within FactTokens: the ones DJ told
-// first, then the newest.
-func (l *Learner) shown(kept []Fact) string {
+// shown is the kept facts the model sees with an exchange.
+func (l *Learner) shown(kept []Fact) string { return shownFacts(kept, l.o.LLM, l.o.FactTokens) }
+
+// shownFacts is kept facts as numbered lines within limit tokens: the ones DJ told first, then the
+// newest.
+func shownFacts(kept []Fact, model llm.Provider, limit int) string {
 	if len(kept) == 0 {
 		return "(none yet)\n"
 	}
@@ -357,8 +360,8 @@ func (l *Learner) shown(kept []Fact) string {
 			line += " (theirs)"
 		}
 		line += "\n"
-		cost := l.o.LLM.CountTokens(line)
-		if used+cost > l.o.FactTokens {
+		cost := model.CountTokens(line)
+		if used+cost > limit {
 			break
 		}
 		used += cost
