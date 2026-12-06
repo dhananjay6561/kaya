@@ -11,6 +11,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -141,15 +142,19 @@ func (j mailJSON) summary() MailSummary {
 		s.Sent = s.Sent || l == "SENT"
 	}
 	// Google's own verdict is the first Authentication-Results header, which it writes on top;
-	// one a sender added below it is never read.
-	s.Unconfirmed = !s.Sent && !confirmed(j.Payload.header("Authentication-Results"), Address(s.From))
+	// one a sender added below it is never read. A mail Gmail fetched from another mailbox never
+	// passed Google's check, so whatever verdict it carries is not Google's.
+	s.Unconfirmed = !s.Sent && (j.Payload.header("X-Gmail-Fetch-Info") != "" ||
+		!confirmed(j.Payload.header("Authentication-Results"), Address(s.From)))
 	return s
 }
 
 // confirmed says whether Google's verdict on a mail says it passed DMARC for the domain of from,
 // the address in its From. The verdict is read as fields and never searched: what sits in a
 // comment or in quotes is the sender's to choose (the address a mail was handed over from, the
-// name on a signature) and is left out, so neither can pass for Google's word.
+// name on a signature) and is left out, so neither can pass for Google's word. Anything odd, a
+// bracket or a quote left open, a backslash in the open, more than one DMARC result, counts as
+// not confirmed.
 func confirmed(verdict, from string) bool {
 	at := strings.LastIndex(from, "@")
 	if at < 0 {
@@ -161,6 +166,8 @@ func confirmed(verdict, from string) bool {
 		switch {
 		case escaped:
 			escaped = false
+		case r == '\\' && !quoted && depth == 0, r == ')' && !quoted && depth == 0:
+			return false
 		case r == '\\':
 			escaped = true
 		case quoted:
@@ -170,7 +177,7 @@ func confirmed(verdict, from string) bool {
 		case r == '(':
 			depth++
 		case r == ')':
-			depth = max(depth-1, 0)
+			depth--
 			b.WriteByte(' ')
 		case depth == 0:
 			b.WriteRune(r)
@@ -180,18 +187,13 @@ func confirmed(verdict, from string) bool {
 	if quoted || depth > 0 || strings.TrimSpace(parts[0]) != "mx.google.com" {
 		return false
 	}
+	var dmarc [][]string
 	for _, part := range parts[1:] {
-		fields := strings.Fields(part)
-		if len(fields) == 0 || fields[0] != "dmarc=pass" {
-			continue
-		}
-		for _, f := range fields[1:] {
-			if f == "header.from="+from[at+1:] {
-				return true
-			}
+		if fields := strings.Fields(part); len(fields) > 0 && strings.HasPrefix(fields[0], "dmarc=") {
+			dmarc = append(dmarc, fields)
 		}
 	}
-	return false
+	return len(dmarc) == 1 && dmarc[0][0] == "dmarc=pass" && slices.Equal(dmarc[0][1:], []string{"header.from=" + from[at+1:]})
 }
 
 // Search returns the newest mails that match a Gmail search, at most limit, and whether there
@@ -217,7 +219,7 @@ func (m *Mail) Search(ctx context.Context, email, query string, limit int) ([]Ma
 		}
 		var j mailJSON
 		err := m.call(ctx, email, http.MethodGet, "/users/me/messages/"+found.ID, url.Values{
-			"format": {"metadata"}, "metadataHeaders": {"From", "To", "Subject", "Authentication-Results"}, "fields": {summaryPart},
+			"format": {"metadata"}, "metadataHeaders": {"From", "To", "Subject", "Authentication-Results", "X-Gmail-Fetch-Info"}, "fields": {summaryPart},
 		}, nil, &j)
 		var refused *Error
 		if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
