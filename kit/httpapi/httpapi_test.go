@@ -275,3 +275,21 @@ func TestRoutesAreServedNextToHealthWithARequestID(t *testing.T) {
 		t.Fatalf("health got %d", rec.Code)
 	}
 }
+
+func TestARouteCanExtendItsWriteDeadline(t *testing.T) {
+	var deadline error
+	srv := httptest.NewServer(NewHandler(Options{Service: "core", Routes: map[string]http.Handler{
+		"/slow": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			deadline = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute))
+		}),
+	}}))
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if deadline != nil {
+		t.Fatalf("the route could not reach the connection through the middleware: %v", deadline)
+	}
+}

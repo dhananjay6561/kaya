@@ -48,6 +48,9 @@ type statusRecorder struct {
 	wrote  bool
 }
 
+// Unwrap lets a handler reach the connection's own controls, such as a longer write deadline.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 func (s *statusRecorder) WriteHeader(code int) {
 	if s.status == 0 {
 		s.status = code
