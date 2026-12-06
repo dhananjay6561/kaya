@@ -494,6 +494,24 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   shown. After his yes the executor sends it, at most `SENDS_PER_HOUR` an hour. The login asks
   for `gmail.readonly`, and for `gmail.send` only when sending for DJ is on; no scope that can
   change or delete mail is ever asked for, and drafts are never made in Gmail.
+- **Drive (decision 128).** `google.Drive` adds files to DJ's Drive and shares them, with the
+  scope `drive.file` alone: Google then lets Kaya list, read and change only the files it added
+  itself, so nothing else in his Drive can be reached whatever the model is told. `drive_upload`
+  is an outward tool with no argument for the file: it takes the newest file DJ himself sent to
+  his own chat in the last 30 minutes (`files.Sent.Latest`: from him, live, not deleted, not one
+  Kaya sent there), at most 50 MB, and proposes it by a name cleaned of path and formatting marks
+  (a photo, which has none, is named by what it is and when). After his yes the executor asks
+  the gateway for the file through `media_requests`, waits for it, reads it from the read-only
+  media folder by its hash, and uploads it private to him in a resumable upload; the address
+  Google answers with is used only when it is the upload address asked, so the bytes and the
+  token go nowhere else, and the action's id is kept on the file (`appProperties`), so a yes
+  that runs twice adds one file. A type Drive would convert (`application/vnd.google-apps.*`) is
+  never passed on. `drive_files` lists what Kaya added, as data, without links. `drive_share`,
+  outward too, opens one of those files to anyone who has its link (reader, not findable by
+  search), after a question that names the file and says what opening it means; the link is
+  built by code from the checked id and reaches DJ straight from the executor, never through the
+  model. Both proposing tools read a file's name, which someone else may have chosen, so they
+  are `Untrusted` and record it with `agent.NotePrivate`.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes
