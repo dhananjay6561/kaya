@@ -318,26 +318,33 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   carried its text) or one of her answers, and in his own chat only his questions to Kaya, no
   commands, notices or alerts; only messages at least 10 minutes old (so a voice note has its
   transcript) and sent in the last 7 days, which is also how far it reads back on its first start.
+  A batch ends before the first of his own messages that may still become readable (a voice note
+  with no transcript yet, or a message in his own chat that is no command, send or answer and has
+  no exchange yet, because it is answered first), so the cursor never moves past one; after an
+  hour such a message is passed over.
   A batch is due when 40 messages wait or one has waited an hour. Messages of fewer than two words
-  are moved past without being read; the rest, as many as fit 2,500 tokens, go to the heavy model
-  (strict JSON, medium effort) with the kept facts that fit 1,500 tokens, the note so far and when
+  are moved past without being read; the rest, as many as fit 2,000 tokens, go to the heavy model
+  (strict JSON, medium effort, at most 1,536 answer tokens) with the kept facts that fit 1,200 tokens, the note so far and when
   its newest message was sent, each message numbered, dated and marked with where it went ("to
   Rahul", "in the group ...", "to you" for his own chat), each chat's lines readied and masked as
   search readies chunks with one mask session per batch. The model returns facts (as the exchange
   learner's, plus the number of the message each came from), facts to drop, and the note rewritten:
   one to three sentences on how he is, what he is busy with and plans with their weekday and date,
   never what the facts already say. Facts go through the same checks and the same writing code as
-  the exchange learner's (at most five a batch); a note holding a placeholder or a secret is
+  the exchange learner's (at most five a batch), and a fact must name a message of the batch that is
+  not a bare question (the exchange learner's `asksOnly`), or it is refused; a note holding a placeholder or a secret is
   refused and the old one kept; a note is cut at 500 characters. The facts, the note with the send
   time of its newest message, the tokens spent and the cursor commit in one transaction that first
   locks and checks the cursor. A refused batch is halved until one message is left, then passed
-  over; a garbled answer passes the batch over without touching the note; a third refusal in a row
-  waits 10 minutes. It spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (50,000 by default, 0 turns
+  over; a garbled answer passes the batch over without touching the note; from the third refusal in
+  a row it stops moving past anything and waits 10 minutes until a call works again, and refused
+  calls count against the allowance by their input. It spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (50,000 by default, 0 turns
   it off) a day in DJ's time zone and about 2,000 a minute, well under the heavy model's 8,000,
   which DJ's questions share, and waits while paused. The note is shown for 36 hours after its
-  newest message: it goes first among the facts in every answer's context ("Lately, from their own
-  messages up to Sun 6 Dec 14:00: ..."), inside the facts' share of the budget, and on top of
-  `/facts`.
+  newest message: it goes among the facts in every answer's context after the ones DJ told and
+  before the learned ones ("Lately, from their own messages up to Sun 6 Dec 14:00: ..."), inside the
+  facts' share of the budget, and on top of `/facts`. If the note cannot be read, answers and
+  `/facts` go on without it.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes

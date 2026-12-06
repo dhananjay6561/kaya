@@ -138,8 +138,8 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   your chats since last time, only your side, never forwards, never what Kaya sent for you, never
   one-word replies. It keeps lasting facts the same way as above (your job, where you moved, that
   you went veg) and rewrites a short note on what is going on with you lately: "fever on Sunday
-  6 December, backend interview on Monday 7 December". The note goes first in every answer's
-  context for 36 hours, so "kal ke liye tips do" gets interview tips instead of "kal kya plan hai?",
+  6 December, backend interview on Monday 7 December". The note goes into every answer's context
+  for 36 hours, right after the facts you told it yourself, so "kal ke liye tips do" gets interview tips instead of "kal kya plan hai?",
   and `/facts` shows it on top. Jokes, quotes, messages written for someone else, other people's
   lives, codes, numbers and addresses are never kept. It reads back over the last 7 days on its
   first start and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (50,000 by default; 0 turns it off).
