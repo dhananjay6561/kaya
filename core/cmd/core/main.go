@@ -252,14 +252,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 				return nil, err
 			}
 			lately, err := factStore.Lately(ctx)
-			var texts []string
-			if line := lately.Line(zone); line != "" {
-				texts = append(texts, line)
+			if err != nil && ctx.Err() == nil {
+				logger.Warn("could not read the note on DJ lately; answering without it", logging.Err(err))
 			}
-			for _, f := range all {
-				texts = append(texts, f.Text)
-			}
-			return texts, err
+			return facts.ForPrompt(all, lately, zone), nil
 		},
 		DatabaseAway:   databaseAway,
 		NewMaskSession: func() chat.MaskSession { return masking.NewSession() },

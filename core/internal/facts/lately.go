@@ -45,3 +45,21 @@ func (s *Store) Lately(ctx context.Context) (Note, error) {
 	}
 	return n, nil
 }
+
+// ForPrompt is the facts as the model sees them with each question: the ones DJ told, then the
+// note, then the learned ones, so a note never takes the place of a fact he told and never sits
+// below the many learned ones that may not fit.
+func ForPrompt(all []Fact, n Note, zone *time.Location) []string {
+	out := make([]string, 0, len(all)+1)
+	line := n.Line(zone)
+	for _, f := range all {
+		if line != "" && f.Source != Told {
+			out, line = append(out, line), ""
+		}
+		out = append(out, f.Text)
+	}
+	if line != "" {
+		out = append(out, line)
+	}
+	return out
+}
