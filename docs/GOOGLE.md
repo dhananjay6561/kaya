@@ -16,13 +16,19 @@ names below are the ones in use in December 2026.
 3. **Turn on the APIs** Kaya will use: *APIs & Services → Library*, and enable each of
    *Gmail API*, *Google Calendar API*, *Google Drive API* and *Google Sheets API*.
 4. **Set up the consent screen**: *APIs & Services → OAuth consent screen* (it opens *Google Auth
-   Platform*) → *Get started*. App name `Kaya`, your email for support, audience **External**,
-   your email as the contact → *Create*.
-5. **Publish it**: *Audience → Publish app*, so it says **In production**. While it says *Testing*,
+   Platform*) → *Get started*. App name `Kaya`, your email for support, audience **External**
+   (Internal is only for company accounts), your email as the contact → *Create*.
+5. **Finish the Branding page**, which Google wants before it lets you publish: under *Developer
+   contact information* add your email (type it, press Enter); *Application home page*
+   `https://github.com/dhananjay6561/kaya` (or your own fork or site); *Application privacy policy
+   link* `https://github.com/dhananjay6561/kaya/blob/main/docs/PRIVACY.md`; under *Authorized
+   domains* add `github.com` if it asks. Leave the logo empty: a logo makes Google ask for
+   verification. *Save*.
+6. **Publish it**: *Audience → Publish app*, so it says **In production**. While it says *Testing*,
    every login expires after 7 days. Publishing needs no review for your own use; Google shows a
    one-time "Google hasn't verified this app" screen when you connect an account for mail or
    calendar, where you choose *Advanced → Go to Kaya*.
-6. **Create the client**: *Clients → Create client* → application type **Desktop app** → name it
+7. **Create the client**: *Clients → Create client* → application type **Desktop app** → name it
    `Kaya` → *Create*. Copy the **Client ID** and the **Client secret**.
 
 ## 2. Tell Kaya
