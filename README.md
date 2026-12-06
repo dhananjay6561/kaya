@@ -145,6 +145,16 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   other people's words and lives, codes, numbers and addresses are never kept. It reads back over
   the last day on its first start (and reads what arrives late after a stop) and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (80,000 by
   default; 0 turns it off).
+- **Your Google account, connected by asking.** With an OAuth client of your own set up once
+  ([docs/GOOGLE.md](docs/GOOGLE.md)), "google connect kar do" puts a login link under Kaya's
+  answer, written by code and never by the model. Google's own screen asks which account, so no
+  account is named in any setting. The link works once, for 10 minutes, with PKCE; Google sends
+  the browser back to Kaya's own port, and when you opened it on your phone you send Kaya the
+  address of the page that would not load. The refresh token is kept sealed (AES-256-GCM) in the
+  database and access tokens only in memory, refreshed as needed. `/status` shows what is
+  connected, "disconnect google" removes an account after your yes and gives the access up at
+  Google, and an account Google took the access of is flagged to connect again. Gmail, Calendar
+  and Drive tools build on this next.
 - **Tags and tasks from your chats.** Every new message in your other chats is read once, a few
   minutes after it arrives, a chat at a time in batches, and tagged: important (a question to you,
   something urgent, money, family, a deadline), ignore (promotions, forwards, chatter that is not
@@ -507,6 +517,7 @@ erDiagram
     messages ||..o{ facts : "was said in, no FK"
     exchanges ||..o| fact_learning : "read up to"
     messages ||..o| chat_learning : "read up to, no FK"
+    google_links ||..o| google_accounts : "connected, by email"
     messages ||..o| message_tags : "is tagged in, no FK"
     messages ||..o{ tasks : "gave, no FK"
     messages ||..o| alerts : "needs DJ, no FK"
@@ -560,6 +571,23 @@ erDiagram
         smallint id PK "always one row"
         bigint exchange_id "last exchange learned from"
         timestamptz updated_at
+    }
+    google_accounts {
+        bigint id PK
+        text email UK "as Google reported it"
+        bytea refresh_token "sealed, AES-256-GCM"
+        text_array scopes "what Google granted"
+        timestamptz connected_at
+        timestamptz updated_at
+        timestamptz broken_at "Google refused the token"
+    }
+    google_links {
+        text state PK "random, in the link"
+        text verifier "PKCE"
+        timestamptz created_at
+        timestamptz expires_at "10 minutes"
+        timestamptz used_at
+        text email "the account it connected"
     }
     chat_learning {
         smallint id PK "always one row"
@@ -682,7 +710,9 @@ message in `answer_wa_id` and the rest, in order, in `answer_part_wa_ids`. `fact
 learned from his exchanges; `fact_learning` is how far the learner has read them, moved in the same
 transaction as the facts each exchange gave. `chat_learning` is how far learning from DJ's own
 messages in all his chats has read, what it spent today, and the note on what is going on with him
-lately, moved in the same transaction as the facts and note each batch gave. `message_tags` has a row for every new message tagging
+lately, moved in the same transaction as the facts and note each batch gave. `google_accounts` is
+the Google accounts DJ connected, each with its refresh token sealed, and `google_links` the login
+links Kaya gave him, each good once. `message_tags` has a row for every new message tagging
 has read, `tasks` the tasks and reminders it found, and `tagging` where it started and what it spent
 today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a reminder coming up;
 `alerting` is the `/alerts` switch. `pending_actions` holds what Kaya would do outside your own chat
@@ -721,7 +751,8 @@ kaya/
 │                       embeddings (Voyage, stub), search (index, search, excerpts), facts,
 │                       tagging (tags and tasks), summary, agent (tool registry and loop), tools,
 │                       alerts, actions (confirm-before-act), jobs (reminders, scheduler),
-│                       voice (transcription), web (SearXNG client)
+│                       voice (transcription), web (SearXNG client),
+│                       google (OAuth login, sealed tokens)
 ├── gateway/            Go WhatsApp gateway (its own Go module)
 │   ├── cmd/gateway/    main package: serve, pair, media, healthcheck
 │   └── internal/       config, whatsapp, ingest, events, send, media, testdb
@@ -979,7 +1010,7 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 | 5. Voice notes | Transcription, spoken commands (built) | 🟨 |
 | 6. Sending as you | Messages to contacts and groups after confirmation, with rate limits (built); auto-reply in chosen chats | 🟨 |
 | 7. Web | Web search through SearXNG, reading pages from links or results, research answers comparing two sites (built); maps and directions | 🟨 |
-| 8. Google | OAuth, Drive, Gmail, Calendar, Sheets, reading documents | ⬜ |
+| 8. Google | Connecting an account by asking (built); Calendar, Gmail, Drive, Sheets, reading documents | 🟨 |
 | 8T. Tasks | Work run over days: goals and deadlines, loops closed across channels, an action ledger, decision prompts, autonomy, weekly recap | ⬜ |
 | 9. Documents | PPT and PDF from a topic or chat, uploaded to Drive | ⬜ |
 | 10. Scheduler | Persistent jobs, plain-language schedules, reminders (built); morning brief | 🟨 |
@@ -997,6 +1028,7 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Services, repo layout, how services talk, engineering standards |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every settled decision with its reason, plus open questions |
+| [docs/GOOGLE.md](docs/GOOGLE.md) | Making your own Google OAuth client and connecting an account |
 | [contracts/README.md](contracts/README.md) | The gateway and core contracts, and how to change them |
 
 ## Contributing
