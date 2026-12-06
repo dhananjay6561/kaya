@@ -423,27 +423,31 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   granted scope by either name Google uses, for the tools that will need more than the address.
 - **Google Calendar (decision 124).** `google.Calendar` talks to the Calendar API as a connected
   account, with tokens from `google.Accounts`: it follows no redirect, a token Google refuses
-  (401) is dropped and replaced once, a refusal for want of permission is `ErrNoAccess`, and a
-  limit or an outage is neither. `calendar_events` takes a local date or time for `from` and `to`
-  (with no `to`, the rest of that day; at most two months, within two years of today), reads the
-  account's own calendar and every other one shown in Google Calendar (`calendarList`, selected
-  and not hidden, at most 10; only his own when the list may not be read; another calendar that
-  fails is counted and passed over), asks Google only for the fields used (name, place, times,
-  who made it, his answer; never descriptions, guests or meeting links), expands repeats and
-  leaves cancelled events out. It is an untrusted, private tool with room for 1,200 tokens. What
-  the model gets is built so that nobody else's text can crowd out his day: first his own plans
-  (events he made, or invitations he accepted), up to 30, in full; then, under their own
-  heading, what other people put on his calendar (unanswered invitations, events on shared
-  calendars, ones he declined), up to 10, each name cut at 60 characters with no place; a
-  "NOT COMPLETE" line near the top whenever anything was cut or a calendar could not be read;
-  and invisible marks that reorder or hide text removed. `calendar_add` is an outward tool: code
-  reads the times (a date alone is an all-day event, no end is one hour or one day), refuses a
-  past time or one more than three years off, checks links in the name and place, and proposes
-  the exact event to DJ; after his yes the executor adds it to his own calendar, with no guests,
-  and says what Google kept, or says plainly when it cannot tell whether it was added. Both
-  tools settle on the account by `google.Find` and need their scope on it
-  (`calendar.events.readonly` to read, `calendar.events.owned` to add); without it the model is
-  told to send a login link. The login asks for those two and `calendar.calendarlist.readonly`.
+  (401) is dropped and replaced once, a refusal for want of permission is `ErrNoAccess`, a limit
+  or an outage is neither, and only a short reason code from Google's answer is ever passed on.
+  `calendar_events` takes a local date or time for `from` and `to` (with no `to`, the rest of
+  that day; at most two months, within two years of today) and reads his own calendar, then the
+  others he keeps shown, the ones he owns first, at most 10 in all. It asks Google only for an
+  event's name, place, times, kind, whether he made it and his own answer. Whose an event is, is
+  decided on his own calendar alone, where Google's "self" marks mean him: an event is his when
+  he both made and organises it, and an invitation is his plan once he accepted it. On a shared
+  or subscribed calendar those marks mean that calendar, so nothing there is ever his plan. The
+  tool builds the list itself, within 2,400 characters so the loop never cuts it: first his own
+  plans (an accepted invitation's name and place cut at 60 characters, since someone else wrote
+  them); then at most six events other people put on his calendar (unanswered, maybe, declined,
+  made from a mail) and at most six from calendars he follows, each name cut at 60 characters
+  with no place, with a count of the rest. "NOT COMPLETE" is said only when one of his own plans
+  did not fit, a calendar held more than was read, or a calendar could not be read: other
+  people's events never cause it, so nobody can switch off a free-or-busy answer by sending
+  invitations. Invisible marks that reorder, hide or pad text are removed. `calendar_add` is an
+  outward tool: code reads the times (a date alone is an all-day event, no end is one hour or
+  one day), refuses a time more than a week past or three years off and an event longer than two
+  months, strips WhatsApp formatting marks, checks links in the name and place, and proposes the
+  exact event; in a message that already read other people's text, every word of the name and
+  place must be one DJ wrote. After his yes the executor adds it to his own calendar under an id
+  made from the action's, so a yes run twice adds it once, with no guests. Both tools need their
+  own scope on the account (`calendar.events.readonly` to read, `calendar.events.owned` to add);
+  the login asks for those two and `calendar.calendarlist.readonly`.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes
