@@ -94,10 +94,11 @@ func GoogleDisconnect(g GoogleAccounts, ownJID func(ctx context.Context) (string
 		Outward: true,
 		Description: "Disconnect one of the owner's Google accounts from you and give up your access to it at Google. It does " +
 			"nothing by itself: they are asked, and it happens only if they reply yes. Use it only when they themselves ask to " +
-			"disconnect, unlink or remove a Google account.",
+			"disconnect, unlink or remove a Google account, and then straight away, without asking which account first: with " +
+			"no account given it takes the only one connected, and tells you when there are several.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
-			"properties": {"account": {"type": "string", "description": "The account's email address. Leave it out when only one is connected."}},
+			"properties": {"account": {"type": "string", "description": "The account's email address, only when they named one."}},
 			"additionalProperties": false
 		}`),
 		Propose: func(ctx context.Context, raw json.RawMessage) (actions.Proposal, error) {
