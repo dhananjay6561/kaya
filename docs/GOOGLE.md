@@ -83,8 +83,10 @@ Only what the Google tools built so far need, all on one Google screen:
 | View events on all your calendars | To answer what is on your calendar and whether you are free |
 | See, create, change and delete events on calendars you own | To add an event after your yes. Kaya only ever adds; Google has no narrower permission for that, and this one cannot touch calendars others share with you |
 | See the list of your calendars | To read every calendar you keep shown, not only your main one |
+| View your email messages and settings | To find and read a mail when you ask. Kaya reads a mail's sender, subject and text, never a file attached to it |
+| Send email on your behalf | To send a mail after your yes, which shows you all of it. This permission can only send: it cannot read, change or delete anything. It is asked for only when sending for you is on (`SENDS_PER_HOUR`) |
 
-Mail and files come with the tools that need them. If you connected before a tool existed, Kaya
+Files come with the tools that need them. If you connected before a tool existed, Kaya
 asks you to connect once more when you first use it. With calendar access Google shows a "Google
 hasn't verified this app" screen, because the app is your own and unreviewed: choose *Advanced →
 Go to Kaya*, and keep the boxes ticked.

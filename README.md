@@ -57,7 +57,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 - **Tells you what needs you.** Alerts, tasks and summaries from your chats.
 - **Searches the web and reads links.** It answers from live pages and gives you the link.
 - **Understands voice notes.** Speak to Kaya, and voice notes in your chats become searchable text.
-- **Works with your Google Calendar.** Ask if you are free or add an event, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
+- **Works with your Google Calendar and Gmail.** Ask what is on, what came in, or to answer a mail, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
 
 ## Safety and privacy principles
 
