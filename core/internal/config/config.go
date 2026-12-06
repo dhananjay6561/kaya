@@ -206,7 +206,7 @@ func Load(getenv func(string) string, baseDir string) (Config, error) {
 			cfg.TaggingTokensPerDay = n
 		}
 	}
-	cfg.ChatLearningTokensPerDay = 50_000
+	cfg.ChatLearningTokensPerDay = 80_000
 	if raw := strings.TrimSpace(getenv("CHAT_LEARNING_TOKENS_PER_DAY")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		switch {

@@ -63,7 +63,7 @@ func TestDefaults(t *testing.T) {
 		Embeddings:               Embeddings{Provider: "voyage", Voyage: Voyage{APIKey: "test-key-not-real", Model: "voyage-4"}},
 		Telephony:                "stub",
 		TaggingTokensPerDay:      100_000,
-		ChatLearningTokensPerDay: 50_000,
+		ChatLearningTokensPerDay: 80_000,
 		AlertsPerHour:            10,
 		SendsPerHour:             20,
 		TranscribeModel:          "whisper-large-v3-turbo",

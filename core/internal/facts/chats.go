@@ -156,12 +156,12 @@ func NewChatLearner(o ChatOptions) (*ChatLearner, error) {
 		o.Now = time.Now
 	}
 	o.TokensPerMinute = cmp.Or(o.TokensPerMinute, 2000)
-	o.Enough = cmp.Or(o.Enough, 40)
+	o.Enough = cmp.Or(o.Enough, 100)
 	o.InputTokens = cmp.Or(o.InputTokens, 2000)
 	o.FactTokens = cmp.Or(o.FactTokens, 1200)
-	o.Every = cmp.Or(o.Every, time.Hour)
+	o.Every = cmp.Or(o.Every, 2*time.Hour)
 	o.Settle = cmp.Or(o.Settle, 10*time.Minute)
-	o.MaxAge = cmp.Or(o.MaxAge, 7*24*time.Hour)
+	o.MaxAge = cmp.Or(o.MaxAge, 24*time.Hour)
 	o.Pending = cmp.Or(o.Pending, time.Hour)
 	o.Poll = cmp.Or(o.Poll, time.Minute)
 	o.RetryMin = cmp.Or(o.RetryMin, 5*time.Second)
