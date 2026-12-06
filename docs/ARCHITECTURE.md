@@ -365,13 +365,18 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   request carries chat excerpts (`agent.Options.Private`), and from the next round after a tool
   that is `Untrusted` and not `Public` returned. From then on a tool marked `Outbound` (web
   search, reading a page, sending a Google login link) is not run for the rest of that message,
-  and `set_reminder` refuses `ask: true`, since such a reminder runs later with nobody watching on
-  words kept now. Links compare exactly (`linkKey`: scheme, a leading `www.`, the host's case, a
+  and an answer shows no link the model made up (anything not DJ's or cited becomes "(link
+  removed)"). `set_reminder` refuses `ask: true` once any text other people wrote is in the run,
+  a public page or search results included (`agent.ReadOthers`), since such a reminder runs later
+  with nobody watching on words kept now; what reminders say comes back from `list_reminders` as
+  data. Links compare exactly (`linkKey`: scheme, a leading `www.`, the host's case, a
   fragment and a trailing slash aside), so no changed letter or added word passes for a link DJ
   wrote or a tool returned; `LinksIn` applies the same rule to every link inside a reminder's
-  text; and `read_page` refuses a link whose query or fragment carries a private detail.
-  Unattended runs have no outward tools and cannot start a Google login. The yes/no judge reads
-  the action between `<action>` tags as data. Both services answer HTTP only under their own
+  text and inside a proposed message; and `read_page` refuses a link DJ did not type whose query
+  or fragment carries a private detail. Unattended runs have no outward tools, cannot start a
+  Google login, and can neither set nor cancel a reminder. The yes/no judge reads the action as
+  data, escaped, between tags named afresh for each call. Still open: text remembered from an
+  earlier answer (which may quote other people) does not yet make a later message private. Both services answer HTTP only under their own
   loopback host names (`httpapi.Options.Hosts`), so a web page that points a name of its own at
   this machine gets a 404 from every route. Calls to Google follow no redirect, and a login asks
   for the scopes of the tools built so far and nothing an account allowed before.
