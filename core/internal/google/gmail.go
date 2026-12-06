@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"html"
 	"mime"
 	"net/http"
@@ -60,9 +61,12 @@ type MailMessage struct {
 	Text string
 	// Attachments are the names of the files it carries; their contents are never read.
 	Attachments []string
-	// Failed says Google found the mail did not pass the sender's own checks (DMARC), so its
-	// From may be forged.
-	Failed bool
+	// Unconfirmed says Google's own check did not confirm the mail came from the address in its
+	// From (anything but a DMARC pass in Google's own verdict), so it may be forged. It is never
+	// set for a mail DJ sent himself.
+	Unconfirmed bool
+	// Sent says DJ sent the mail himself.
+	Sent bool
 }
 
 // Outgoing is a mail to send.
@@ -176,20 +180,26 @@ func (m *Mail) Search(ctx context.Context, email, query string, limit int) ([]Ma
 }
 
 var (
-	tagRe     = regexp.MustCompile(`(?is)<(script|style|head)\b.*?</(script|style|head)\s*>|<!--.*?-->`)
-	breakRe   = regexp.MustCompile(`(?i)<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>`)
-	anyTagRe  = regexp.MustCompile(`(?s)<[^>]*>`)
+	// tagRe is what of a page is no words at all: scripts, styles and the head, closed or not, and
+	// comments.
+	tagRe     = regexp.MustCompile(`(?is)<script\b.*?(?:</script\s*>|\z)|<style\b.*?(?:</style\s*>|\z)|<head\b.*?(?:</head\s*>|\z)|<!--.*?(?:-->|\z)`)
+	breakRe   = regexp.MustCompile(`(?i)<(?:br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>`)
+	anyTagRe  = regexp.MustCompile(`(?s)</?[a-zA-Z][^>]*>`)
 	blankRe   = regexp.MustCompile(`[ \t\r\f\v\x{00a0}]+`)
 	linesRe   = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+`)
-	dmarcFail = regexp.MustCompile(`(?i)\bdmarc\s*=\s*fail\b`)
-	refRe     = regexp.MustCompile(`^<[^<>\s]{1,300}>$`)
+	dmarcPass = regexp.MustCompile(`(?i)\bdmarc\s*=\s*pass\b`)
+	refRe     = regexp.MustCompile(`^<[\x21-\x3b\x3d\x3f-\x7e]{1,200}>$`)
+	// addressRe is an address Kaya will write to: plain letters, digits and the usual marks, with
+	// a dotted host name. Anything rarer is refused rather than guessed at.
+	addressRe = regexp.MustCompile(`^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}$`)
 )
 
-// textOf is the words of HTML: scripts, styles and tags gone, entities read, one break a line.
+// textOf is the words of HTML: scripts, styles and tags gone, entities read, one break a line. A
+// tag inside a word leaves no gap, so no link can be split in two by one.
 func textOf(page string) string {
 	page = tagRe.ReplaceAllString(page, " ")
 	page = breakRe.ReplaceAllString(page, "\n")
-	return html.UnescapeString(anyTagRe.ReplaceAllString(page, " "))
+	return html.UnescapeString(anyTagRe.ReplaceAllString(page, ""))
 }
 
 func decoded(data string) string {
@@ -209,7 +219,9 @@ func walk(p mailPart, plain, page *strings.Builder, files *[]string, depth int) 
 	}
 	switch {
 	case p.Filename != "":
+		// A file's own parts, such as a mail attached to a mail, are never read.
 		*files = append(*files, p.Filename)
+		return
 	case strings.HasPrefix(p.MimeType, "text/plain"):
 		plain.WriteString(decoded(p.Body.Data))
 	case strings.HasPrefix(p.MimeType, "text/html"):
@@ -235,8 +247,14 @@ func (m *Mail) Read(ctx context.Context, email, id string) (MailMessage, error) 
 	out := MailMessage{
 		MailSummary: j.summary(), ReplyTo: j.Payload.header("Reply-To"),
 		MessageID: j.Payload.header("Message-ID"), References: j.Payload.header("References"),
-		Failed: dmarcFail.MatchString(j.Payload.header("Authentication-Results")),
 	}
+	for _, l := range j.Labels {
+		out.Sent = out.Sent || l == "SENT"
+	}
+	// Google's own verdict is the first Authentication-Results header, which it writes on top;
+	// one a sender added below it is never read.
+	verdict := j.Payload.header("Authentication-Results")
+	out.Unconfirmed = !out.Sent && (!strings.HasPrefix(strings.ToLower(verdict), "mx.google.com") || !dmarcPass.MatchString(verdict))
 	var plain, page strings.Builder
 	walk(j.Payload, &plain, &page, &out.Attachments, 0)
 	words := plain.String()
@@ -252,26 +270,45 @@ func (m *Mail) Read(ctx context.Context, email, id string) (MailMessage, error) 
 }
 
 // Address is the bare address in a From, To or Reply-To header, lower case; "" when there is
-// not exactly one that can be read.
+// not exactly one, or it is not a plain address Kaya would write to (one with letters outside
+// ASCII, a quoted name or a numeric host is refused, never guessed at).
 func Address(header string) string {
-	list, err := mail.ParseAddressList(header)
-	if err != nil || len(list) != 1 || strings.ContainsAny(list[0].Address, " \r\n<>,;") {
+	list, err := mail.ParseAddressList(strings.Join(strings.Fields(header), " "))
+	if err != nil || len(list) != 1 {
 		return ""
 	}
-	return strings.ToLower(list[0].Address)
+	address := strings.ToLower(list[0].Address)
+	if !addressRe.MatchString(address) {
+		return ""
+	}
+	return address
+}
+
+// Name is the name a From header shows, which the sender chose freely; "" when it has none.
+func Name(header string) string {
+	list, err := mail.ParseAddressList(strings.Join(strings.Fields(header), " "))
+	if err != nil || len(list) != 1 {
+		return ""
+	}
+	return strings.TrimSpace(list[0].Name)
 }
 
 // refs keeps of a References or Message-ID header only what looks like message ids, at most ten,
 // so nothing the sender wrote there can add a header of its own to a reply.
 func refs(header string) string {
 	var kept []string
+	length := 0
 	for _, f := range strings.Fields(header) {
-		if refRe.MatchString(f) && len(kept) < 10 {
+		if refRe.MatchString(f) && len(kept) < 10 && length+len(f) < 800 {
 			kept = append(kept, f)
+			length += len(f) + 1
 		}
 	}
 	return strings.Join(kept, " ")
 }
+
+// ErrUnsendable is a mail that cannot be built as asked, so nothing was sent.
+var ErrUnsendable = errors.New("the mail cannot be sent as written")
 
 // raw is the mail as it goes on the wire: one recipient, a subject, plain text in UTF-8. Every
 // header value is built here from checked parts, so no line break in what the model or a sender
@@ -279,12 +316,21 @@ func refs(header string) string {
 func (o Outgoing) raw() (string, error) {
 	to := Address(o.To)
 	if to == "" {
-		return "", errors.New("the mail needs exactly one address to go to")
+		return "", fmt.Errorf("%w: it needs exactly one plain address to go to", ErrUnsendable)
 	}
 	subject := strings.Join(strings.Fields(o.Subject), " ")
+	if r := []rune(subject); len(r) > 200 {
+		subject = string(r[:200])
+	}
+	// A subject that looks like an encoded word is encoded once more, so the reader sees the
+	// characters DJ approved and not what they would decode to.
+	encoded := mime.BEncoding.Encode("UTF-8", subject)
+	if strings.Contains(subject, "=?") {
+		encoded = "=?UTF-8?b?" + base64.StdEncoding.EncodeToString([]byte(subject)) + "?="
+	}
 	var b strings.Builder
 	b.WriteString("To: <" + to + ">\r\n")
-	b.WriteString("Subject: " + mime.BEncoding.Encode("UTF-8", subject) + "\r\n")
+	b.WriteString("Subject: " + encoded + "\r\n")
 	if id := refs(o.InReplyTo); id != "" && !strings.Contains(id, " ") {
 		b.WriteString("In-Reply-To: " + id + "\r\n")
 		b.WriteString("References: " + strings.TrimSpace(refs(o.References)+" "+id) + "\r\n")
