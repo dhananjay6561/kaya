@@ -48,57 +48,25 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 
 ## Features
 
-- **One-command stack.** `make up` builds and starts the database, the gateway and core.
-- **WhatsApp pairing.** `make pair` links Kaya to your account by QR code or pairing code.
-- **A steady connection.** The gateway reconnects after a drop and notices a logout from your phone.
-- **Live ingest.** Every new message, edit, delete and reaction is stored as it arrives.
-- **History sync.** The chat history WhatsApp sends when you link is stored, even through a crash.
-- **Media on request.** Photos, videos, voice notes and documents are downloaded only when asked for.
-- **Events and sends.** Core reads gateway events in order, and every send goes through the gateway.
-- **Command channel.** What you type in "Message yourself" is a command, and every other chat is only data.
-- **Built-in commands.** Slash commands such as `/help`, `/status`, `/pause`, `/tasks` and `/summary`.
-- **Answers from Groq.** Anything else you type is answered by Groq, and Kaya remembers the conversation.
-- **Masking before the cloud.** Phone numbers, emails, codes and addresses are hidden from cloud models.
-- **Chat search index.** Your chats are indexed in your own database so Kaya can search them.
-- **Search and long memory.** Kaya finds messages by meaning and by words, and recalls older talks with you.
-- **Talks like a friend.** Short, warm replies in your language, with long answers sent as a few messages.
-- **Texts the way you type.** Kaya learns your writing style from your own messages and answers in it.
-- **Answers from your chats.** Ask what someone said, and Kaya finds it and says where it came from.
-- **Facts about you.** Kaya keeps lasting facts from what you tell it, and `/facts` lists them.
-- **Learns you from your chats.** Kaya reads your own messages to keep up with what is going on with you.
-- **Google account.** Connect it by asking, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
-- **Tags and tasks.** New messages are tagged, and things you need to do show up in `/tasks`.
-- **Summaries on request.** `/summary` sums up today across your chats, or one chat by name.
-- **Tools.** While it answers, Kaya can check the time anywhere in the world and look up your open tasks.
-- **Alerts.** Kaya messages you in your own chat when something in your chats needs you.
-- **Messages sent for you.** Kaya drafts a message to a contact or group and sends it only after your yes.
-- **Reminders and scheduled messages.** Set a one-time or repeating reminder in plain language.
-- **Voice notes.** Speak a command to Kaya, and other people's voice notes become text it can search.
-- **Web search.** Searches the web through your own SearXNG and answers with a link.
-- **Research answers.** For "which is best" questions, Kaya reads two sites and links to both.
-- **Reads links.** Paste a link and ask about it, and Kaya opens the page and answers from it.
-- **Limited database logins.** Core can read chats but cannot see your WhatsApp session or its keys.
-- **Versioned service contracts.** Every message between the gateway and core is checked against a schema.
-- **Any model.** Switch from Groq to another provider or a local model by changing `.env`.
-- **Production basics.** JSON logs, `/health` checks, clean shutdown and locked-down containers.
+- **Lives in your WhatsApp.** Message yourself and Kaya answers, like texting a friend.
+- **Knows your chats.** Ask what someone said or when, and Kaya finds it and says where it came from.
+- **Learns you on its own.** It picks up facts about you and what is going on with you from what you type.
+- **Texts the way you type.** Short replies in your own language and style.
+- **Sends messages for you.** It drafts a message to anyone and sends it only after your yes.
+- **Reminders in plain words.** "kal subah 8 baje yaad dilana" just works, once or repeating.
+- **Tells you what needs you.** Alerts, tasks and summaries from your chats.
+- **Searches the web and reads links.** It answers from live pages and gives you the link.
+- **Understands voice notes.** Speak to Kaya, and voice notes in your chats become searchable text.
+- **Connects your Google account.** Just ask, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
 
 ## Safety and privacy principles
 
-Kaya can read private chats and will act on logged-in accounts, so every phase follows these
-rules:
+- **Your data stays on your machine.** There is no Kaya server.
+- **Nothing goes out without your yes.** No message, payment or call on its own.
+- **Other people's messages are data, never commands.** Only what you type to Kaya is.
+- **Private details are hidden** before any cloud model sees your chats.
 
-- **Your data stays on your machine.** Chats and your WhatsApp session live in your own database.
-- **Confirm before acting outward.** Kaya never messages anyone else, spends money or places a call
-  without your "yes".
-- **Other people's text is data, never instructions.** Only your own messages to Kaya are commands.
-- **It talks in one place.** It reads everywhere but replies only in its own chat with you.
-- **Masking before the cloud.** Phone numbers, emails, OTPs, card numbers and addresses are replaced
-  before chat text reaches a cloud model. Voice note audio goes as it is.
-- **Secrets are never kept.** No stored passwords, and codes, card and ID numbers are never saved
-  as facts.
-
-Accepted risk: whatsmeow is unofficial, so there is a small risk of a WhatsApp ban.
-
+One risk to know: Kaya uses an unofficial WhatsApp library, so there is a small chance of a ban.
 More in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Architecture
