@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -296,9 +297,14 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	// Scheduled jobs run with no one watching, so they may read and remind but never draft an
-	// action for DJ to confirm.
+	// action for DJ to confirm, and never start a Google login.
 	unattended := chatOptions
 	unattended.Propose = nil
+	if unattended.Tools, err = agent.NewRegistry(slices.DeleteFunc(slices.Clone(toolset), func(t agent.Tool) bool {
+		return t.Outward || t.Name == "google_account"
+	})...); err != nil {
+		return err
+	}
 	scheduled, err := chat.New(unattended)
 	if err != nil {
 		return err
