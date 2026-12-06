@@ -33,6 +33,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/config"
 	"github.com/dhananjay6561/kaya/core/internal/embeddings"
 	"github.com/dhananjay6561/kaya/core/internal/facts"
+	"github.com/dhananjay6561/kaya/core/internal/files"
 	"github.com/dhananjay6561/kaya/core/internal/gateway"
 	"github.com/dhananjay6561/kaya/core/internal/google"
 	"github.com/dhananjay6561/kaya/core/internal/jobs"
@@ -241,6 +242,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			toolset = append(toolset, tools.MailSend(mail, googleAccounts, ownJID(db)))
 			runner.Executors[tools.MailSendKind] = tools.MailSendExecutor(mail, actionStore, cfg.SendsPerHour, time.Now)
 		}
+		drive := &google.Drive{Tokens: googleAccounts}
+		sent := &files.Sent{DB: db, MediaDir: cfg.MediaDir}
+		toolset = append(toolset, tools.DriveUpload(sent, googleAccounts, ownJID(db), zone), tools.DriveFiles(drive, googleAccounts, zone),
+			tools.DriveShare(drive, googleAccounts, ownJID(db)))
+		runner.Executors[tools.DriveUploadKind] = tools.DriveUploadExecutor(drive, sent)
+		runner.Executors[tools.DriveShareKind] = tools.DriveShareExecutor(drive)
 	}
 	if cfg.SendsPerHour > 0 {
 		toolset = append(toolset, tools.SendMessage(searcher, db))
@@ -623,7 +630,7 @@ func googleScopes(sends bool) []string {
 	scopes := []string{
 		"openid", "email",
 		google.ScopeCalendarRead, google.ScopeCalendarWrite, google.ScopeCalendarList,
-		google.ScopeMailRead,
+		google.ScopeMailRead, google.ScopeDriveFile,
 	}
 	if sends {
 		scopes = append(scopes, google.ScopeMailSend)
