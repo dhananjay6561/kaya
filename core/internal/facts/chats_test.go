@@ -19,6 +19,7 @@ func (r *rig) chats() (friend, group int64) {
 	r.exec("INSERT INTO connection_state (state, own_jid, occurred_at) VALUES ('connected', '919999999999@s.whatsapp.net', now())")
 	rahul := r.one("SELECT contact_id_for(NULL, '918888888888@s.whatsapp.net')")
 	r.exec("UPDATE contacts SET saved_name = 'Rahul' WHERE id = $1", rahul)
+	r.rahul = rahul
 	friend = r.one("INSERT INTO chats (kind, contact_id) VALUES ('direct', $1) RETURNING id", rahul)
 	group = r.one("INSERT INTO chats (kind, jid, name) VALUES ('group', '120363000000000001@g.us', 'Weekend Football') RETURNING id")
 	return friend, group
@@ -30,9 +31,13 @@ func (r *rig) typed(chat int64, fromMe bool, ago time.Duration, body string) (in
 	r.t.Helper()
 	r.seq++
 	waID := fmt.Sprintf("3EB0TYPED%04d", r.seq)
+	sender := r.own
+	if !fromMe && r.rahul != 0 {
+		sender = r.rahul
+	}
 	id := r.one(`INSERT INTO messages (chat_id, wa_id, sender_id, from_me, sent_at, kind, body, source, created_at)
 		VALUES ($1, $2, $3, $4, now() - make_interval(secs => $5), 'text', $6, 'live', now() - interval '2 hours') RETURNING id`,
-		chat, waID, r.own, fromMe, ago.Seconds(), body)
+		chat, waID, sender, fromMe, ago.Seconds(), body)
 	return id, waID
 }
 
@@ -98,10 +103,9 @@ func TestChatLearnerReadsOnlyWhatTheOwnerTypedAndKeepsFactsAndANote(t *testing.T
 	}
 	asked := m.requests()[0].Messages[1].Content
 	for _, want := range []string{
-		"] to Rahul, replying to ",
-		" \"where do you work these days?\"\n   they wrote: main Keploy mein DevRel hoon yaar\n",
-		"] in the group Weekend Football\n   they wrote: kal nahi aa paunga bhai, fever hai\n",
-		"] to you\n   they wrote: kal backend interview hai, kaise prepare karu?\n",
+		"] to Rahul, replying to \"Rahul\": \"where do you work these days?\"\n   the owner wrote: main Keploy mein DevRel hoon yaar\n",
+		"] in the group Weekend Football\n   the owner wrote: kal nahi aa paunga bhai, fever hai\n",
+		"] to you\n   the owner wrote: kal backend interview hai, kaise prepare karu?\n",
 		"The note so far: (none yet)",
 	} {
 		if !strings.Contains(asked, want) {
@@ -309,7 +313,7 @@ func TestChatLearnerStopsShortOfMessagesNotReadableYet(t *testing.T) {
 	if _, _, err := c.next(bg); err != nil {
 		t.Fatal(err)
 	}
-	if asked := m.requests()[0].Messages[1].Content; !strings.Contains(asked, "they wrote: aaj bukhar hai") || !strings.Contains(asked, "they wrote: kal milte hain") {
+	if asked := m.requests()[0].Messages[1].Content; !strings.Contains(asked, "the owner wrote: aaj bukhar hai") || !strings.Contains(asked, "the owner wrote: kal milte hain") {
 		t.Fatalf("both messages should be read once the question was answered:\n%s", asked)
 	}
 
@@ -413,10 +417,55 @@ func TestChatLearnerShowsWhatTheOtherSideSaidOnlyWhenTheyJustSpoke(t *testing.T)
 	if strings.Contains(asked, "pineapple") {
 		t.Errorf("a message from eight hours before was shown as context:\n%s", asked)
 	}
-	if !strings.Contains(asked, " \"what happens if you share the code?\"\n   they wrote: my current company will terminate me\n") {
+	if !strings.Contains(asked, "replying to \"Rahul\": \"what happens if you share the code?\"\n   the owner wrote: my current company will terminate me\n") {
 		t.Errorf("the question his answer replies to is missing:\n%s", asked)
 	}
 	if strings.Count(asked, "replying to") != 1 {
 		t.Errorf("context shown under a message that follows his own:\n%s", asked)
+	}
+}
+
+func TestChatLearnerShowsTheQuotedMessageAndNoContextPastAnUnreadableOne(t *testing.T) {
+	r := newRig(t)
+	friend, _ := r.chats()
+	_, quoted := r.typed(friend, false, 5*time.Hour, "naya flat kahan liya?")
+	r.typed(friend, false, 4*time.Hour, "what if you get the Pune offer?")
+	answer, _ := r.typed(friend, true, 3*time.Hour, "Indiranagar mein liya hai bhai")
+	r.exec("UPDATE messages SET reply_to_wa_id = $1, reply_to_sender_id = $2 WHERE id = $3", quoted, r.rahul, answer)
+	r.typed(friend, false, 2*time.Hour, "what if they ask you to relocate?")
+	photo, _ := r.typed(friend, true, 110*time.Minute, "")
+	r.exec("UPDATE messages SET kind = 'image', body = NULL WHERE id = $1", photo)
+	r.typed(friend, true, 100*time.Minute, "this is my new office in Pune")
+	m := &model{locality: llm.Local}
+	if _, _, err := r.chatLearner(m, func(o *ChatOptions) { o.Enough = 1 }).next(bg); err != nil {
+		t.Fatal(err)
+	}
+	asked := m.requests()[0].Messages[1].Content
+	if !strings.Contains(asked, "replying to \"Rahul\": \"naya flat kahan liya?\"\n   the owner wrote: Indiranagar mein liya hai bhai") {
+		t.Errorf("the quoted message was not the context:\n%s", asked)
+	}
+	if strings.Contains(asked, "relocate") || !strings.Contains(asked, "] to Rahul\n   the owner wrote: this is my new office in Pune") {
+		t.Errorf("a question before his photo was shown as what his next message answers:\n%s", asked)
+	}
+}
+
+func TestChatLearnerMasksTheOtherSideBeforeCuttingIt(t *testing.T) {
+	r := newRig(t)
+	friend, _ := r.chats()
+	long := strings.Repeat("bhai sun ", 21) + "call 9876543210 and pay with card 4111 1111 1111 1111 today"
+	r.typed(friend, false, 2*time.Hour, long)
+	r.typed(friend, true, time.Hour, "theek hai kal karta hu")
+	m := &model{locality: llm.Cloud}
+	if _, _, err := r.chatLearner(m, func(o *ChatOptions) { o.Enough = 1 }).next(bg); err != nil {
+		t.Fatal(err)
+	}
+	asked := m.requests()[0].Messages[1].Content
+	for _, leak := range []string{"98765", "4111"} {
+		if strings.Contains(asked, leak) {
+			t.Errorf("part of a number reached the model:\n%s", asked)
+		}
+	}
+	if !strings.Contains(asked, "replying to \"Rahul\": \"bhai sun") {
+		t.Errorf("no context:\n%s", asked)
 	}
 }
