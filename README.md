@@ -133,16 +133,18 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   else's message an answer quotes, and never from a question you asked ("did I wish her in March?"
   is not a fact). Codes, card, account and ID numbers are never kept.
   `/remember` adds one yourself, `/facts` lists them with numbers, `/forget 12` drops one.
-- **Learns you from your own chats.** You don't have to tell Kaya about yourself. About once an
-  hour (sooner after a burst), the heavy model reads what you typed or said in voice notes in all
-  your chats since last time, only your side, never forwards, never what Kaya sent for you, never
-  one-word replies. It keeps lasting facts the same way as above (your job, where you moved, that
+- **Learns you from your own chats.** You don't have to tell Kaya about yourself. Every two hours
+  (sooner after a burst), the heavy model reads what you typed or said in voice notes in all your
+  chats since last time: your messages, each with what the other person had just said when yours
+  answers them (so "my company will terminate me" after "what if you share the code?" is read as
+  the what-if it is), never forwards, never what Kaya sent for you, never replies under three words. It keeps lasting facts the same way as above (your job, where you moved, that
   you went veg) and rewrites a short note on what is going on with you lately: "fever on Sunday
   6 December, backend interview on Monday 7 December". The note goes into every answer's context
   for 36 hours, right after the facts you told it yourself, so "kal ke liye tips do" gets interview tips instead of "kal kya plan hai?",
-  and `/facts` shows it on top. Jokes, quotes, messages written for someone else, other people's
-  lives, codes, numbers and addresses are never kept. It reads back over the last 7 days on its
-  first start and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (50,000 by default; 0 turns it off).
+  and `/facts` shows it on top. Guesses, jokes, what-ifs, messages written for someone else,
+  other people's words and lives, codes, numbers and addresses are never kept. It reads back over
+  the last day on its first start and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (80,000 by
+  default; 0 turns it off).
 - **Tags and tasks from your chats.** Every new message in your other chats is read once, a few
   minutes after it arrives, a chat at a time in batches, and tagged: important (a question to you,
   something urgent, money, family, a deadline), ignore (promotions, forwards, chatter that is not
