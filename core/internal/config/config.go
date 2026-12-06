@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -96,6 +97,9 @@ type Config struct {
 	MediaDir string
 	// WebSearchURL is the SearXNG core searches the web through; "" turns web search off.
 	WebSearchURL string
+	// Google is the OAuth client DJ's Google accounts are connected through; an empty ClientID
+	// turns Google off.
+	Google Google
 	// Transcribe is where voice notes are turned into text; no key turns transcription off.
 	Transcribe Transcribe
 }
@@ -246,6 +250,7 @@ func Load(getenv func(string) string, baseDir string) (Config, error) {
 			cfg.WebSearchURL = raw
 		}
 	}
+	cfg.Google = google(getenv, fail, cfg.Port)
 	if cfg.LLM.Provider == "groq" && cfg.LLM.Groq.APIKey == "" {
 		fail("GROQ_API_KEY", "required")
 	}
@@ -438,4 +443,50 @@ func onThisNetwork(raw string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// Google is the OAuth client of DJ's own Google Cloud project, and the key refresh tokens are
+// sealed with.
+type Google struct {
+	ClientID     string
+	ClientSecret string
+	// RedirectURL is core's own callback, which Google sends the browser to after the login.
+	RedirectURL string
+	// TokenKey is 32 random bytes.
+	TokenKey [32]byte
+}
+
+// googleCallbackPath is the path of core's Google callback.
+const googleCallbackPath = "/google/callback"
+
+// google reads the Google settings: none of them set turns Google off, and one set needs the rest.
+func google(getenv func(string) string, fail func(name, reason string), port int) Google {
+	g := Google{
+		ClientID:     strings.TrimSpace(getenv("GOOGLE_CLIENT_ID")),
+		ClientSecret: strings.TrimSpace(getenv("GOOGLE_CLIENT_SECRET")),
+		RedirectURL:  strings.TrimSpace(getenv("GOOGLE_REDIRECT_URL")),
+	}
+	key := strings.TrimSpace(getenv("GOOGLE_TOKEN_KEY"))
+	if g.ClientID == "" && g.ClientSecret == "" && key == "" {
+		return Google{}
+	}
+	if g.ClientID == "" {
+		fail("GOOGLE_CLIENT_ID", "required once GOOGLE_CLIENT_SECRET or GOOGLE_TOKEN_KEY is set")
+	}
+	if g.ClientSecret == "" {
+		fail("GOOGLE_CLIENT_SECRET", "required once GOOGLE_CLIENT_ID is set")
+	}
+	raw, err := hex.DecodeString(key)
+	if err != nil || len(raw) != 32 {
+		fail("GOOGLE_TOKEN_KEY", "must be 64 hex characters (openssl rand -hex 32)")
+	}
+	copy(g.TokenKey[:], raw)
+	if g.RedirectURL == "" {
+		g.RedirectURL = "http://127.0.0.1:" + strconv.Itoa(port) + googleCallbackPath
+	}
+	if u, err := url.Parse(g.RedirectURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.Path != googleCallbackPath || u.RawQuery != "" || u.Fragment != "" {
+		fail("GOOGLE_REDIRECT_URL", "must be an http:// or https:// address ending in "+googleCallbackPath)
+	}
+	return g
 }
