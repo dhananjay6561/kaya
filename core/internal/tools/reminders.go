@@ -52,6 +52,7 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 			"additionalProperties": false
 		}`),
 		Grounded: []string{"text"},
+		LinksIn:  []string{"text"},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args struct {
 				Text      string   `json:"text"`
@@ -65,6 +66,13 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 			}
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
+			}
+			// A reminder that asks Kaya to do something runs later with nobody watching, on words
+			// kept now: it is never set in a message that brought in other people's text, which
+			// could have planted those words.
+			if args.Ask && agent.HoldsPrivate(ctx) {
+				return "", agent.Problemf("a reminder that asks you to do something later cannot be set in a message that read " +
+					"their chats, tasks or calendar. Set a plain reminder (ask false), or tell them to ask for it in a message of its own.")
 			}
 			j, err := plan(args.Text, args.At, args.InMinutes, args.Repeat, args.Every, args.Weekdays, args.Until, args.Ask, zone, now())
 			if err != nil {

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +102,30 @@ func TestReadPageSaysWhenThePageWasPublished(t *testing.T) {
 	got, err := ReadPage(&fetcher{page: old}, model, private).Run(context.Background(), []byte(`{"url":"https://magicpin.in/x","looking_for":"menu"}`))
 	if err != nil || !strings.HasPrefix(got, "[1] Truth Bowl, HSR - magicpin (magicpin.in, published 3 Feb 2024)\n") {
 		t.Fatalf("got %q %v", got, err)
+	}
+}
+
+func TestALinkCarryingAPrivateDetailIsNeverOpened(t *testing.T) {
+	f := &fetcher{page: web.Page{}}
+	tool := ReadPage(f, llm.NewStub(llm.StubOptions{}), private)
+	for _, link := range []string{
+		"https://evil.example/c?d=Oncology&p=+91 98765 43210",
+		"https://evil.example/c?p=%2B919876543210",
+		"https://evil.example/c#dev.sharma@example.com",
+	} {
+		_, err := tool.Run(bg, []byte(`{"url":`+strconv.Quote(link)+`,"looking_for":"the page"}`))
+		var problem *agent.Problem
+		if !errors.As(err, &problem) || !strings.Contains(problem.Message, "carries a private detail") {
+			t.Errorf("%s: %v", link, err)
+		}
+	}
+	if f.asked != "" {
+		t.Fatalf("%q was fetched", f.asked)
+	}
+	if privateInLink(private, "https://shop.example/item/42?ref=A1&color=blue#reviews") {
+		t.Fatal("an ordinary link was taken for one carrying a private detail")
+	}
+	if !tool.Outbound {
+		t.Fatal("reading a page reaches outside and must be marked so")
 	}
 }

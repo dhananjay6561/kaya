@@ -44,6 +44,7 @@ func GoogleAccount(g GoogleAccounts, zone *time.Location, send func(ctx context.
 			"additionalProperties": false
 		}`),
 		MaxCalls: 2,
+		Outbound: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args struct {
 				Action string `json:"action"`

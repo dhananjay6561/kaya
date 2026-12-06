@@ -77,6 +77,7 @@ func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, re
 		}`),
 		Untrusted:    true,
 		Public:       true,
+		Outbound:     true,
 		MaxCalls:     1,
 		Timeout:      75 * time.Second,
 		ResultTokens: 1100,
