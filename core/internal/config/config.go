@@ -82,7 +82,7 @@ type Config struct {
 	Telephony   string
 	// TaggingTokensPerDay is the most routine-model tokens tagging spends a day; 0 turns tagging off.
 	TaggingTokensPerDay int
-	// ChatLearningTokensPerDay is the most routine-model tokens learning from DJ's own chats spends
+	// ChatLearningTokensPerDay is the most heavy-model tokens learning from DJ's own chats spends
 	// a day; 0 turns it off.
 	ChatLearningTokensPerDay int
 	// AlertsPerHour is the most alert messages Kaya sends DJ in an hour; 0 turns alerts off.
