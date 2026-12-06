@@ -207,6 +207,11 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		toolset = append(toolset, tools.WebSearch(web.NewSearcher(web.SearchOptions{BaseURL: cfg.WebSearchURL}), private, zone, reading))
 	}
 	toolset = append(toolset, tools.ReadPage(pages, model, private))
+	// tell sends DJ a message of its own in his chat, outside any answer.
+	tell := func(ctx context.Context, key, text string) error {
+		_, err := ch.Send(ctx, channel.OutgoingMessage{IdempotencyKey: key, Text: text}, channel.SendOptions{TTL: 10 * time.Minute})
+		return err
+	}
 	var googleAccounts *google.Accounts
 	if cfg.Google.ClientID != "" {
 		sealer, err := google.NewSealer(cfg.Google.TokenKey[:])
@@ -223,7 +228,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		toolset = append(toolset, tools.GoogleAccount(googleAccounts, zone), tools.GoogleDisconnect(googleAccounts, ownJID(db)))
+		toolset = append(toolset, tools.GoogleAccount(googleAccounts, zone, tell), tools.GoogleDisconnect(googleAccounts, ownJID(db)))
 		runner.Executors[tools.GoogleDisconnectKind] = tools.GoogleDisconnectExecutor(googleAccounts)
 	}
 	if cfg.SendsPerHour > 0 {
@@ -375,12 +380,13 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		},
 		DatabaseAway: databaseAway,
 		Alerts:       alertsCommand(alerter, alertSwitch),
-		Decide: func(ctx context.Context, m channel.IncomingMessage) (string, bool, error) {
-			if googleAccounts != nil {
-				if reply, pasted, err := googleAccounts.Pasted(ctx, m.Text); pasted || err != nil {
-					return reply, pasted, err
-				}
+		Private: func(ctx context.Context, m channel.IncomingMessage) (string, bool, error) {
+			if googleAccounts == nil {
+				return "", false, nil
 			}
+			return googleAccounts.Pasted(ctx, m.Text)
+		},
+		Decide: func(ctx context.Context, m channel.IncomingMessage) (string, bool, error) {
 			return runner.Handle(ctx, m.ID, m.Text)
 		},
 		Replay: func(ctx context.Context, m channel.IncomingMessage) (string, bool, error) {
@@ -441,10 +447,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	routes := map[string]http.Handler{}
 	if googleAccounts != nil {
-		routes[google.CallbackPath] = googleAccounts.Handler(logger, func(ctx context.Context, key, text string) error {
-			_, err := ch.Send(ctx, channel.OutgoingMessage{IdempotencyKey: key, Text: text}, channel.SendOptions{TTL: 10 * time.Minute})
-			return err
-		})
+		routes[google.CallbackPath] = googleAccounts.Handler(logger, tell)
 	}
 	handler := httpapi.NewHandler(httpapi.Options{
 		Logger:  logger,
