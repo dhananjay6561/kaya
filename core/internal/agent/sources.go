@@ -108,7 +108,7 @@ func unknownLink(ctx context.Context, tool Tool, args any, owner string) string 
 
 // linkRe finds what could be a link in free text: an address with a scheme or "www.", or a host
 // name with a dot and a top-level name of letters, with whatever path follows.
-var linkRe = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s<>"']+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#:][^\s<>"']*)?`)
+var linkRe = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s<>"']+|(?:[\pL\pN-]+\.)+\pL{2,}(?:[/?#:][^\s<>"']*)?`)
 
 // linksIn is the links written in text, with the punctuation a sentence puts after one cut off.
 func linksIn(text string) []string {
