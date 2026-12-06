@@ -115,7 +115,7 @@ func (a *Accounts) Finish(ctx context.Context, state, code string) (Account, err
 	err := a.o.DB.QueryRow(ctx, `UPDATE google_links SET used_at = now()
 		WHERE state = $1 AND used_at IS NULL AND expires_at > now() RETURNING verifier`, state).Scan(&verifier)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Account{}, ErrUnknownLink
+		return a.finished(ctx, state)
 	}
 	if err != nil {
 		return Account{}, err
@@ -140,10 +140,17 @@ func (a *Accounts) Finish(ctx context.Context, state, code string) (Account, err
 		scopes = a.o.Scopes
 	}
 	acc := Account{Email: email, Scopes: scopes}
-	err = a.o.DB.QueryRow(ctx, `INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ($1, $2, $3)
-		ON CONFLICT (email) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, scopes = EXCLUDED.scopes,
-			updated_at = now(), connected_at = now(), broken_at = NULL
-		RETURNING connected_at`, email, sealed, scopes).Scan(&acc.ConnectedAt)
+	err = a.o.DB.InTx(ctx, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ($1, $2, $3)
+			ON CONFLICT (email) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, scopes = EXCLUDED.scopes,
+				updated_at = now(), connected_at = now(), broken_at = NULL
+			RETURNING connected_at`, email, sealed, scopes).Scan(&acc.ConnectedAt)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "UPDATE google_links SET email = $2 WHERE state = $1", state, email)
+		return err
+	})
 	if err != nil {
 		return Account{}, err
 	}
@@ -151,6 +158,19 @@ func (a *Accounts) Finish(ctx context.Context, state, code string) (Account, err
 	a.access[email] = tokens
 	a.mu.Unlock()
 	return acc, nil
+}
+
+// finished is the account a spent link connected, so the same callback opened or pasted again, or
+// run again after a crash, says what happened the first time. Any other spent, expired or unknown
+// link gives ErrUnknownLink.
+func (a *Accounts) finished(ctx context.Context, state string) (Account, error) {
+	acc := Account{}
+	err := a.o.DB.QueryRow(ctx, `SELECT g.email, g.scopes, g.connected_at FROM google_links l
+		JOIN google_accounts g ON g.email = l.email WHERE l.state = $1`, state).Scan(&acc.Email, &acc.Scopes, &acc.ConnectedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, ErrUnknownLink
+	}
+	return acc, err
 }
 
 // List returns the connected accounts, oldest first.

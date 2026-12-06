@@ -187,8 +187,15 @@ func TestFinishKeepsTheAccountGoogleNamesWithItsTokenSealed(t *testing.T) {
 	if _, err := r.a.o.Sealer.Open(sealed, "other@example.com"); err == nil {
 		t.Fatal("a sealed token opened for another account")
 	}
+	asked := len(r.google.forms)
+	if again, err := r.a.Finish(bg, state, "another-code"); err != nil || again.Email != "dev@example.com" || len(r.google.forms) != asked {
+		t.Fatalf("the same callback again should say what it connected and ask google nothing: %+v, %v", again, err)
+	}
+	if _, _, err := r.a.Disconnect(bg, "dev@example.com"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.a.Finish(bg, state, "good-code"); !errors.Is(err, ErrUnknownLink) {
-		t.Fatalf("a link worked twice: %v", err)
+		t.Fatalf("a spent link connected the account again after it was disconnected: %v", err)
 	}
 }
 
@@ -339,8 +346,12 @@ func TestPastedFinishesOnlyTheCallbackAddress(t *testing.T) {
 		t.Fatalf("got %q, %v, %v", reply, handled, err)
 	}
 	reply, handled, _ = r.a.Pasted(bg, "http://127.0.0.1:3000/google/callback?state="+state+"&code=good-code")
-	if !handled || !strings.Contains(reply, "used already or has expired") {
+	if !handled || reply != "Google connected: dev@example.com" {
 		t.Fatalf("a second paste: %q", reply)
+	}
+	reply, _, _ = r.a.Pasted(bg, "http://127.0.0.1:3000/google/callback?state="+strings.Repeat("x", 52)+"&code=good-code")
+	if !strings.Contains(reply, "used already or has expired") {
+		t.Fatalf("an unknown link: %q", reply)
 	}
 	reply, _, _ = r.a.Pasted(bg, "http://127.0.0.1:3000/google/callback?state="+r.link()+"&error=access_denied")
 	if !strings.Contains(reply, "not allowed") {
@@ -373,8 +384,9 @@ func TestHandlerFinishesTheLinkShowsAPageAndTellsDJOnce(t *testing.T) {
 	if len(told) != 1 || told[0] != "google:link:"+state+" Google connected: dev@example.com" {
 		t.Fatalf("told %q", told)
 	}
-	if w := get("/google/callback?state=" + state + "&code=good-code"); !strings.Contains(w.Body.String(), "used already") {
-		t.Fatalf("reload: %s", w.Body.String())
+	if w := get("/google/callback?state=" + state + "&code=good-code"); !strings.Contains(w.Body.String(), "Google connected: dev@example.com") ||
+		len(told) != 2 || told[1] != told[0] {
+		t.Fatalf("a reload should say the same under the same key: %s, told %q", w.Body.String(), told)
 	}
 	r.google.email = `<script>alert(1)</script>@example.com`
 	if w := get("/google/callback?state=" + r.link() + "&code=good-code"); strings.Contains(w.Body.String(), "<script>") {
