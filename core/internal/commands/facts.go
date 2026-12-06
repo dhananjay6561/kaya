@@ -15,9 +15,11 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/text"
 )
 
-// FactBook keeps the facts about DJ that /facts, /remember and /forget work on.
+// FactBook keeps the facts about DJ that /facts, /remember and /forget work on, and the note on
+// what is going on with him lately that /facts shows first.
 type FactBook interface {
 	List(ctx context.Context) ([]facts.Fact, error)
+	Lately(ctx context.Context) (facts.Note, error)
 	Remember(ctx context.Context, body, waID string) (facts.Fact, bool, error)
 	Forget(ctx context.Context, ids []int64) ([]facts.Fact, error)
 }
@@ -37,11 +39,23 @@ func listFacts(ctx context.Context, book FactBook) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	note, err := book.Lately(ctx)
+	if err != nil {
+		return "", err
+	}
+	lately := ""
+	if note.Text != "" {
+		lately = "*Lately*\n" + text.Clip(note.Text, facts.LatelyLength)
+	}
 	if len(all) == 0 {
-		return "I don't know any facts about you yet. Tell me one with /remember, or just mention things as we talk and I'll pick them up.", nil
+		if lately != "" {
+			lately += "\n\n"
+		}
+		return lately + "I don't know any facts about you yet. Tell me one with /remember, or just mention things as we talk and I'll pick them up.", nil
 	}
 	footer := "\n\nRemove one with /forget and its number."
 	var b strings.Builder
+	b.WriteString(lately)
 	section := ""
 	for i, f := range all {
 		heading := "*I picked up*"
