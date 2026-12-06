@@ -24,8 +24,11 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
   where it asks for answers to go, Google's own verdict on whether the sender is real, whether it
   is unread or one you sent, its subject, its first words and its text; a link anywhere in it is
   shown to the model by its site only, never whole, since a link in a mail can be a password
-  reset; attached files are named, never opened. Drive features ask for their own permission when
-  they arrive.
+  reset; attached files are named, never opened. Your Drive, in the narrowest form
+  Google has: Kaya can add a file and can see, list and share only the files it added itself,
+  never anything else in your Drive. A file goes there only when you sent it to your own chat
+  and said yes to the upload, and it is private to you until you say yes to opening it to its
+  link.
 - **What is stored:** the account's address and Google's id for it, the permissions granted, and a
   refresh token, encrypted (AES-256-GCM) in your own database with a key that only you hold.
   Access tokens are kept in memory only. Kaya's answers are kept like the rest of your

@@ -85,8 +85,9 @@ Only what the Google tools built so far need, all on one Google screen:
 | See the list of your calendars | To read every calendar you keep shown, not only your main one |
 | View your email messages and settings | To find and read a mail when you ask. Kaya reads who a mail is from and to, where it asks for answers to go, Google's check of the sender, its subject and its text, never a file attached to it |
 | Send email on your behalf | To send a mail after your yes, which shows you all of it and who it really goes to. This permission can only send: it cannot read, change or delete anything. It is asked for only when sending for you is on (`SENDS_PER_HOUR`) |
+| See, edit, create and delete only the specific Google Drive files you use with this app | To put a file you sent Kaya into your Drive after your yes, and to share one of those files by link after another yes. Kaya cannot see, open or change any other file in your Drive |
 
-Files come with the tools that need them. If you connected before a tool existed, Kaya
+If you connected before a tool existed, Kaya
 asks you to connect once more when you first use it. With calendar access Google shows a "Google
 hasn't verified this app" screen, because the app is your own and unreviewed: choose *Advanced →
 Go to Kaya*, and keep the boxes ticked.
