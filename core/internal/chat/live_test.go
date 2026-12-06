@@ -20,6 +20,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/actions"
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/config"
+	"github.com/dhananjay6561/kaya/core/internal/facts"
 	"github.com/dhananjay6561/kaya/core/internal/jobs"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
@@ -869,6 +870,51 @@ func TestLiveOwnerStyle(t *testing.T) {
 				t.Errorf("%q: a dash the owner never types got through", q)
 			}
 			time.Sleep(3 * time.Second)
+		}
+	}
+}
+
+// TestLiveLatelyNote asks the real Groq models the same questions with and without a note on what
+// is going on with the owner lately, and logs both answers: with the note, Kaya should answer the
+// way a friend who knows would.
+// go test -tags live -run TestLiveLatelyNote -v ./internal/chat/
+func TestLiveLatelyNote(t *testing.T) {
+	key := os.Getenv("GROQ_API_KEY")
+	if key == "" {
+		t.Skip("GROQ_API_KEY not set")
+	}
+	groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 2000}, llm.ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kolkata := zone(t, "Asia/Kolkata")
+	note := facts.Note{Text: "Has a fever (101) on Sunday 6 December and could not study; backend interview at Quillstack on Monday 7 December.", Through: time.Now().Add(-time.Hour)}
+	known := []string{"Works at Fernhill Labs as a backend developer using Go and Postgres", "Prefers lowercase and short replies"}
+	for _, q := range []string{"aaj raat kya padhu?", "kal ke liye kuch tips do"} {
+		for _, lately := range []bool{false, true} {
+			list := known
+			if lately {
+				list = append([]string{note.Line(kolkata)}, known...)
+			}
+			chat, err := New(Options{
+				LLM: groq, Logger: slog.New(slog.DiscardHandler), Zone: kolkata,
+				DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking,
+				Facts: func(context.Context) ([]string, error) { return list, nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := chat.Reply(bg, Question{ID: "3EB0LIVE", Text: q, SentAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%q (note %v):\n%s", q, lately, answer.Text)
+			lower := strings.ToLower(answer.Text)
+			knows := slices.ContainsFunc([]string{"fever", "bukhar", "tabiyat", "rest", "aaram", "interview"}, func(w string) bool { return strings.Contains(lower, w) })
+			if lately && !knows {
+				t.Errorf("%q: the answer shows nothing of the note", q)
+			}
+			time.Sleep(20 * time.Second)
 		}
 	}
 }
