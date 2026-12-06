@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,18 +30,24 @@ type fake struct {
 	mu       sync.Mutex
 	forms    []url.Values
 	refresh  string
+	subject  string
 	email    string
 	verified bool
-	revoked  bool
-	refused  string
-	issued   int
+	// onRefresh runs while a refresh is being answered.
+	onRefresh func()
+	revoked   bool
+	refused   string
+	issued    int
 }
 
 func newFake(t *testing.T) *fake {
-	f := &fake{t: t, refresh: "refresh-1", email: "Dev@Example.com", verified: true}
+	f := &fake{t: t, refresh: "refresh-1", subject: "sub-1", email: "Dev@Example.com", verified: true}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		if r.PostForm.Get("grant_type") == "refresh_token" && f.onRefresh != nil {
+			f.onRefresh()
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.forms = append(f.forms, r.PostForm)
@@ -57,7 +64,7 @@ func newFake(t *testing.T) *fake {
 			fail("invalid_grant")
 		default:
 			f.issued++
-			out := map[string]any{"access_token": "access-" + strconv.Itoa(f.issued), "expires_in": 3600, "scope": "openid email"}
+			out := map[string]any{"access_token": "access-" + strconv.Itoa(f.issued), "expires_in": 3600, "scope": "openid https://www.googleapis.com/auth/userinfo.email"}
 			if r.PostForm.Get("grant_type") == "authorization_code" && f.refresh != "" {
 				out["refresh_token"] = f.refresh
 			}
@@ -69,7 +76,7 @@ func newFake(t *testing.T) *fake {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"email": f.email, "email_verified": f.verified})
+		_ = json.NewEncoder(w).Encode(map[string]any{"sub": f.subject, "email": f.email, "email_verified": f.verified})
 	})
 	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -168,7 +175,8 @@ func TestFinishKeepsTheAccountGoogleNamesWithItsTokenSealed(t *testing.T) {
 	r := newRig(t)
 	state := r.link()
 	acc, err := r.a.Finish(bg, state, "good-code")
-	if err != nil || acc.Email != "dev@example.com" || len(acc.Scopes) != 2 {
+	if err != nil || acc.Email != "dev@example.com" || len(acc.Scopes) != 2 || !acc.Has("email") ||
+		!acc.Has("https://www.googleapis.com/auth/userinfo.email") || acc.Has("https://www.googleapis.com/auth/calendar.readonly") {
 		t.Fatalf("got %+v, %v", acc, err)
 	}
 	sent := r.google.forms[0]
@@ -227,9 +235,10 @@ func TestFinishKeepsNothingWithoutARefreshTokenOrAVerifiedAddress(t *testing.T) 
 		t.Fatalf("no refresh token: %v", err)
 	}
 	r.google.refresh, r.google.verified = "refresh-1", false
-	if _, err := r.a.Finish(bg, r.link(), "good-code"); err == nil {
-		t.Fatal("an unverified address was accepted")
+	if _, err := r.a.Finish(bg, r.link(), "good-code"); !errors.Is(err, ErrUnverified) {
+		t.Fatalf("an unverified address: %v", err)
 	}
+	r.google.verified = true
 	if _, err := r.a.Finish(bg, r.link(), "bad-code"); err == nil {
 		t.Fatal("a bad code was accepted")
 	}
@@ -333,18 +342,93 @@ func TestDisconnectForgetsTheAccountAndRevokesItAtGoogle(t *testing.T) {
 	}
 }
 
-func TestPastedFinishesOnlyTheCallbackAddress(t *testing.T) {
+func TestAnAccountKeepsItsRowWhenItsAddressChanges(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.a.Finish(bg, r.link(), "good-code"); err != nil {
+		t.Fatal(err)
+	}
+	r.google.email = "renamed@example.com"
+	acc, err := r.a.Finish(bg, r.link(), "good-code")
+	if err != nil || acc.Email != "renamed@example.com" {
+		t.Fatalf("got %+v, %v", acc, err)
+	}
+	if all, _ := r.a.List(bg); len(all) != 1 || all[0].Email != "renamed@example.com" {
+		t.Fatalf("list %+v", all)
+	}
+	if _, err := r.a.Token(bg, "renamed@example.com"); err != nil {
+		t.Fatalf("the token did not open under the new address: %v", err)
+	}
+}
+
+func TestARefusedRefreshNeverBreaksAConnectionMadeMeanwhile(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.a.Finish(bg, r.link(), "good-code"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.a.o.Sealer.Seal("refresh-2", "dev@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.google.revoked = true
+	r.google.onRefresh = func() {
+		if _, err := r.admin.Exec(bg, "UPDATE google_accounts SET refresh_token = $1", other); err != nil {
+			t.Error(err)
+		}
+	}
+	r.now = r.now.Add(2 * time.Hour)
+	if _, err := r.a.Token(bg, "dev@example.com"); !errors.Is(err, ErrBroken) {
+		t.Fatalf("err %v", err)
+	}
+	if all, _ := r.a.List(bg); len(all) != 1 || all[0].Broken {
+		t.Fatalf("the token another process stored meanwhile was marked broken: %+v", all)
+	}
+}
+
+func TestOneAccountsSlowRefreshNeverHoldsUpAnother(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.a.Finish(bg, r.link(), "good-code"); err != nil {
+		t.Fatal(err)
+	}
+	r.google.subject, r.google.email = "sub-2", "second@example.com"
+	if _, err := r.a.Finish(bg, r.link(), "good-code"); err != nil {
+		t.Fatal(err)
+	}
+	hold, entered := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.google.onRefresh = func() {
+		once.Do(func() {
+			close(entered)
+			<-hold
+		})
+	}
+	r.a.forget("dev@example.com")
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.a.Token(bg, "dev@example.com")
+		done <- err
+	}()
+	<-entered
+	if token, err := r.a.Token(bg, "second@example.com"); err != nil || token == "" {
+		t.Fatalf("the second account waited on the first: %q, %v", token, err)
+	}
+	close(hold)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPastedFindsTheCallbackAddressAnywhereInAMessage(t *testing.T) {
 	r := newRig(t)
 	for _, other := range []string{
 		"connect google", "https://example.com/google/callback?state=x&code=y",
-		"see http://127.0.0.1:3000/google/callback?state=x&code=y", "http://127.0.0.1:3000/google/callback",
+		"http://127.0.0.1:3000/google/callback", "http://127.0.0.1:3000/google/callbackx?state=x&code=y",
 	} {
 		if _, handled, err := r.a.Pasted(bg, other); handled || err != nil {
 			t.Fatalf("%q was taken for a callback: %v", other, err)
 		}
 	}
 	state := r.link()
-	reply, handled, err := r.a.Pasted(bg, "  http://127.0.0.1:3000/google/callback?state="+state+"&code=good-code&scope=email+openid \n")
+	reply, handled, err := r.a.Pasted(bg, "ye lo\nhttp://127.0.0.1:3000/google/callback?state="+state+"&code=good-code&scope=email+openid  ho gaya?")
 	if !handled || err != nil || reply != "Google connected: dev@example.com" {
 		t.Fatalf("got %q, %v, %v", reply, handled, err)
 	}
@@ -352,13 +436,9 @@ func TestPastedFinishesOnlyTheCallbackAddress(t *testing.T) {
 	if !handled || reply != "Google connected: dev@example.com" {
 		t.Fatalf("a second paste: %q", reply)
 	}
-	reply, _, _ = r.a.Pasted(bg, "http://127.0.0.1:3000/google/callback?state="+strings.Repeat("x", 52)+"&code=good-code")
-	if !strings.Contains(reply, "used already or has expired") {
-		t.Fatalf("an unknown link: %q", reply)
-	}
-	reply, _, _ = r.a.Pasted(bg, "http://127.0.0.1:3000/google/callback?state="+r.link()+"&error=access_denied")
-	if !strings.Contains(reply, "not allowed") {
-		t.Fatalf("denied: %q", reply)
+	reply, handled, _ = r.a.Pasted(bg, "see http://127.0.0.1:3000/google/callback?state="+strings.Repeat("x", 52)+"&code=good-code")
+	if !handled || !strings.Contains(reply, "used already or has expired") {
+		t.Fatalf("an unknown link must be answered in code too: %q, %v", reply, handled)
 	}
 	r.google.refused = "invalid_client"
 	reply, _, err = r.a.Pasted(bg, "http://127.0.0.1:3000/google/callback?state="+r.link()+"&code=good-code")
@@ -367,34 +447,162 @@ func TestPastedFinishesOnlyTheCallbackAddress(t *testing.T) {
 	}
 }
 
-func TestHandlerFinishesTheLinkShowsAPageAndTellsDJOnce(t *testing.T) {
+func TestCallbackTellsDJOnlyAboutLinksItDecidedAndByOutcome(t *testing.T) {
 	r := newRig(t)
-	var told []string
-	h := r.a.Handler(slog.New(slog.DiscardHandler), func(_ context.Context, key, text string) error {
-		told = append(told, key+" "+text)
-		return nil
-	})
+	q := func(pairs ...string) url.Values {
+		v := url.Values{}
+		for pair := range slices.Chunk(pairs, 2) {
+			v.Set(pair[0], pair[1])
+		}
+		return v
+	}
+	for _, made := range []url.Values{q("state", strings.Repeat("x", 52), "code", "c"), q("state", strings.Repeat("y", 52), "error", "access_denied"), q("error", "x"), q()} {
+		if out, err := r.a.Callback(bg, made); err != nil || out.Key != "" || !strings.Contains(out.Text, "used already or has expired") {
+			t.Fatalf("a made-up callback %v: %+v, %v", made, out, err)
+		}
+	}
 	state := r.link()
+	denied, err := r.a.Callback(bg, q("state", state, "error", "access_denied"))
+	if err != nil || denied.Key != "google:link:"+state+":denied" || !strings.Contains(denied.Text, "not allowed") {
+		t.Fatalf("denied: %+v, %v", denied, err)
+	}
+	if out, _ := r.a.Callback(bg, q("state", state, "code", "good-code")); out.Key != "" || r.count("SELECT count(*) FROM google_accounts") != 0 {
+		t.Fatalf("a link he said no to still connected: %+v", out)
+	}
+	state = r.link()
+	ok, err := r.a.Callback(bg, q("state", state, "code", "good-code"))
+	if err != nil || ok.Key != "google:link:"+state+":connected" || ok.Text != "Google connected: dev@example.com" {
+		t.Fatalf("connected: %+v, %v", ok, err)
+	}
+	if again, _ := r.a.Callback(bg, q("state", state, "code", "good-code")); again != ok {
+		t.Fatalf("the same callback again should say the same under the same key: %+v", again)
+	}
+	r.google.verified = false
+	state = r.link()
+	if out, _ := r.a.Callback(bg, q("state", state, "code", "good-code")); out.Key != "google:link:"+state+":failed" || !strings.Contains(out.Text, "not verified") {
+		t.Fatalf("unverified: %+v", out)
+	}
+}
+
+func TestTwoCallbacksForOneLinkConnectOnceAndNeverSayItFailed(t *testing.T) {
+	r := newRig(t)
+	state := r.link()
+	outs := make(chan Outcome, 2)
+	for range 2 {
+		go func() {
+			out, err := r.a.Callback(bg, url.Values{"state": {state}, "code": {"good-code"}})
+			if err != nil {
+				t.Error(err)
+			}
+			outs <- out
+		}()
+	}
+	connected := 0
+	for range 2 {
+		out := <-outs
+		switch out.Key {
+		case "google:link:" + state + ":connected":
+			connected++
+		case "":
+		default:
+			t.Fatalf("the loser told DJ something: %+v", out)
+		}
+	}
+	exchanges := 0
+	for _, f := range r.google.forms {
+		if f.Get("grant_type") == "authorization_code" {
+			exchanges++
+		}
+	}
+	if connected < 1 || exchanges != 1 {
+		t.Fatalf("connected said %d times, google asked %d times", connected, exchanges)
+	}
+}
+
+// told collects what the handler tells DJ, refusing a key used before with other words as the
+// channel does.
+type told struct {
+	mu   sync.Mutex
+	seen map[string]string
+	got  chan string
+	wait time.Duration
+}
+
+func (n *told) notify(_ context.Context, key, text string) error {
+	time.Sleep(n.wait)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if was, ok := n.seen[key]; ok && was != text {
+		return errors.New("the key was used for another message")
+	}
+	n.seen[key] = text
+	n.got <- key + " " + text
+	return nil
+}
+
+func (n *told) next(t *testing.T) string {
+	t.Helper()
+	select {
+	case s := <-n.got:
+		return s
+	case <-time.After(5 * time.Second):
+		t.Fatal("DJ was not told")
+		return ""
+	}
+}
+
+func (n *told) nothing(t *testing.T) {
+	t.Helper()
+	select {
+	case s := <-n.got:
+		t.Fatalf("DJ was told %q", s)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestHandlerShowsThePageFirstAndTellsDJApart(t *testing.T) {
+	r := newRig(t)
+	n := &told{seen: map[string]string{}, got: make(chan string, 8), wait: 300 * time.Millisecond}
+	h := r.a.Handler(slog.New(slog.DiscardHandler), n.notify)
 	get := func(target string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
 		return w
 	}
+	state := r.link()
+	if w := get("/google/callback?error=access_denied&state=" + state); !strings.Contains(w.Body.String(), "not allowed") {
+		t.Fatalf("denied page: %s", w.Body.String())
+	}
+	if got := n.next(t); got != "google:link:"+state+":denied "+replyDenied {
+		t.Fatalf("told %q", got)
+	}
+	state = r.link()
+	start := time.Now()
 	w := get("/google/callback?state=" + state + "&code=good-code")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Google connected: dev@example.com") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
-	if len(told) != 1 || told[0] != "google:link:"+state+" Google connected: dev@example.com" {
-		t.Fatalf("told %q", told)
+	if time.Since(start) > 250*time.Millisecond {
+		t.Fatalf("the page waited %s for the chat message", time.Since(start))
 	}
-	if w := get("/google/callback?state=" + state + "&code=good-code"); !strings.Contains(w.Body.String(), "Google connected: dev@example.com") ||
-		len(told) != 2 || told[1] != told[0] {
-		t.Fatalf("a reload should say the same under the same key: %s, told %q", w.Body.String(), told)
+	if got := n.next(t); got != "google:link:"+state+":connected Google connected: dev@example.com" {
+		t.Fatalf("told %q", got)
 	}
+	if w := get("/google/callback?state=" + state + "&code=good-code"); !strings.Contains(w.Body.String(), "Google connected: dev@example.com") {
+		t.Fatalf("reload: %s", w.Body.String())
+	}
+	if got := n.next(t); got != "google:link:"+state+":connected Google connected: dev@example.com" {
+		t.Fatalf("a reload told %q", got)
+	}
+	get("/google/callback?state=" + strings.Repeat("z", 52) + "&code=whatever")
+	get("/google/callback?error=x&state=" + strings.Repeat("z", 52))
+	n.nothing(t)
 	r.google.email = `<script>alert(1)</script>@example.com`
+	r.google.subject = "sub-9"
 	if w := get("/google/callback?state=" + r.link() + "&code=good-code"); strings.Contains(w.Body.String(), "<script>") {
 		t.Fatalf("the page did not escape what google sent: %s", w.Body.String())
 	}
+	n.next(t)
 	post := httptest.NewRecorder()
 	h.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/google/callback", nil))
 	if post.Code != http.StatusMethodNotAllowed {
