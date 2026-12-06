@@ -574,15 +574,11 @@ func (c *ChatLearner) apply(ctx context.Context, b batch, out fromChats, cost in
 		var found []proposal
 		for i, f := range out.Facts {
 			body, ok := acceptable(f.Text)
-			if !ok || f.FromQuestion || i >= maxNewPerBatch {
+			if !ok || f.FromQuestion || i >= maxNewPerBatch || f.Line < 1 || f.Line > len(numbered) || asksOnly(numbered[f.Line-1].Text) {
 				t.refused++
 				continue
 			}
-			p := proposal{body: body, replaces: f.Replaces}
-			if f.Line >= 1 && f.Line <= len(numbered) {
-				p.messageID = &numbered[f.Line-1].MessageID
-			}
-			found = append(found, p)
+			found = append(found, proposal{body: body, replaces: f.Replaces, messageID: &numbered[f.Line-1].MessageID})
 		}
 		var err error
 		if t, err = keep(ctx, tx, found, out.Forget, t); err != nil {
