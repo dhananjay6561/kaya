@@ -142,7 +142,15 @@ func eventSpan(e google.Event, zone *time.Location) string {
 }
 
 // blanks are characters that show as nothing, which a name could be padded or split with.
-var blanks = map[rune]bool{0x2800: true, 0x3164: true, 0x115f: true, 0x1160: true, 0xffa0: true, 0x034f: true}
+var blanks = map[rune]bool{0x2800: true, 0x3164: true, 0x115f: true, 0x1160: true, 0xffa0: true, 0x034f: true, 0x1d159: true}
+
+// visible says whether s holds anything a reader would see: a letter, a number, a mark of
+// punctuation or a symbol, and not only marks that show as nothing.
+func visible(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return !blanks[r] && (unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsPunct(r) || unicode.IsSymbol(r))
+	}) >= 0
+}
 
 // plain is text other people may have written, on one line, with the invisible marks that can
 // reorder, hide or pad what is shown taken out. The joiners scripts and emoji need are kept.
