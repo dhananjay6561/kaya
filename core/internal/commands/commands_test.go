@@ -1001,6 +1001,9 @@ func TestAYesOrNoForAWaitingActionNeverReachesTheModel(t *testing.T) {
 		},
 	})
 	same(t, r.answers("yes", now), []string{"Sent to Rahul."})
+	if _, handled, err := r.ch.Receive(bg, "yes", now); err != nil || len(handled.AnswerIDs) != 1 || !handled.FromOthers {
+		t.Fatalf("what an action answered is remembered as a record, since it can hold words other people chose: %+v, %v", handled, err)
+	}
 	same(t, r.answers("what's up", now), []string{"model: what's up"})
 	if !slices.Equal(asked, []string{"what's up"}) {
 		t.Fatalf("the model was asked %q", asked)

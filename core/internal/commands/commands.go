@@ -333,7 +333,9 @@ func (h *handler) produce(ctx context.Context, m channel.IncomingMessage, slash 
 	}
 	if slash == nil && o.Decide != nil && !decided && err == nil {
 		answer.Text, decided, err = o.Decide(ctx, m)
-		answer.Remember = decided
+		// What an action answers with can hold words other people chose (a file's name, a
+		// contact's, a mail's subject), so it is remembered as a record, never as Kaya's own say.
+		answer.Remember, answer.FromOthers = decided, decided
 	}
 	switch {
 	case err != nil || decided:
