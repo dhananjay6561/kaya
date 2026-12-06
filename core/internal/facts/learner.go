@@ -84,7 +84,7 @@ const (
 
 var (
 	errPaused  = errors.New("kaya is paused")
-	errRefused = errors.New("the model refused several exchanges in a row")
+	errRefused = errors.New("the model refused several in a row")
 	errLearned = errors.New("the exchange was learned from already")
 )
 
