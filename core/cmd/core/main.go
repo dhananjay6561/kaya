@@ -167,6 +167,16 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	var chatLearner *facts.ChatLearner
+	if cfg.ChatLearningTokensPerDay > 0 {
+		chatLearner, err = facts.NewChatLearner(facts.ChatOptions{
+			DB: db, LLM: model, Pause: switches, Logger: logger, Zone: zone, TokensPerDay: cfg.ChatLearningTokensPerDay,
+			NewMasker: func() facts.Masker { return masking.NewSession() },
+		})
+		if err != nil {
+			return err
+		}
+	}
 	tasks := tagging.NewTasks(db, time.Now)
 	var tagger *tagging.Tagger
 	if cfg.TaggingTokensPerDay > 0 {
@@ -238,9 +248,16 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		},
 		Facts: func(ctx context.Context) ([]string, error) {
 			all, err := factStore.List(ctx)
-			texts := make([]string, len(all))
-			for i, f := range all {
-				texts[i] = f.Text
+			if err != nil {
+				return nil, err
+			}
+			lately, err := factStore.Lately(ctx)
+			var texts []string
+			if line := lately.Line(zone); line != "" {
+				texts = append(texts, line)
+			}
+			for _, f := range all {
+				texts = append(texts, f.Text)
 			}
 			return texts, err
 		},
@@ -376,6 +393,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	defer indexer.Stop()
 	learner.Start()
 	defer learner.Stop()
+	if chatLearner != nil {
+		chatLearner.Start()
+		defer chatLearner.Stop()
+	}
 	if tagger != nil {
 		tagger.Start()
 		defer tagger.Stop()
