@@ -298,11 +298,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	// Scheduled jobs run with no one watching, so they may read and remind but never draft an
-	// action for DJ to confirm, and never start a Google login.
+	// action for DJ to confirm, never start a Google login, and never set or cancel a reminder:
+	// what such a run reads could otherwise plant the next one.
 	unattended := chatOptions
 	unattended.Propose = nil
 	if unattended.Tools, err = agent.NewRegistry(slices.DeleteFunc(slices.Clone(toolset), func(t agent.Tool) bool {
-		return t.Outward || t.Name == "google_account"
+		return t.Outward || slices.Contains([]string{"google_account", "set_reminder", "cancel_reminder"}, t.Name)
 	})...); err != nil {
 		return err
 	}
