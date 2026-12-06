@@ -1204,3 +1204,23 @@ func TestAnAnswerFromTheirChatsShowsNoLinkOfTheModelsOwnMaking(t *testing.T) {
 		t.Fatalf("got %q", got.Text)
 	}
 }
+
+func TestAnAnswerSaysWhetherItDrewOnOtherPeoplesText(t *testing.T) {
+	stub := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return "Paris." }})
+	plain := newChat(t, Options{LLM: stub})
+	if got := reply(t, plain, "capital of France?"); got.FromOthers {
+		t.Fatal("a plain answer was marked as drawn from other people's text")
+	}
+	e := search.Excerpt{Hit: search.Hit{Title: "College Gang", Lines: []search.Line{
+		{SentAt: time.Date(2026, 11, 24, 15, 34, 0, 0, time.UTC), Sender: "Rahul", Text: "saturday at 7"},
+	}}}
+	fromChats := newChat(t, Options{
+		LLM: cloudStub{stub}, NewMaskSession: realMasking, Zone: zone(t, "Asia/Kolkata"),
+		Excerpts: func(context.Context, search.Plan) (search.Found, error) {
+			return search.Found{Excerpts: []search.Excerpt{e}}, nil
+		},
+	})
+	if got := reply(t, fromChats, "what did rahul say about saturday?"); !got.FromOthers {
+		t.Fatal("an answer from their chats was not marked")
+	}
+}

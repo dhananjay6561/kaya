@@ -25,6 +25,8 @@ type ChatAnswer struct {
 	Remember bool
 	// ActionID is an action the answer asks DJ to confirm.
 	ActionID string
+	// FromOthers says the answer was written after reading text other people wrote.
+	FromOthers bool
 }
 
 // Options configure the command handler. Zero durations take their defaults.
@@ -212,7 +214,9 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 			return channel.Handled{}, nil
 		}
 		ids, err := h.rest(ctx, key, earlier.ID)
-		return h.partly(m, ids, err)
+		// How an answer sent in an earlier attempt was written is no longer known, so it counts
+		// as drawn from other people's text.
+		return h.partly(m, ids, err, true)
 	}
 	if slash == nil {
 		cannedEarlier, err := o.Channel.Follow(ctx, canned)
@@ -241,12 +245,13 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 	// asked is the one he sees; a different answer queued earlier under the same key fails instead.
 	opts := channel.SendOptions{TTL: ttl, TextMayChange: produced.ActionID == ""}
 	if slash == nil && produced.Remember && produced.ActionID == "" && len(produced.Parts) > 1 {
+		fromOthers := produced.FromOthers
 		sent, err := o.Channel.SendAll(ctx, parts(sendKey, m.ID, produced.Parts), opts)
 		ids := make([]string, len(sent))
 		for i, s := range sent {
 			ids[i] = s.ID
 		}
-		return h.partly(m, ids, err)
+		return h.partly(m, ids, err, fromOthers)
 	}
 	sent, err := o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: sendKey, ReplyTo: m.ID, Text: produced.Text}, opts)
 	if err != nil {
@@ -258,7 +263,7 @@ func (h *handler) answer(ctx context.Context, m channel.IncomingMessage, slash *
 		}
 	}
 	if slash == nil && produced.Remember {
-		return channel.Handled{AnswerIDs: []string{sent.ID}}, nil
+		return channel.Handled{AnswerIDs: []string{sent.ID}, FromOthers: produced.FromOthers}, nil
 	}
 	return channel.Handled{}, nil
 }
@@ -305,7 +310,7 @@ func (h *handler) rest(ctx context.Context, key, first string) ([]string, error)
 // partly settles an answer sent as a few messages: once any of them reached DJ he has the answer,
 // so it is remembered as the messages he got and he is never told nothing was done; only when the
 // gateway gave up on all of them does the failure stand.
-func (h *handler) partly(m channel.IncomingMessage, ids []string, err error) (channel.Handled, error) {
+func (h *handler) partly(m channel.IncomingMessage, ids []string, err error, fromOthers bool) (channel.Handled, error) {
 	var notSent *channel.SendFailedError
 	if err != nil && (len(ids) == 0 || !errors.As(err, &notSent)) {
 		return channel.Handled{}, err
@@ -313,7 +318,7 @@ func (h *handler) partly(m channel.IncomingMessage, ids []string, err error) (ch
 	if err != nil {
 		h.o.Logger.Warn("part of an answer was not sent", "command", m.ID, "sent", len(ids), "error_code", notSent.Code)
 	}
-	return channel.Handled{AnswerIDs: ids}, nil
+	return channel.Handled{AnswerIDs: ids, FromOthers: fromOthers}, nil
 }
 
 // produce works out the answer. When that fails for a reason of its own, DJ is told once and the

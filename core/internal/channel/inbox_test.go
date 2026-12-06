@@ -409,11 +409,11 @@ func TestKeepsEveryMessageOfAnAnswerSentAsAFew(t *testing.T) {
 	answered := r.message(fixture{body: str("a long question")})
 	r.record(answered, slash)
 	r.start(func(context.Context, IncomingMessage) (Handled, error) {
-		return Handled{AnswerIDs: []string{"3EB0FIRST", "3EB0SECOND", "3EB0THIRD"}}, nil
+		return Handled{AnswerIDs: []string{"3EB0FIRST", "3EB0SECOND", "3EB0THIRD"}, FromOthers: true}, nil
 	}, nil, nil)
 	eventually(t, "the command to be settled", r.settled)
-	got := column(t, r.admin, "SELECT question_message_id::text || ' ' || answer_wa_id || ' ' || array_to_string(answer_part_wa_ids, ',') FROM exchanges")
-	if !slices.Equal(got, []string{fmt.Sprintf("%d 3EB0FIRST 3EB0SECOND,3EB0THIRD", answered.MessageID)}) {
+	got := column(t, r.admin, "SELECT question_message_id::text || ' ' || answer_wa_id || ' ' || array_to_string(answer_part_wa_ids, ',') || ' ' || from_others FROM exchanges")
+	if !slices.Equal(got, []string{fmt.Sprintf("%d 3EB0FIRST 3EB0SECOND,3EB0THIRD true", answered.MessageID)}) {
 		t.Fatalf("got %v", got)
 	}
 }

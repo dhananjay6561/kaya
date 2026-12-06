@@ -53,6 +53,8 @@ type SentMessage struct {
 // conversation, as the messages it was sent as, in order.
 type Handled struct {
 	AnswerIDs []string
+	// FromOthers says the answer was written after reading text other people wrote.
+	FromOthers bool
 }
 
 // Handler deals with one incoming message. ctx ends when the channel stops.
