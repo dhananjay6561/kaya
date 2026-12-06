@@ -1031,3 +1031,33 @@ func TestALinkSplitByAnInvisibleMarkOrWrittenAsAnAddressIsStillSeen(t *testing.T
 		}
 	}
 }
+
+func TestOnlyWhatTheOwnerTypedWholeCountsAsTheirs(t *testing.T) {
+	ctx := WithOwnerWords(context.Background(), "Mail Priya@Good.example, and rahul@example.org. Tell them 2500 is paid (ref AB12).")
+	for address, want := range map[string]bool{
+		"priya@good.example": true, "RAHUL@example.org": true,
+		"priya@good.example.evil.example": false, "apriya@good.example": false, "priya@good": false, "": false, "@": false,
+	} {
+		if got := OwnerWroteAddress(ctx, address); got != want {
+			t.Errorf("OwnerWroteAddress(%q) = %v, want %v", address, got, want)
+		}
+	}
+	for token, want := range map[string]bool{"2500": true, "ab12": true, "(AB12).": true, "250": false, "25000": false, "B12": false, "": false} {
+		if got := OwnerWroteToken(ctx, token); got != want {
+			t.Errorf("OwnerWroteToken(%q) = %v, want %v", token, got, want)
+		}
+	}
+	if !OwnerWroteAddress(ctx, " rahul@example.org\n") {
+		t.Error("space around an address is not part of it")
+	}
+	if OwnerWroteAddress(context.Background(), "a@example.org") || OwnerWroteToken(context.Background(), "2500") {
+		t.Error("with no words of theirs, nothing is theirs")
+	}
+	for link, want := range map[string]string{
+		"https://www.Evil.example/a?b": "evil.example", "evil.example:8080/x": "evil.example", "https://user:pw@a.b.example/x": "a.b.example", "not a link": "",
+	} {
+		if got := LinkHost(link); got != want {
+			t.Errorf("LinkHost(%q) = %q, want %q", link, got, want)
+		}
+	}
+}

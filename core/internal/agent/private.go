@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -136,7 +137,7 @@ func StrangeLinks(text, owner string, known []string) []string {
 	return out
 }
 
-const outboundRefused = "Not run: this message already brought in private text other people wrote (their chats, tasks or calendar), " +
+const outboundRefused = "Not run: this message already brought in private text other people wrote (their chats, tasks, calendar or mail), " +
 	"and after that nothing is looked up, opened or sent outside in the same message. Answer from what you have. If they " +
 	"also want that, tell them to send it as a message of its own."
 
@@ -156,10 +157,57 @@ func NotOwnerWord(ctx context.Context, text string) string {
 	return ""
 }
 
-// OwnerSaid says whether DJ wrote s, such as an address, in the words this run was given, letter
-// case aside.
-func OwnerSaid(ctx context.Context, s string) bool {
+// addressRe finds what could be an email address in free text.
+var addressRe = regexp.MustCompile(`[^\s<>,;:"'()\[\]]+@[^\s<>,;:"'()\[\]]+`)
+
+// OwnerWroteAddress says whether DJ wrote exactly this email address in the words this run was
+// given, letter case aside. A longer address that only holds it, or a shorter one inside it, does
+// not count.
+func OwnerWroteAddress(ctx context.Context, address string) bool {
 	owner, _ := ctx.Value(ownerKey{}).(string)
-	s = strings.ToLower(strings.TrimSpace(s))
-	return s != "" && strings.Contains(strings.ToLower(owner), s)
+	address = strings.ToLower(strings.TrimSpace(address))
+	if address == "" {
+		return false
+	}
+	for _, found := range addressRe.FindAllString(owner, -1) {
+		if strings.ToLower(strings.TrimRight(found, ".!?")) == address {
+			return true
+		}
+	}
+	return false
+}
+
+// OwnerWroteToken says whether DJ wrote this run of characters, such as a number or a code, as a whole
+// word in the words this run was given, letter case aside.
+func OwnerWroteToken(ctx context.Context, token string) bool {
+	owner, _ := ctx.Value(ownerKey{}).(string)
+	token = strings.ToLower(strings.Trim(token, ".,;:!?()[]\"'"))
+	if token == "" {
+		return false
+	}
+	for _, w := range strings.Fields(strings.ToLower(owner)) {
+		if strings.Trim(w, ".,;:!?()[]\"'") == token {
+			return true
+		}
+	}
+	return false
+}
+
+// LinksIn is the links written in text, as the link checks see them: with or without a scheme,
+// bare host names and numeric addresses included.
+func LinksIn(text string) []string { return linksIn(text) }
+
+// LinkHost is the host of a link, lower case, without "www."; "" for what is no link.
+func LinkHost(link string) string {
+	key := linkKey(link)
+	if i := strings.IndexAny(key, "/?"); i >= 0 {
+		key = key[:i]
+	}
+	if i := strings.LastIndex(key, "@"); i >= 0 {
+		key = key[i+1:]
+	}
+	if i := strings.Index(key, ":"); i >= 0 {
+		key = key[:i]
+	}
+	return key
 }
