@@ -84,6 +84,25 @@ func ReadOthers(ctx context.Context) bool {
 	return p.others
 }
 
+// NotePrivate records that the tool being called read private text other people wrote, for a
+// tool that proposes and so returns no result of its own to be counted: answering a mail reads
+// it. From the next round on the run is private.
+func NotePrivate(ctx context.Context) {
+	if p, ok := ctx.Value(privateKey{}).(*private); ok {
+		p.read()
+		p.returned()
+	}
+}
+
+// Noted says whether the run ctx belongs to has held private text, and any text other people
+// wrote, so far, what tools read in the round under way included.
+func Noted(ctx context.Context) (held, others bool) {
+	if p, ok := ctx.Value(privateKey{}).(*private); ok {
+		return p.ever()
+	}
+	return false, false
+}
+
 // CollectPrivate returns ctx as a run that holds private text (and so other people's text) or
 // not, for running a tool outside the loop, as tests do.
 func CollectPrivate(ctx context.Context, held bool) context.Context {
@@ -210,7 +229,8 @@ func LinksIn(text string) []string { return linksIn(text) }
 // LinkHost is the host of a link, lower case, without "www."; "" for what is no link.
 func LinkHost(link string) string {
 	key := linkKey(link)
-	if i := strings.IndexAny(key, "/?"); i >= 0 {
+	// A browser reads a backslash as a slash, so the host ends there too.
+	if i := strings.IndexAny(key, "/?#\\"); i >= 0 {
 		key = key[:i]
 	}
 	if i := strings.LastIndex(key, "@"); i >= 0 {

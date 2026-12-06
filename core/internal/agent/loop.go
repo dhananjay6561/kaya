@@ -226,12 +226,6 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 				if content, done, err = o.propose(ctx, call, limit, &res); err != nil {
 					return res, err
 				}
-				// A proposing tool that reads other people's text (the mail an answer is to) makes
-				// the run private like any other reading, whether it proposed or refused.
-				if o.Tools.tools[call.Name].Untrusted && (done.Outcome == Proposed || done.Outcome == Failed) {
-					secret.read()
-					secret.returned()
-				}
 			case o.Tools.tools[call.Name].Untrusted:
 				guide := o.Tools.tools[call.Name].Guide
 				if content, done, err = o.run(ctx, call, limit-fenceTokens-o.guideTokens(guide)); err != nil {
