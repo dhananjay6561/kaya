@@ -85,8 +85,12 @@ func (o OAuth) client() *http.Client {
 	if o.HTTP != nil {
 		return o.HTTP
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
 }
+
+// noRedirect keeps a request to Google from being sent on anywhere else: a redirect would carry
+// its body, with the client secret or a token, to the new address.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // Challenge is the PKCE challenge for a verifier.
 func Challenge(verifier string) string {
@@ -95,19 +99,19 @@ func Challenge(verifier string) string {
 }
 
 // AuthURL is the link DJ opens to pick an account and allow scopes. It always asks for consent
-// and offline access, so Google gives a refresh token every time, and keeps what he allowed before.
+// and offline access, so Google gives a refresh token every time, and it asks for these scopes
+// only: what an account allowed in an earlier login is not carried into the new token.
 func (o OAuth) AuthURL(state, verifier string, scopes []string) string {
 	q := url.Values{
-		"client_id":              {o.ClientID},
-		"redirect_uri":           {o.RedirectURL},
-		"response_type":          {"code"},
-		"scope":                  {strings.Join(scopes, " ")},
-		"state":                  {state},
-		"code_challenge":         {Challenge(verifier)},
-		"code_challenge_method":  {"S256"},
-		"access_type":            {"offline"},
-		"prompt":                 {"consent select_account"},
-		"include_granted_scopes": {"true"},
+		"client_id":             {o.ClientID},
+		"redirect_uri":          {o.RedirectURL},
+		"response_type":         {"code"},
+		"scope":                 {strings.Join(scopes, " ")},
+		"state":                 {state},
+		"code_challenge":        {Challenge(verifier)},
+		"code_challenge_method": {"S256"},
+		"access_type":           {"offline"},
+		"prompt":                {"consent select_account"},
 	}
 	return o.Endpoints.Auth + "?" + q.Encode()
 }

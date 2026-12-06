@@ -232,6 +232,10 @@ func (a *Accounts) finished(ctx context.Context, state string) (Account, error) 
 func (a *Accounts) List(ctx context.Context) ([]Account, error) {
 	var out []Account
 	err := a.o.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// A spent or expired link has no use an hour on, so none lingers until the next login.
+		if _, err := tx.Exec(ctx, "DELETE FROM google_links WHERE expires_at < now() - interval '1 hour'"); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, "SELECT email, scopes, connected_at, broken_at IS NOT NULL FROM google_accounts ORDER BY connected_at, id")
 		if err != nil {
 			return err
