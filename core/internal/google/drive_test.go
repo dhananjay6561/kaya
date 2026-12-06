@@ -59,7 +59,8 @@ func TestUploadAddsAPrivateFileOnceUnderItsKey(t *testing.T) {
 		t.Fatalf("start headers %v", start.Header)
 	}
 	put := f.requests[2]
-	if f.bodies[2] != "%PDF-1.7\n" || put.Header.Get("Content-Type") != "application/pdf" || put.URL.Query().Get("upload_id") != "abc123" {
+	if f.bodies[2] != "%PDF-1.7\n" || put.Header.Get("Content-Type") != "application/pdf" || put.URL.Query().Get("upload_id") != "abc123" ||
+		!strings.Contains(start.URL.Query().Get("fields"), "id") || put.URL.Query().Get("fields") != "" {
 		t.Fatalf("sent %q to %s as %s", f.bodies[2], put.URL, put.Header.Get("Content-Type"))
 	}
 
@@ -76,8 +77,9 @@ func TestUploadSendsTheFileOnlyToTheAddressItAskedFor(t *testing.T) {
 		"a host that starts the same": func(r *http.Request) string {
 			return "http://" + r.Host + ".evil.example/upload/drive/v3/files?upload_id=x"
 		},
-		"another path": func(r *http.Request) string { return "http://" + r.Host + "/drive/v3/files/abc/permissions?x=1" },
-		"none":         func(*http.Request) string { return "" },
+		"another path":        func(r *http.Request) string { return "http://" + r.Host + "/drive/v3/files/abc/permissions?x=1" },
+		"none":                func(*http.Request) string { return "" },
+		"one with a fragment": func(r *http.Request) string { return own(r) + "#x" },
 	} {
 		d, f := newDrive(t, map[string]func(http.ResponseWriter, *http.Request){
 			"POST /upload/drive/v3/files": session(location),
