@@ -1,0 +1,66 @@
+# Connecting Google
+
+Kaya reaches Gmail, Calendar and Drive through an OAuth client of your own, in your own Google
+Cloud project. Nothing goes through anyone else's app, and no account is named in Kaya's settings:
+you pick the account on Google's own screen when you connect.
+
+This is done once and takes about ten minutes. Google renames these screens from time to time; the
+names below are the ones in use in December 2026.
+
+## 1. Make the OAuth client
+
+1. Open <https://console.cloud.google.com>, signed in with the Google account that should own the
+   project (any of yours; it does not have to be the one Kaya will read).
+2. **Create a project**: the project picker at the top → *New project* → name it `Kaya` → *Create*,
+   then select it.
+3. **Turn on the APIs** Kaya will use: *APIs & Services → Library*, and enable each of
+   *Gmail API*, *Google Calendar API*, *Google Drive API* and *Google Sheets API*.
+4. **Set up the consent screen**: *APIs & Services → OAuth consent screen* (it opens *Google Auth
+   Platform*) → *Get started*. App name `Kaya`, your email for support, audience **External**,
+   your email as the contact → *Create*.
+5. **Publish it**: *Audience → Publish app*, so it says **In production**. While it says *Testing*,
+   every login expires after 7 days. Publishing needs no review for your own use; Google shows a
+   one-time "Google hasn't verified this app" screen when you connect an account for mail or
+   calendar, where you choose *Advanced → Go to Kaya*.
+6. **Create the client**: *Clients → Create client* → application type **Desktop app** → name it
+   `Kaya` → *Create*. Copy the **Client ID** and the **Client secret**.
+
+## 2. Tell Kaya
+
+In `.env`:
+
+```sh
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+GOOGLE_TOKEN_KEY=   # openssl rand -hex 32
+```
+
+Then `make up`. `/status` now has a line `Google: not connected (ask me to connect it).`
+
+`GOOGLE_TOKEN_KEY` seals the refresh tokens in the database. Keep it with your other secrets: if it
+is lost or changed, the accounts only need connecting again.
+
+## 3. Connect an account
+
+Ask Kaya in your own chat, in any words: "google connect kar do". Under the answer is a link that
+works once, for 10 minutes.
+
+- **On the computer Kaya runs on:** open the link, pick the account, allow access. The last page
+  says "Google connected: you@gmail.com", and Kaya says the same in your chat.
+- **On your phone:** Google's last step goes to `http://127.0.0.1:...`, which is the computer Kaya
+  runs on, so on a phone that page does not load. Copy its address from the browser's address bar
+  and send it to Kaya as a message; she finishes the connection from it. The address is handled by
+  code and never shown to the model.
+
+You can connect more than one account by asking again. "Which Google account is connected?" lists
+them, and "disconnect google" removes one after your yes and gives the access up at Google too.
+
+If Google ever takes the access away (you removed Kaya at
+<https://myaccount.google.com/permissions>, or changed your password), `/status` says the account
+must be connected again, and asking Kaya to connect does that.
+
+## What Kaya asks Google for
+
+Only what the Google tools built so far need. Today that is your account's address and nothing
+else; each later tool (calendar, mail, files) adds its own permission, read-only where reading is
+all it does, and Kaya asks you to connect again when a new one is needed.
