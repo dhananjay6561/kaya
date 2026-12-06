@@ -43,6 +43,9 @@ func (a *Accounts) Handler(logger *slog.Logger, notify func(ctx context.Context,
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 		out, err := a.Callback(ctx, r.URL.Query())
 		if err != nil {
 			logger.Error("could not finish a google link", logging.Err(err))

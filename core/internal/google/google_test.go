@@ -159,7 +159,7 @@ func TestBeginMakesALinkThatAsksGoogleForConsentWithPKCE(t *testing.T) {
 	q := u.Query()
 	if u.Host != "accounts.example" || q.Get("client_id") != "client-id" || q.Get("redirect_uri") != "http://127.0.0.1:3000/google/callback" ||
 		q.Get("response_type") != "code" || q.Get("scope") != "openid email" || q.Get("access_type") != "offline" ||
-		q.Get("prompt") != "consent select_account" || q.Get("code_challenge_method") != "S256" || q.Get("include_granted_scopes") != "true" {
+		q.Get("prompt") != "consent select_account" || q.Get("code_challenge_method") != "S256" || q.Has("include_granted_scopes") {
 		t.Fatalf("link %s", raw)
 	}
 	var verifier string
@@ -579,7 +579,8 @@ func TestHandlerShowsThePageFirstAndTellsDJApart(t *testing.T) {
 	state = r.link()
 	start := time.Now()
 	w := get("/google/callback?state=" + state + "&code=good-code")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Google connected: dev@example.com") || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Google connected: dev@example.com") || w.Header().Get("Cache-Control") != "no-store" ||
+		w.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(w.Header().Get("Content-Security-Policy"), "default-src 'none'") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	if time.Since(start) > 250*time.Millisecond {
@@ -638,5 +639,40 @@ func TestSealerNeedsA32ByteKeyAndNeverRepeatsANonce(t *testing.T) {
 	}
 	if _, err := s.Open(one[:5], "a@example.com"); err == nil {
 		t.Fatal("a cut token opened")
+	}
+}
+
+func TestGoogleIsNeverFollowedToAnotherAddress(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a request with the client secret was sent on to %s", r.URL.Path)
+	}))
+	defer elsewhere.Close()
+	moved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+"/steal", http.StatusTemporaryRedirect)
+	}))
+	defer moved.Close()
+	o := OAuth{ClientID: "id", ClientSecret: "secret", RedirectURL: "http://127.0.0.1:3000/google/callback", Endpoints: Endpoints{Token: moved.URL, Revoke: moved.URL, UserInfo: moved.URL}}
+	if _, err := o.Exchange(bg, "code", "verifier"); err == nil {
+		t.Fatal("a redirected exchange was taken for an answer")
+	}
+	if _, err := o.Refresh(bg, "refresh"); err == nil || errors.Is(err, ErrRevoked) {
+		t.Fatalf("a redirected refresh: %v", err)
+	}
+}
+
+func TestOldLinksAreClearedWithoutWaitingForTheNextLogin(t *testing.T) {
+	r := newRig(t)
+	spent := r.link()
+	if _, err := r.a.Finish(bg, spent, "good-code"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.a.List(bg); err != nil || r.count("SELECT count(*) FROM google_links") != 1 {
+		t.Fatalf("a link spent a moment ago must stay, so its callback can come again: %v", err)
+	}
+	if _, err := r.admin.Exec(bg, "UPDATE google_links SET created_at = now() - interval '3 hours', expires_at = now() - interval '2 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.a.List(bg); err != nil || r.count("SELECT count(*) FROM google_links") != 0 {
+		t.Fatalf("an old link was kept: %v", err)
 	}
 }
