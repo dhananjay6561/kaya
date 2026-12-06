@@ -52,6 +52,10 @@ type Options struct {
 	// OwnerWords is what DJ himself wrote lately (this question and his last few), the only source
 	// a Grounded argument may come from.
 	OwnerWords string
+	// Private says the request already holds private text other people wrote, such as excerpts of
+	// DJ's chats: Outbound tools are then not run at all. The result of a tool that is Untrusted
+	// and not Public makes a run private from its next round on.
+	Private bool
 	// Budget is the most tokens a request may carry, the tools' schemas included: results share
 	// what the request leaves, and a call with too little room is not run (its short note may go a
 	// few tokens past). Zero means no limit beyond ResultTokens.
@@ -142,6 +146,7 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 	r.Tools = o.Tools.Specs()
 	r.Messages = append([]llm.Message(nil), r.Messages...)
 	ctx, noted := withNotes(ctx)
+	ctx, secret := withPrivate(ctx, o.Private)
 	ctx, cited := withSources(ctx)
 	defer func() { res.Notes, res.Sources, res.Evidence = noted.all(), cited.all(), cited.witnessed() }()
 	tag := "data-" + strings.ToLower(rand.Text()[:10])
@@ -184,6 +189,7 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 		}
 		res.Rounds = round + 1
 		r.Messages = append(r.Messages, llm.Message{Role: llm.Assistant, Content: c.Text, ToolCalls: c.ToolCalls})
+		held := secret.round()
 		for i, call := range c.ToolCalls {
 			var content string
 			var done Call
@@ -207,6 +213,8 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 				content = fmt.Sprintf("Not run: %s can be used at most %d times for one message. Answer with what you have.",
 					call.Name, o.Tools.tools[call.Name].MaxCalls)
 				done = Call{Tool: call.Name, Outcome: NotRun}
+			case o.Tools.tools[call.Name].Outbound && held:
+				content, done = outboundRefused, Call{Tool: call.Name, Outcome: NotRun}
 			case o.Tools.tools[call.Name].Outward:
 				if content, done, err = o.propose(ctx, call, limit, &res); err != nil {
 					return res, err
@@ -218,6 +226,9 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 				}
 				if done.Outcome == Ran {
 					content = withGuide(fence(content, tag), guide)
+					if !o.Tools.tools[call.Name].Public {
+						secret.returned()
+					}
 				}
 			default:
 				guide := o.Tools.tools[call.Name].Guide
@@ -259,7 +270,7 @@ func (o *Options) run(ctx context.Context, call llm.ToolCall, limit int) (string
 	}
 	if value := unknownLink(ctx, tool, restored, o.OwnerWords); value != "" {
 		done.Outcome = BadArguments
-		return o.out(fmt.Sprintf("Not done: %q is not a link they sent or one a tool found for this message, so it cannot be opened. Use a link from their message or from the search results.", value), call, limit), done, nil
+		return o.out(fmt.Sprintf("Not done: %q is not a link they sent or one a tool found for this message, so it cannot be used. Use a link from their message or from the search results, exactly as written.", value), call, limit), done, nil
 	}
 	raw, err := json.Marshal(restored)
 	if err != nil {

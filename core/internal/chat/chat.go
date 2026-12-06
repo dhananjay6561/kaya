@@ -217,7 +217,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 		started := time.Now()
 		res, err := c.complete(ctx, llm.Request{
 			Tier: llm.Heavy, Effort: effort, MaxTokens: maxAnswerTokens, Messages: built.Messages, ToolChoice: forced,
-		}, offered, privacy, owner)
+		}, offered, privacy, owner, built.Excerpts > 0)
 		completion := res.Completion
 		if res.Proposed != nil {
 			proposed = res.Proposed
@@ -504,7 +504,9 @@ func (c *Chat) read(ctx context.Context, q Question, source func(context.Context
 
 // complete asks the model once, or, with tools, until it stops calling them; a nil privacy means a
 // local model.
-func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registry, privacy MaskSession, owner string) (agent.Result, error) {
+// complete asks the model r with the tools offered. private says the request holds excerpts of
+// DJ's chats, which other people wrote: tools that reach outside are then not run for it.
+func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registry, privacy MaskSession, owner string, private bool) (agent.Result, error) {
 	if tools == nil {
 		completion, err := c.o.LLM.Complete(ctx, r)
 		return agent.Result{Completion: completion, Usage: completion.Usage}, err
@@ -514,7 +516,7 @@ func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registr
 		hide = privacy
 	}
 	return agent.Run(ctx, agent.Options{
-		LLM: c.o.LLM, Tools: tools, Logger: c.o.Logger, Privacy: hide, Budget: toolBudget(c.o.LLM.ContextTokens()), Propose: c.o.Propose, OwnerWords: owner,
+		LLM: c.o.LLM, Tools: tools, Logger: c.o.Logger, Privacy: hide, Budget: toolBudget(c.o.LLM.ContextTokens()), Propose: c.o.Propose, OwnerWords: owner, Private: private,
 		Fatal: func(err error) bool { return c.o.DatabaseAway != nil && c.o.DatabaseAway(err) },
 	}, r)
 }
