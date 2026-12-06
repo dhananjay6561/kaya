@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/embeddings"
 	"github.com/dhananjay6561/kaya/core/internal/facts"
 	"github.com/dhananjay6561/kaya/core/internal/gateway"
+	"github.com/dhananjay6561/kaya/core/internal/google"
 	"github.com/dhananjay6561/kaya/core/internal/jobs"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/masking"
@@ -205,6 +207,25 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		toolset = append(toolset, tools.WebSearch(web.NewSearcher(web.SearchOptions{BaseURL: cfg.WebSearchURL}), private, zone, reading))
 	}
 	toolset = append(toolset, tools.ReadPage(pages, model, private))
+	var googleAccounts *google.Accounts
+	if cfg.Google.ClientID != "" {
+		sealer, err := google.NewSealer(cfg.Google.TokenKey[:])
+		if err != nil {
+			return err
+		}
+		googleAccounts, err = google.New(google.Options{
+			DB: db, Sealer: sealer, Scopes: googleScopes,
+			OAuth: google.OAuth{
+				ClientID: cfg.Google.ClientID, ClientSecret: cfg.Google.ClientSecret, RedirectURL: cfg.Google.RedirectURL,
+				Endpoints: google.Live,
+			},
+		})
+		if err != nil {
+			return err
+		}
+		toolset = append(toolset, tools.GoogleAccount(googleAccounts, zone), tools.GoogleDisconnect(googleAccounts, ownJID(db)))
+		runner.Executors[tools.GoogleDisconnectKind] = tools.GoogleDisconnectExecutor(googleAccounts)
+	}
 	if cfg.SendsPerHour > 0 {
 		toolset = append(toolset, tools.SendMessage(searcher, db))
 		runner.Executors[tools.SendKind] = tools.SendExecutor(ch, actionStore, cfg.SendsPerHour, time.Now)
@@ -333,6 +354,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 				},
 				Facts:  factStore.Count,
 				Alerts: alertsStatus(alerter, alertSwitch),
+				Google: googleStatus(googleAccounts),
 				Tagging: func(ctx context.Context) (int, int, error) {
 					open, err := tasks.CountOpen(ctx)
 					if err != nil || tagger == nil {
@@ -354,6 +376,11 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		DatabaseAway: databaseAway,
 		Alerts:       alertsCommand(alerter, alertSwitch),
 		Decide: func(ctx context.Context, m channel.IncomingMessage) (string, bool, error) {
+			if googleAccounts != nil {
+				if reply, pasted, err := googleAccounts.Pasted(ctx, m.Text); pasted || err != nil {
+					return reply, pasted, err
+				}
+			}
 			return runner.Handle(ctx, m.ID, m.Text)
 		},
 		Replay: func(ctx context.Context, m channel.IncomingMessage) (string, bool, error) {
@@ -412,11 +439,19 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	routes := map[string]http.Handler{}
+	if googleAccounts != nil {
+		routes[google.CallbackPath] = googleAccounts.Handler(logger, func(ctx context.Context, key, text string) error {
+			_, err := ch.Send(ctx, channel.OutgoingMessage{IdempotencyKey: key, Text: text}, channel.SendOptions{TTL: 10 * time.Minute})
+			return err
+		})
+	}
 	handler := httpapi.NewHandler(httpapi.Options{
 		Logger:  logger,
 		Service: "core",
 		Version: version,
 		Checks:  map[string]httpapi.Checker{"db": db, "channel": ch, "events": consumer},
+		Routes:  routes,
 	})
 	logger.Info("core started",
 		"addr", ln.Addr().String(),
@@ -556,6 +591,40 @@ func alertsStatus(alerter *alerts.Alerter, sw *alerts.Switch) func(context.Conte
 }
 
 // ownMessageID finds the row of a message DJ sent by its WhatsApp id.
+// googleScopes is what a Google login asks for: who the account is, and what the Google tools
+// built so far need. It grows with them.
+var googleScopes = []string{"openid", "email"}
+
+// googleStatus reads the connected Google accounts for /status; nil when Google is not set up.
+func googleStatus(accounts *google.Accounts) func(context.Context) ([]string, []string, error) {
+	if accounts == nil {
+		return nil
+	}
+	return func(ctx context.Context) (connected, broken []string, err error) {
+		all, err := accounts.List(ctx)
+		for _, acc := range all {
+			if acc.Broken {
+				broken = append(broken, acc.Email)
+			} else {
+				connected = append(connected, acc.Email)
+			}
+		}
+		return connected, broken, err
+	}
+}
+
+// ownJID reads DJ's own WhatsApp address, or "" before WhatsApp is linked.
+func ownJID(db *store.DB) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		var jid string
+		err := db.QueryRow(ctx, "SELECT coalesce(own_jid, '') FROM connection_state").Scan(&jid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil
+		}
+		return jid, err
+	}
+}
+
 func ownMessageID(db *store.DB) func(context.Context, string) (int64, error) {
 	return func(ctx context.Context, waID string) (int64, error) {
 		var id int64
