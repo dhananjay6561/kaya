@@ -442,13 +442,17 @@ func (c *ChatLearner) read(ctx context.Context, self int64) (reading, bool, erro
 	return rd, true, err
 }
 
-// beforeSQL pairs each of DJ's messages ($1) with the readable message just before it in its chat,
-// when someone else sent that one within six hours of his.
+// beforeSQL pairs each of DJ's messages ($1) with the one it answers: the message he quoted, or
+// else the last message before it in its chat, of any kind, within six hours. Only one someone
+// else sent and that can be read counts; with any other, his message is shown with no context.
 const beforeSQL = `SELECT o.id, p.id FROM messages o
-CROSS JOIN LATERAL (SELECT m.id, m.from_me, m.sent_at FROM messages m
-                    WHERE m.chat_id = o.chat_id AND (m.sent_at, m.id) < (o.sent_at, o.id) AND ` + "(" + `%s` + ")" + `
+CROSS JOIN LATERAL (SELECT m.id, m.from_me, m.kind, m.body, m.deleted_at FROM messages m
+                    WHERE m.chat_id = o.chat_id AND m.deleted_at IS NULL AND (
+                          o.reply_to_wa_id IS NOT NULL AND m.wa_id = o.reply_to_wa_id
+                          OR o.reply_to_wa_id IS NULL AND (m.sent_at, m.id) < (o.sent_at, o.id)
+                             AND m.sent_at > o.sent_at - interval '6 hours')
                     ORDER BY m.sent_at DESC, m.id DESC LIMIT 1) p
-WHERE o.id = ANY($1) AND NOT p.from_me AND p.sent_at > o.sent_at - interval '6 hours'`
+WHERE o.id = ANY($1) AND NOT p.from_me AND `
 
 // before is, for each of DJ's messages that answers someone, the message they sent just before it,
 // so the model can tell what his message means; it is context, never a source of facts.
@@ -459,7 +463,7 @@ func (c *ChatLearner) before(ctx context.Context, lines []search.ChatLine) (map[
 	}
 	var own, prev []int64
 	err := c.o.DB.QueryRow(ctx, "SELECT coalesce(array_agg(x.o), '{}'), coalesce(array_agg(x.p), '{}') FROM ("+
-		strings.Replace(beforeSQL, "%s", readable, 1)+") x(o, p)", ids).Scan(&own, &prev)
+		beforeSQL+"("+search.Readable("p")+")) x(o, p)", ids).Scan(&own, &prev)
 	if err != nil || len(prev) == 0 {
 		return nil, err
 	}
