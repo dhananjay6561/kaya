@@ -484,8 +484,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   of a mail can pass for a line of the question. Links in it must be his own, and in a message
   that read other people's text it may hold no address and no number that he did not type
   (`carried`), so a code or an amount read in one mail cannot ride out in an answer to another.
-  Because answering reads a mail, `gmail_send` is marked `Untrusted` too: the run counts as
-  private from then on, and what was proposed is not repeated to the model. The reader of DJ's
+  Because answering reads a mail, `gmail_send` is marked `Untrusted` too and records the
+  reading itself (`agent.NotePrivate`): the run counts as private from then on, and what was
+  proposed is not repeated to the model. The reader of DJ's
   yes or no is told only the first line of any question (`actions.asked`), which code writes,
   never a subject or a name a stranger chose. The message is built by code, one plain ASCII
   recipient, every header from checked parts (`Outgoing.raw`), so no line break or encoded word
