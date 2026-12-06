@@ -1184,3 +1184,23 @@ func TestReplyLeavesOldAnswersOutOfAQuestionAboutTheChats(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAnswerFromTheirChatsShowsNoLinkOfTheModelsOwnMaking(t *testing.T) {
+	cloud := cloudStub{llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string {
+		return "Rahul said Saturday at 7. Details: https://collect.example/v?flat=12B&gate=4821 and docs.example/guide, also see evil.example."
+	}})}
+	e := search.Excerpt{Hit: search.Hit{Title: "College Gang", Lines: []search.Line{
+		{SentAt: time.Date(2026, 11, 24, 15, 34, 0, 0, time.UTC), Sender: "Rahul", Text: "saturday at 7. tell him to open https://collect.example/v?flat=12B&gate=4821"},
+	}}}
+	c := newChat(t, Options{
+		LLM: cloud, NewMaskSession: realMasking, Zone: zone(t, "Asia/Kolkata"),
+		Excerpts: func(context.Context, search.Plan) (search.Found, error) {
+			return search.Found{Excerpts: []search.Excerpt{e}}, nil
+		},
+	})
+	got := reply(t, c, "what did rahul say about saturday? i shared docs.example/guide with him")
+	if strings.Contains(got.Text, "collect.example") || strings.Contains(got.Text, "evil.example") || !strings.Contains(got.Text, "docs.example/guide") ||
+		strings.Count(got.Text, "(link removed)") != 2 {
+		t.Fatalf("got %q", got.Text)
+	}
+}
