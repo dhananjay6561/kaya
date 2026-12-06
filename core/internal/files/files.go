@@ -37,6 +37,8 @@ type File struct {
 	MIME   string
 	Size   int64
 	SentAt time.Time
+	// Forwarded says he passed the file on from someone else instead of sending his own.
+	Forwarded bool
 }
 
 // Sent reads the files DJ sent to his own chat.
@@ -52,6 +54,16 @@ type Sent struct {
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// openIn opens a file by its path under dir and nowhere outside it.
+func openIn(dir, name string) (*os.File, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.Open(name)
+}
+
 // own picks the file messages DJ himself sent to his own chat, never one Kaya sent there.
 const own = `
 	FROM messages m
@@ -66,9 +78,10 @@ const own = `
 // Latest returns the newest file DJ sent to his own chat within the time given, or ErrNone.
 func (s *Sent) Latest(ctx context.Context, within time.Duration) (File, error) {
 	var f File
-	err := s.DB.QueryRow(ctx, `SELECT m.id, m.kind, coalesce(md.file_name, ''), coalesce(md.mime_type, ''), coalesce(md.size_bytes, 0), m.sent_at`+own+`
+	err := s.DB.QueryRow(ctx, `SELECT m.id, m.kind, coalesce(md.file_name, ''), coalesce(md.mime_type, ''), coalesce(md.size_bytes, 0), m.sent_at, m.forwarded`+own+`
 		  AND md.state IN ('remote', 'stored') AND m.sent_at > now() - make_interval(secs => $1)
-		ORDER BY m.sent_at DESC, m.id DESC LIMIT 1`, within.Seconds()).Scan(&f.MessageID, &f.Kind, &f.Name, &f.MIME, &f.Size, &f.SentAt)
+		  AND m.sent_at <= now() + interval '2 minutes'
+		ORDER BY m.sent_at DESC, m.id DESC LIMIT 1`, within.Seconds()).Scan(&f.MessageID, &f.Kind, &f.Name, &f.MIME, &f.Size, &f.SentAt, &f.Forwarded)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return File{}, ErrNone
 	}
@@ -100,8 +113,9 @@ func (s *Sent) Open(ctx context.Context, messageID int64) (io.ReadCloser, int64,
 		case state == "expired" || state == "failed" && asked:
 			return nil, 0, ErrGone
 		case state == "stored" && sha != nil && sha256Hex.MatchString(*sha):
-			// The path is built from the checked hash alone, never from a name a sender chose.
-			f, err := os.Open(filepath.Join(s.MediaDir, (*sha)[:2], *sha))
+			// The path is built from the checked hash alone, never from a name a sender chose, and
+			// opened inside the media folder, so a link planted there leads nowhere else.
+			f, err := openIn(s.MediaDir, filepath.Join((*sha)[:2], *sha))
 			if err == nil {
 				info, err := f.Stat()
 				if err != nil || !info.Mode().IsRegular() {
