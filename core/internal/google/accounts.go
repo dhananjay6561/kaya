@@ -1,0 +1,303 @@
+package google
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/dhananjay6561/kaya/kit/store"
+)
+
+// Account is a Google account DJ connected.
+type Account struct {
+	Email       string
+	Scopes      []string
+	ConnectedAt time.Time
+	// Broken says Google refused the account's token: it must be connected again.
+	Broken bool
+}
+
+// Errors the accounts report.
+var (
+	// ErrUnknownLink is a link that was never made, was used already, or expired.
+	ErrUnknownLink = errors.New("this link was used already or has expired")
+	// ErrNotConnected is an account that is not connected.
+	ErrNotConnected = errors.New("this google account is not connected")
+	// ErrBroken is an account whose token Google refuses; it must be connected again.
+	ErrBroken = errors.New("this google account must be connected again")
+	// ErrNoRefresh is Google giving no refresh token, so the connection would last an hour.
+	ErrNoRefresh = errors.New("google gave no lasting access")
+	// errGoogle marks a failure talking to Google while finishing a link, as against one of the
+	// database.
+	errGoogle = errors.New("google could not finish the link")
+)
+
+// Options configure Accounts.
+type Options struct {
+	DB     *store.DB
+	OAuth  OAuth
+	Sealer *Sealer
+	// Scopes are what a link asks for: who the account is, and what the Google tools in use need.
+	Scopes []string
+	// LinkTTL is how long a link works; zero means 10 minutes.
+	LinkTTL time.Duration
+	// Now reads the clock; nil means time.Now.
+	Now func() time.Time
+}
+
+// Accounts keeps DJ's connected Google accounts and hands out access tokens for them.
+type Accounts struct {
+	o Options
+
+	mu     sync.Mutex
+	access map[string]Tokens
+}
+
+// early is how long before an access token expires it is replaced.
+const early = time.Minute
+
+// New checks the options and returns Accounts.
+func New(o Options) (*Accounts, error) {
+	switch {
+	case o.DB == nil || o.Sealer == nil:
+		return nil, errors.New("google accounts need a database and a token key")
+	case o.OAuth.ClientID == "" || o.OAuth.ClientSecret == "" || o.OAuth.RedirectURL == "":
+		return nil, errors.New("google accounts need the OAuth client's id, secret and redirect address")
+	case len(o.Scopes) == 0:
+		return nil, errors.New("google accounts need scopes to ask for")
+	}
+	if o.LinkTTL == 0 {
+		o.LinkTTL = 10 * time.Minute
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Accounts{o: o, access: map[string]Tokens{}}, nil
+}
+
+// LinkTTL is how long a link from Begin works.
+func (a *Accounts) LinkTTL() time.Duration { return a.o.LinkTTL }
+
+// Begin makes a link for DJ to open: Google asks him which account to connect and what to allow,
+// then sends his browser to the callback. Links that expired or were used are cleared first.
+func (a *Accounts) Begin(ctx context.Context) (string, error) {
+	state, verifier := rand.Text()+rand.Text(), rand.Text()+rand.Text()
+	err := a.o.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM google_links WHERE expires_at < now() OR used_at IS NOT NULL"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO google_links (state, verifier, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))",
+			state, verifier, a.o.LinkTTL.Seconds())
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return a.o.OAuth.AuthURL(state, verifier, a.o.Scopes), nil
+}
+
+// Finish completes a link with the code Google sent: the link is spent, the code is traded for
+// tokens, and the account Google names is kept with its refresh token sealed. Connecting an
+// account again replaces what was kept for it.
+func (a *Accounts) Finish(ctx context.Context, state, code string) (Account, error) {
+	if state == "" || code == "" {
+		return Account{}, ErrUnknownLink
+	}
+	var verifier string
+	err := a.o.DB.QueryRow(ctx, `UPDATE google_links SET used_at = now()
+		WHERE state = $1 AND used_at IS NULL AND expires_at > now() RETURNING verifier`, state).Scan(&verifier)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, ErrUnknownLink
+	}
+	if err != nil {
+		return Account{}, err
+	}
+	tokens, err := a.o.OAuth.Exchange(ctx, code, verifier)
+	if err != nil {
+		return Account{}, fmt.Errorf("%w: %w", errGoogle, err)
+	}
+	if tokens.Refresh == "" {
+		return Account{}, ErrNoRefresh
+	}
+	email, err := a.o.OAuth.Email(ctx, tokens.Access)
+	if err != nil {
+		return Account{}, fmt.Errorf("%w: %w", errGoogle, err)
+	}
+	sealed, err := a.o.Sealer.Seal(tokens.Refresh, email)
+	if err != nil {
+		return Account{}, err
+	}
+	scopes := tokens.Scopes
+	if len(scopes) == 0 {
+		scopes = a.o.Scopes
+	}
+	acc := Account{Email: email, Scopes: scopes}
+	err = a.o.DB.QueryRow(ctx, `INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ($1, $2, $3)
+		ON CONFLICT (email) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, scopes = EXCLUDED.scopes,
+			updated_at = now(), connected_at = now(), broken_at = NULL
+		RETURNING connected_at`, email, sealed, scopes).Scan(&acc.ConnectedAt)
+	if err != nil {
+		return Account{}, err
+	}
+	a.mu.Lock()
+	a.access[email] = tokens
+	a.mu.Unlock()
+	return acc, nil
+}
+
+// List returns the connected accounts, oldest first.
+func (a *Accounts) List(ctx context.Context) ([]Account, error) {
+	var out []Account
+	err := a.o.DB.InTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "SELECT email, scopes, connected_at, broken_at IS NOT NULL FROM google_accounts ORDER BY connected_at, id")
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Account, error) {
+			var acc Account
+			err := row.Scan(&acc.Email, &acc.Scopes, &acc.ConnectedAt, &acc.Broken)
+			return acc, err
+		})
+		return err
+	})
+	return out, err
+}
+
+// Token returns an access token for an account, a fresh one when the last is about to expire.
+// When Google refuses the account's refresh token it is marked broken and ErrBroken is returned.
+func (a *Accounts) Token(ctx context.Context, email string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t, ok := a.access[email]; ok && a.o.Now().Before(t.Expires.Add(-early)) {
+		return t.Access, nil
+	}
+	var sealed []byte
+	var broken bool
+	err := a.o.DB.QueryRow(ctx, "SELECT refresh_token, broken_at IS NOT NULL FROM google_accounts WHERE email = $1", email).Scan(&sealed, &broken)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		delete(a.access, email)
+		return "", ErrNotConnected
+	case err != nil:
+		return "", err
+	case broken:
+		return "", ErrBroken
+	}
+	refresh, err := a.o.Sealer.Open(sealed, email)
+	if err != nil {
+		return "", err
+	}
+	tokens, err := a.o.OAuth.Refresh(ctx, refresh)
+	if errors.Is(err, ErrRevoked) {
+		delete(a.access, email)
+		if _, err := a.o.DB.Exec(ctx, "UPDATE google_accounts SET broken_at = now(), updated_at = now() WHERE email = $1", email); err != nil {
+			return "", err
+		}
+		return "", ErrBroken
+	}
+	if err != nil {
+		return "", err
+	}
+	if tokens.Refresh != "" && tokens.Refresh != refresh {
+		resealed, err := a.o.Sealer.Seal(tokens.Refresh, email)
+		if err != nil {
+			return "", err
+		}
+		if _, err := a.o.DB.Exec(ctx, "UPDATE google_accounts SET refresh_token = $2, updated_at = now() WHERE email = $1", email, resealed); err != nil {
+			return "", err
+		}
+	}
+	a.access[email] = tokens
+	return tokens.Access, nil
+}
+
+// Disconnect forgets an account and takes Kaya's access away at Google. It reports whether Google
+// confirmed that; when it could not be reached the account is forgotten here all the same, and DJ
+// can remove the access in his Google account himself.
+func (a *Accounts) Disconnect(ctx context.Context, email string) (Account, bool, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	acc := Account{Email: email}
+	var sealed []byte
+	err := a.o.DB.QueryRow(ctx, "DELETE FROM google_accounts WHERE email = $1 RETURNING refresh_token, scopes, connected_at", email).
+		Scan(&sealed, &acc.Scopes, &acc.ConnectedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, false, ErrNotConnected
+	}
+	if err != nil {
+		return Account{}, false, err
+	}
+	delete(a.access, email)
+	refresh, err := a.o.Sealer.Open(sealed, email)
+	if err != nil {
+		return acc, false, nil
+	}
+	return acc, a.o.OAuth.Revoke(ctx, refresh) == nil, nil
+}
+
+// Find picks the connected account DJ means: the one named, or the only one when none is named.
+// It reports false when that does not settle on one.
+func Find(all []Account, name string) (Account, bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		if len(all) == 1 {
+			return all[0], true
+		}
+		return Account{}, false
+	}
+	i := slices.IndexFunc(all, func(acc Account) bool { return acc.Email == name })
+	if i < 0 {
+		return Account{}, false
+	}
+	return all[i], true
+}
+
+// Pasted completes a link from the callback address DJ pasted into his chat, for when he opened
+// the link on another device and its last page could not load. It reports false for any other
+// text, and never passes what he pasted on.
+func (a *Accounts) Pasted(ctx context.Context, text string) (string, bool, error) {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, a.o.OAuth.RedirectURL) || strings.ContainsAny(text, " \n\t") {
+		return "", false, nil
+	}
+	u, err := url.Parse(text)
+	if err != nil || !u.Query().Has("state") {
+		return "", false, nil
+	}
+	reply, err := a.Callback(ctx, u.Query())
+	return reply, true, err
+}
+
+// Callback finishes a link from what Google sent back and says how it went, in words for DJ. Only
+// a database failure is returned as an error.
+func (a *Accounts) Callback(ctx context.Context, q url.Values) (string, error) {
+	if q.Get("error") != "" {
+		return "Not connected: access was not allowed on Google's screen. Ask me again whenever you want to connect.", nil
+	}
+	acc, err := a.Finish(ctx, q.Get("state"), q.Get("code"))
+	var failed *Error
+	switch {
+	case err == nil:
+		return "Google connected: " + acc.Email, nil
+	case errors.Is(err, ErrUnknownLink):
+		return "That link was used already or has expired. Ask me for a new one.", nil
+	case errors.Is(err, ErrNoRefresh):
+		return "Google gave no lasting access, so nothing was connected. Ask me for a new link and try again.", nil
+	case errors.As(err, &failed):
+		return fmt.Sprintf("Google refused to finish connecting (%s). Ask me for a new link and try again.", failed.Code), nil
+	case errors.Is(err, errGoogle) && ctx.Err() == nil:
+		return "I could not reach Google to finish connecting. Ask me for a new link and try again.", nil
+	default:
+		return "", err
+	}
+}
