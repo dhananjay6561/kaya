@@ -358,6 +358,23 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   before the learned ones ("Lately, from their own messages up to Sun 6 Dec 14:00: ..."), inside the
   facts' share of the budget, and on top of `/facts`. If the note cannot be read, answers and
   `/facts` go on without it.
+- **Keeping planted text from acting (decision 125).** Text other people wrote reaches the model
+  in three ways: excerpts of DJ's chats, the results of untrusted tools (tasks, calendar events),
+  and web pages. On top of the data fence and grounded arguments, the agent loop keeps it from
+  reaching outside or acting later. A run counts as holding private text from the start when the
+  request carries chat excerpts (`agent.Options.Private`), and from the next round after a tool
+  that is `Untrusted` and not `Public` returned. From then on a tool marked `Outbound` (web
+  search, reading a page, sending a Google login link) is not run for the rest of that message,
+  and `set_reminder` refuses `ask: true`, since such a reminder runs later with nobody watching on
+  words kept now. Links compare exactly (`linkKey`: scheme, a leading `www.`, the host's case, a
+  fragment and a trailing slash aside), so no changed letter or added word passes for a link DJ
+  wrote or a tool returned; `LinksIn` applies the same rule to every link inside a reminder's
+  text; and `read_page` refuses a link whose query or fragment carries a private detail.
+  Unattended runs have no outward tools and cannot start a Google login. The yes/no judge reads
+  the action between `<action>` tags as data. Both services answer HTTP only under their own
+  loopback host names (`httpapi.Options.Hosts`), so a web page that points a name of its own at
+  this machine gets a 404 from every route. Calls to Google follow no redirect, and a login asks
+  for the scopes of the tools built so far and nothing an account allowed before.
 - **Google accounts (decision 123).** Google is off until `GOOGLE_CLIENT_ID`,
   `GOOGLE_CLIENT_SECRET` and `GOOGLE_TOKEN_KEY` are set: the OAuth client is DJ's own, of type
   "Desktop app", in his own Google Cloud project (docs/GOOGLE.md). No account is configured
