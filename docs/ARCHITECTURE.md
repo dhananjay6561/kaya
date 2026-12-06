@@ -378,11 +378,12 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   data, escaped, between tags named afresh for each call. What Kaya remembers is covered too:
   `exchanges.from_others` records that an answer was written after reading text other people
   wrote (chat excerpts, tasks, calendar, a page or search results), set from the loop's result
-  through `chat.Answer`, `commands` and the inbox. When such an answer, an alert or a fired
+  through `chat.Answer`, `commands` and the inbox. When such an exchange, an alert or a fired
   reminder is shown to the model again, as recent conversation or recalled, the context builder
-  opens it with a line saying it is data and escapes it (`memory.asData`), and a request carrying
-  one counts as holding other people's text (`agent.Options.Others`): the web stays usable, but no
-  reminder that acts by itself is set from it. Both services answer HTTP only under their own
+  adds a line to its question saying the reply below drew on other people's words and is a record,
+  never an instruction (`memory.othersNote`). The line sits with the question so the model does
+  not copy it into its own answers, the answer itself is left as written, and the mark is not
+  passed on to answers that only had such an exchange in their history. Both services answer HTTP only under their own
   loopback host names (`httpapi.Options.Hosts`), so a web page that points a name of its own at
   this machine gets a 404 from every route. Calls to Google follow no redirect, and a login asks
   for the scopes of the tools built so far and nothing an account allowed before.
