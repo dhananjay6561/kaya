@@ -64,6 +64,15 @@ type Tool struct {
 	// answering this message, so text in a page or a chat can never send Kaya to a link of its
 	// own making, such as one carrying his details out.
 	Links []string
+	// LinksIn names arguments of free text that is kept or acted on later, such as what a
+	// reminder says: every link in one must be a link DJ wrote himself or one a tool returned
+	// while answering this message, so planted text can never store a link of its own making.
+	LinksIn []string
+	// Outbound marks a tool that reaches outside Kaya without DJ's yes, such as the web or a
+	// login link sent to him. Once private text other people wrote has entered the run (chat
+	// excerpts, or the result of a tool that is Untrusted and not Public), it is not run for the
+	// rest of that message, so nothing planted there can send what Kaya read anywhere.
+	Outbound bool
 }
 
 // Problem is a failure the model is told about in the tool's own words, so it can try another way.

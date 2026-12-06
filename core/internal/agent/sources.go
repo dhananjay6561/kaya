@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -74,32 +75,76 @@ func CollectSources(ctx context.Context) (context.Context, func() []string) {
 }
 
 // unknownLink is the first Links argument that is neither a link DJ wrote nor one a tool
-// returned in this run; "" when every one is known.
+// returned in this run, or the first link inside a LinksIn argument that is neither; "" when
+// every one is known.
 func unknownLink(ctx context.Context, tool Tool, args any, owner string) string {
 	fields, _ := args.(map[string]any)
-	var known []string
+	known := map[string]bool{}
 	if s, ok := ctx.Value(sourcesKey{}).(*sources); ok {
-		known = s.all()
+		for _, k := range s.all() {
+			known[linkKey(k)] = true
+		}
 	}
-	said := sameLink(owner)
+	for _, l := range linksIn(owner) {
+		known[linkKey(l)] = true
+	}
+	delete(known, "")
 	for _, name := range tool.Links {
 		value, _ := fields[name].(string)
-		link := sameLink(value)
-		if link == "" || (!strings.Contains(said, link) && !slices.ContainsFunc(known, func(k string) bool { return sameLink(k) == link })) {
+		if !known[linkKey(value)] {
 			return value
+		}
+	}
+	for _, name := range tool.LinksIn {
+		value, _ := fields[name].(string)
+		for _, l := range linksIn(value) {
+			if !known[linkKey(l)] {
+				return l
+			}
 		}
 	}
 	return ""
 }
 
-// sameLink is a link written the way two copies of it compare: lower case, with no scheme, no
-// "www.", no fragment and no trailing slash. Applied to a whole message, it lets a link the
-// model wrote be found in what DJ typed, with or without https://.
-func sameLink(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	if i := strings.Index(s, "#"); i >= 0 && !strings.Contains(s, " ") {
+// linkRe finds what could be a link in free text: an address with a scheme or "www.", or a host
+// name with a dot and a top-level name of letters, with whatever path follows.
+var linkRe = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s<>"']+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#:][^\s<>"']*)?`)
+
+// linksIn is the links written in text, with the punctuation a sentence puts after one cut off.
+func linksIn(text string) []string {
+	found := linkRe.FindAllString(text, -1)
+	for i, l := range found {
+		found[i] = strings.TrimRight(l, ".,;:!?)]}")
+	}
+	return found
+}
+
+// linkKey is a link written the way two copies of it compare: no scheme, no "www." in front of
+// the host, the host in lower case, no fragment and no trailing slash. The path and the query are
+// kept exactly as written, case included, so no changed letter or added word can carry anything
+// out in a link that still passes for a known one. It is "" for what is no link.
+func linkKey(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \t\n") {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	for _, scheme := range []string{"https://", "http://"} {
+		if strings.HasPrefix(lower, scheme) {
+			s = s[len(scheme):]
+			break
+		}
+	}
+	if i := strings.IndexByte(s, '#'); i >= 0 {
 		s = s[:i]
 	}
-	s = strings.NewReplacer("https://", "", "http://", "", "www.", "").Replace(s)
-	return strings.TrimRight(s, "/")
+	host, rest := s, ""
+	if i := strings.IndexAny(s, "/?"); i >= 0 {
+		host, rest = s[:i], s[i:]
+	}
+	host = strings.TrimPrefix(strings.ToLower(host), "www.")
+	if host == "" || !strings.Contains(host, ".") {
+		return ""
+	}
+	return host + strings.TrimRight(rest, "/")
 }
