@@ -133,6 +133,16 @@ contact, and it works with everything your WhatsApp account can see, plus the we
   else's message an answer quotes, and never from a question you asked ("did I wish her in March?"
   is not a fact). Codes, card, account and ID numbers are never kept.
   `/remember` adds one yourself, `/facts` lists them with numbers, `/forget 12` drops one.
+- **Learns you from your own chats.** You don't have to tell Kaya about yourself. About once an
+  hour (sooner after a burst), the heavy model reads what you typed or said in voice notes in all
+  your chats since last time, only your side, never forwards, never what Kaya sent for you, never
+  one-word replies. It keeps lasting facts the same way as above (your job, where you moved, that
+  you went veg) and rewrites a short note on what is going on with you lately: "fever on Sunday
+  6 December, backend interview on Monday 7 December". The note goes first in every answer's
+  context for 36 hours, so "kal ke liye tips do" gets interview tips instead of "kal kya plan hai?",
+  and `/facts` shows it on top. Jokes, quotes, messages written for someone else, other people's
+  lives, codes, numbers and addresses are never kept. It reads back over the last 7 days on its
+  first start and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (50,000 by default; 0 turns it off).
 - **Tags and tasks from your chats.** Every new message in your other chats is read once, a few
   minutes after it arrives, a chat at a time in batches, and tagged: important (a question to you,
   something urgent, money, family, a deadline), ignore (promotions, forwards, chatter that is not
@@ -494,6 +504,7 @@ erDiagram
     chunks ||--|{ message_chunks : "holds"
     messages ||..o{ facts : "was said in, no FK"
     exchanges ||..o| fact_learning : "read up to"
+    messages ||..o| chat_learning : "read up to, no FK"
     messages ||..o| message_tags : "is tagged in, no FK"
     messages ||..o{ tasks : "gave, no FK"
     messages ||..o| alerts : "needs DJ, no FK"
@@ -546,6 +557,15 @@ erDiagram
     fact_learning {
         smallint id PK "always one row"
         bigint exchange_id "last exchange learned from"
+        timestamptz updated_at
+    }
+    chat_learning {
+        smallint id PK "always one row"
+        bigint message_id "last of DJ's messages read"
+        date usage_day "in DJ's time zone"
+        int usage_tokens "spent that day"
+        text lately "what is going on with him lately"
+        timestamptz lately_through "newest message the note read"
         timestamptz updated_at
     }
     message_tags {
@@ -658,7 +678,9 @@ chat; finished rows are deleted after 30 days. `exchanges` is the conversation m
 question and answer, kept for good; a long answer Kaya sent as a few messages is one row, its first
 message in `answer_wa_id` and the rest, in order, in `answer_part_wa_ids`. `facts` is what Kaya knows about DJ, told with `/remember` or
 learned from his exchanges; `fact_learning` is how far the learner has read them, moved in the same
-transaction as the facts each exchange gave. `message_tags` has a row for every new message tagging
+transaction as the facts each exchange gave. `chat_learning` is how far learning from DJ's own
+messages in all his chats has read, what it spent today, and the note on what is going on with him
+lately, moved in the same transaction as the facts and note each batch gave. `message_tags` has a row for every new message tagging
 has read, `tasks` the tasks and reminders it found, and `tagging` where it started and what it spent
 today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a reminder coming up;
 `alerting` is the `/alerts` switch. `pending_actions` holds what Kaya would do outside your own chat
@@ -921,7 +943,8 @@ TEST_DATABASE_URL=postgres://kaya:kaya@localhost:5432/kaya make test
 - **Live tests.** A few tests ask the real Groq (and, for web search, a real SearXNG) and check
   behaviour no fake can: tools are called when they should be, answers carry the right links and
   times, long answers split into short messages in sensible places, planted messages change
-  nothing, and no phone number reaches a search engine. They run
+  nothing, no phone number reaches a search engine, and learning from your chats keeps the right
+  facts and a dated note while skipping jokes, codes and other people's lives. They run
   only with the `live` build tag and a key, and wait between questions to stay inside Groq's free
   limits:
 
