@@ -575,6 +575,8 @@ BEGIN
   PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES (900103, '3EB0A', '{3EB0B,3EB0C,3EB0D}')$q$, '23514');
   PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES (900104, '3EB0A', ARRAY[NULL]::text[])$q$, '23514');
   PERFORM pg_temp.expect_error($q$INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids) VALUES (900105, '3EB0A', NULL)$q$, '23502');
+  PERFORM 1 FROM exchanges WHERE question_message_id = 900102 AND NOT from_others;
+  ASSERT FOUND, 'a new exchange counts as not drawn from other people''s text unless core says so';
   PERFORM 1 FROM fact_learning WHERE exchange_id = 0;
   ASSERT FOUND, 'learning starts before the first exchange';
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning DEFAULT VALUES', '23505');
