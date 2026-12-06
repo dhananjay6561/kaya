@@ -317,17 +317,21 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   forwarded, never a message Kaya sent for him (by its send request, or the confirmed action that
   carried its text) or one of her answers, and in his own chat only his questions to Kaya, no
   commands, notices or alerts; only messages at least 10 minutes old (so a voice note has its
-  transcript) and sent in the last 7 days, which is also how far it reads back on its first start.
+  transcript) and sent in the last day, which is also how far it reads back on its first start.
   A batch ends before the first of his own messages that may still become readable (a voice note
   with no transcript yet, or a message in his own chat that is no command, send or answer and has
   no exchange yet, because it is answered first), so the cursor never moves past one; after an
   hour such a message is passed over.
-  A batch is due when 40 messages wait or one has waited an hour. Messages of fewer than two words
-  are moved past without being read; the rest, as many as fit 2,000 tokens, go to the heavy model
+  A batch is due when 100 messages wait or one has waited two hours. Messages of fewer than three
+  words are moved past without being read; the rest, as many as fit 2,000 tokens, go to the heavy model
   (strict JSON, medium effort, at most 1,536 answer tokens) with the kept facts that fit 1,200 tokens, the note so far and when
   its newest message was sent, each message numbered, dated and marked with where it went ("to
-  Rahul", "in the group ...", "to you" for his own chat), each chat's lines readied and masked as
-  search readies chunks with one mask session per batch. The model returns facts (as the exchange
+  Rahul", "in the group ...", "to you" for his own chat) and, when someone else sent the readable
+  message just before his in that chat within six hours, "replying to Name "..."" ahead of what he
+  wrote (cut at 200 characters; the prompt calls it context only, never a source or instructions),
+  each chat's lines, the other side's included, readied and masked as search readies chunks with one
+  mask session per batch. The rules ask for nothing guessed, nothing from a what-if, a joke or a
+  line that needs a conversation it cannot see: a wrong fact is worse than a missing one. The model returns facts (as the exchange
   learner's, plus the number of the message each came from), facts to drop, and the note rewritten:
   one to three sentences on how he is, what he is busy with and plans with their weekday and date,
   never what the facts already say. Facts go through the same checks and the same writing code as
@@ -338,7 +342,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   locks and checks the cursor. A refused batch is halved until one message is left, then passed
   over; a garbled answer passes the batch over without touching the note; from the third refusal in
   a row it stops moving past anything and waits 10 minutes until a call works again, and refused
-  calls count against the allowance by their input. It spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (50,000 by default, 0 turns
+  calls count against the allowance by their input. It spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (80,000 by default, 0 turns
   it off) a day in DJ's time zone and about 2,000 a minute, well under the heavy model's 8,000,
   which DJ's questions share, and waits while paused. The note is shown for 36 hours after its
   newest message: it goes among the facts in every answer's context after the ones DJ told and
