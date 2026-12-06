@@ -245,9 +245,9 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		drive := &google.Drive{Tokens: googleAccounts}
 		sent := &files.Sent{DB: db, MediaDir: cfg.MediaDir}
 		toolset = append(toolset, tools.DriveUpload(sent, googleAccounts, ownJID(db), zone), tools.DriveFiles(drive, googleAccounts, zone),
-			tools.DriveShare(drive, googleAccounts, ownJID(db)))
-		runner.Executors[tools.DriveUploadKind] = tools.DriveUploadExecutor(drive, sent)
-		runner.Executors[tools.DriveShareKind] = tools.DriveShareExecutor(drive)
+			tools.DriveShare(drive, googleAccounts, ownJID(db), zone))
+		runner.Executors[tools.DriveUploadKind] = tools.DriveUploadExecutor(drive, sent, tell)
+		runner.Executors[tools.DriveShareKind] = tools.DriveShareExecutor(drive, tell)
 	}
 	if cfg.SendsPerHour > 0 {
 		toolset = append(toolset, tools.SendMessage(searcher, db))
