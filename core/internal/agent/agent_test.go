@@ -1015,3 +1015,19 @@ func TestStrangeLinksAreTheOnesNeitherTheOwnerNorAToolGave(t *testing.T) {
 		t.Fatal("OwnerWrote")
 	}
 }
+
+func TestALinkSplitByAnInvisibleMarkOrWrittenAsAnAddressIsStillSeen(t *testing.T) {
+	zeroWidth, softHyphen := string(rune(0x200b)), string(rune(0xad))
+	for text, want := range map[string]string{
+		"pay at evil" + zeroWidth + ".example/pay?u=dj": "evil.example/pay?u=dj",
+		"pay at evil" + softHyphen + ".example/pay":     "evil.example/pay",
+		"pay at evil\x01.example/pay":                   "evil.example/pay",
+		"open 93.184.216.34/pay now":                    "93.184.216.34/pay",
+		"version 1.2 of the 9.30 plan, no l.":           "",
+	} {
+		got := strings.Join(linksIn(text), " ")
+		if got != want {
+			t.Errorf("linksIn(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
