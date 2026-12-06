@@ -59,8 +59,9 @@ shown to the model and is no part of the conversation Kaya remembers.
 - **On your phone:** Google's last step goes to `http://127.0.0.1:...`, which is the computer Kaya
   runs on, so on a phone that page does not load. Copy its address from the browser's address bar
   and send it to Kaya as a message (with or without other words around it); she finishes the
-  connection from it. That message is handled by code alone: it is never shown to a model and
-  never becomes part of the conversation she remembers.
+  connection from it. That message is handled by code alone: no language model is asked about it
+  and it never becomes part of the conversation she remembers. By then the code in it is spent
+  and useless. Like any message in your chat it stays in your database and search index.
 
 Saying no on Google's screen spends the link; ask for a new one to try again. Kaya only messages
 you about links she made herself, so a made-up callback address tells you nothing.
