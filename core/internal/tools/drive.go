@@ -30,7 +30,9 @@ const (
 	sentWithin = 30 * time.Minute
 	// maxDriveFiles is the most files one listing shows.
 	maxDriveFiles = 10
-	maxFileName   = 100
+	// twinsAmong is how many of the newest files are looked through for one of the same name.
+	twinsAmong  = 100
+	maxFileName = 100
 )
 
 // SentFiles finds and reads the files DJ sent to his own chat.
@@ -53,25 +55,43 @@ var extensions = map[string]string{
 }
 
 // nameMarks are what a name may not keep: the marks of a path or a link, of WhatsApp formatting,
-// and the quotes the name is shown between.
-var nameMarks = strings.NewReplacer("/", "_", "\\", "_", ":", "_", "?", "_", "#", "_", "&", "_", "=", "_", "%", "_",
-	"*", "", "~", "", "`", "", "\"", "'", "\u201c", "'", "\u201d", "'")
+// and what would split a line of a list into columns.
+var nameMarks = strings.NewReplacer("/", "_", "\\", "_", ":", "_", "?", "_", "#", "_", "&", "_", "=", "_", "%", "_", "|", "_",
+	"*", "", "~", "", "`", "")
+
+// quoteLike are marks that read as a quote though Unicode does not class them as one.
+const quoteLike = "\"\uff02\u2033\u2036\u201e\u201a\u02ba\u02ee\u275d\u275e\u301d\u301e\u301f\u3003\u05f4\uff40\u02cb\u00b4"
+
+func joiner(r rune) bool { return r == 0x200c || r == 0x200d }
 
 // cleanName is a file's name as it is shown and stored: on one line, without marks that hide,
-// format or make a path or a link, with at most two marks stacked on a letter, and cut in the
-// middle when long, so its ending stays in sight. "" when nothing of it would show.
+// format or make a path or a link, every mark that reads as a quote turned into a plain
+// apostrophe (the name is shown between quotes), at most two marks stacked on a letter, and cut
+// in the middle when long, so its ending stays in sight. "" when nothing of it would show.
 func cleanName(name string) string {
-	stacked := 0
+	stacked, joined := 0, true
 	name = strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Mn, unicode.Me) {
+		switch {
+		case joiner(r):
+			// A joiner shows as nothing: one may stand between two letters, never at the start,
+			// after another, or as a way to stack more marks on a letter.
+			if joined {
+				return -1
+			}
+			joined = true
+			return r
+		case unicode.In(r, unicode.Mn, unicode.Me):
 			if stacked++; stacked > 2 {
 				return -1
 			}
 			return r
+		case unicode.In(r, unicode.Pi, unicode.Pf) || strings.ContainsRune(quoteLike, r):
+			r = '\''
 		}
-		stacked = 0
+		stacked, joined = 0, false
 		return r
 	}, nameMarks.Replace(plain(name)))
+	name = strings.TrimRightFunc(name, joiner)
 	if !visible(name) {
 		return ""
 	}
@@ -171,7 +191,7 @@ func DriveUpload(sent SentFiles, accounts GoogleLister, ownJID func(ctx context.
 			}
 			return actions.Proposal{
 				Kind: DriveUploadKind, TargetJID: jid, Payload: payload,
-				Summary: "Upload a file to your Google Drive (" + acc.Email + ")\nFile: \"" + p.Name + "\"\n" + f.Kind + ", " + p.MIME + ", " +
+				Summary: "Upload a file to your Google Drive (" + acc.Email + ")\nFile: \"" + p.Name + "\"\n" + f.Kind + ", sent as " + p.MIME + ", " +
 					fileSize(f.Size) + ", sent here at " + f.SentAt.In(zone).Format("15:04") + from + "\nIt stays private: only you can open it.",
 			}, nil
 		},
@@ -191,13 +211,13 @@ func driveFailure(err error, email string) (string, error) {
 }
 
 // linked sends DJ a file's link as a message of its own, so the link is never part of an answer
-// that is remembered and shown to the model again, and says where to look for it.
+// that is remembered and shown to the model again, and says that it did.
 func linked(ctx context.Context, send Teller, key, id string) string {
 	link := google.FileLink(id)
 	if link == "" || send(ctx, key, link) != nil {
 		return "I could not send you its link; you will find the file in your Drive."
 	}
-	return "Its link is in my next message."
+	return "I sent its link as a separate message."
 }
 
 // Teller sends DJ a message of its own, once per key.
@@ -233,9 +253,17 @@ func DriveUploadExecutor(drive DriveStore, sent SentFiles, send Teller) actions.
 		if err != nil {
 			return driveFailure(err, p.Email)
 		}
-		return "Added to your Drive as \"" + p.Name + "\". Only you can open it; ask me to share it if others should. " +
+		return "Added to your Drive as:\n\"" + p.Name + "\"\nOnly you can open it; ask me to share it if others should. " +
 			linked(ctx, send, "drive:"+a.ID, file.ID), nil
 	}
+}
+
+// added is when a Drive file was added, in words.
+func added(at time.Time, zone *time.Location) string {
+	if at.IsZero() {
+		return "at an unknown time"
+	}
+	return at.In(zone).Format("Mon 2 Jan 2006 15:04")
 }
 
 // shownName is a Drive file's name as it is shown.
@@ -284,7 +312,7 @@ func DriveFiles(drive DriveStore, accounts GoogleLister, zone *time.Location) ag
 				if f.Open {
 					open = "open to anyone with the link"
 				}
-				fmt.Fprintf(&b, "- id %s | \"%s\" | added %s | %s | %s\n", f.ID, shownName(f.Name), f.Created.In(zone).Format("Mon 2 Jan 2006 15:04"), fileSize(f.Size), open)
+				fmt.Fprintf(&b, "- id %s | \"%s\" | added %s | %s | %s\n", f.ID, shownName(f.Name), added(f.Created, zone), fileSize(f.Size), open)
 			}
 			if more {
 				b.WriteString("There are older ones too.")
@@ -358,8 +386,8 @@ func DriveShare(drive DriveStore, accounts GoogleLister, ownJID func(ctx context
 				return actions.Proposal{}, err
 			}
 			summary := "Open a Drive file to anyone who has its link (" + acc.Email + ")\nFile: \"" + p.Name + "\"\nadded " +
-				f.Created.In(zone).Format("Mon 2 Jan 2006 15:04") + ", " + fileSize(f.Size)
-			others, _, err := drive.Files(ctx, acc.Email, maxDriveFiles)
+				added(f.Created, zone) + ", " + fileSize(f.Size)
+			others, _, err := drive.Files(ctx, acc.Email, twinsAmong)
 			if err != nil {
 				return actions.Proposal{}, googleFailure(err, acc.Email, "Drive")
 			}
@@ -393,6 +421,6 @@ func DriveShareExecutor(drive DriveStore, send Teller) actions.Executor {
 		if err := drive.Share(ctx, p.Email, p.FileID); err != nil {
 			return driveFailure(err, p.Email)
 		}
-		return "Anyone with the link can now view \"" + p.Name + "\". " + linked(ctx, send, "drive:"+a.ID, p.FileID), nil
+		return "Anyone with the link can now view:\n\"" + p.Name + "\"\n" + linked(ctx, send, "drive:"+a.ID, p.FileID), nil
 	}
 }
