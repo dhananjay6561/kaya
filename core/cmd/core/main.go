@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -452,8 +453,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	routes := map[string]http.Handler{}
+	hosts := httpapi.LocalHosts(cfg.Port)
 	if googleAccounts != nil {
 		routes[google.CallbackPath] = googleAccounts.Handler(logger, tell)
+		if u, err := url.Parse(cfg.Google.RedirectURL); err == nil && u.Host != "" {
+			hosts = append(hosts, strings.ToLower(u.Host))
+		}
 	}
 	handler := httpapi.NewHandler(httpapi.Options{
 		Logger:  logger,
@@ -461,6 +466,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		Version: version,
 		Checks:  map[string]httpapi.Checker{"db": db, "channel": ch, "events": consumer},
 		Routes:  routes,
+		Hosts:   hosts,
 	})
 	logger.Info("core started",
 		"addr", ln.Addr().String(),
