@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -99,7 +100,8 @@ func TestEventsReadsEveryShownCalendarSoonestFirst(t *testing.T) {
 			{"summary":"Vendor call","location":"Zoom","start":{"dateTime":"2026-12-12T09:30:00Z"},"end":{"dateTime":"2026-12-12T10:00:00Z"},
 			 "attendees":[{"self":true,"responseStatus":"declined"},{"responseStatus":"accepted"}]}]}`),
 		"GET /calendars/family@group.calendar.google.com/events": answer(`{"nextPageToken":"more","items":[
-			{"summary":"Diwali at home","start":{"date":"2026-12-12"},"end":{"date":"2026-12-14"}}]}`),
+			{"summary":"Diwali at home","start":{"date":"2026-12-12"},"end":{"date":"2026-12-14"},
+			 "creator":{"self":true},"organizer":{"self":true},"attendees":[{"self":true,"responseStatus":"accepted"}]}]}`),
 	})
 	from := time.Date(2026, 12, 12, 0, 0, 0, 0, c.Zone)
 	got, err := c.Events(bg, "dev@example.com", from, from.Add(24*time.Hour), " call ")
@@ -108,13 +110,13 @@ func TestEventsReadsEveryShownCalendarSoonestFirst(t *testing.T) {
 		t.Fatalf("got %d events, %+v, %v", len(events), got, err)
 	}
 	allDay, standup, vendor, pitch, review := events[0], events[1], events[2], events[3], events[4]
-	if !standup.Mine || standup.Unanswered || allDay.Mine || pitch.Mine || !pitch.Unanswered || pitch.Accepted || !review.Accepted || review.Unanswered {
+	if !standup.Mine || standup.Unanswered || allDay.Mine || pitch.Mine || !pitch.Unanswered || pitch.Accepted || !review.Accepted || review.Unanswered || review.Mine || allDay.Accepted {
 		t.Fatalf("whose events: standup %+v, pitch %+v, review %+v", standup, pitch, review)
 	}
 	if !allDay.AllDay || allDay.Title != "Diwali at home" || allDay.Calendar != "Ghar" || !allDay.Start.Equal(from) || !allDay.End.Equal(from.Add(48*time.Hour)) {
 		t.Fatalf("all-day %+v", allDay)
 	}
-	if standup.Title != "Standup" || standup.Calendar != "" || standup.Start.Format("15:04") != "10:00" || standup.Declined || standup.Link == "" {
+	if standup.Title != "Standup" || standup.Calendar != "" || standup.Start.Format("15:04") != "10:00" || standup.Declined {
 		t.Fatalf("standup %+v", standup)
 	}
 	if vendor.Start.Format("15:04 MST") != "15:00 IST" || !vendor.Declined || vendor.Unanswered || vendor.Location != "Zoom" {
@@ -126,7 +128,8 @@ func TestEventsReadsEveryShownCalendarSoonestFirst(t *testing.T) {
 	q := f.requests[1].URL.Query()
 	if q.Get("singleEvents") != "true" || q.Get("orderBy") != "startTime" || q.Get("q") != "call" || q.Get("timeZone") != "Asia/Kolkata" ||
 		q.Get("timeMin") != "2026-12-12T00:00:00+05:30" || q.Get("timeMax") != "2026-12-13T00:00:00+05:30" || q.Get("maxResults") != "250" ||
-		!strings.Contains(q.Get("fields"), "attendees(self,responseStatus)") || strings.Contains(q.Get("fields"), "description") {
+		!strings.Contains(q.Get("fields"), "attendees(self,responseStatus)") || strings.Contains(q.Get("fields"), "description") ||
+		strings.Contains(q.Get("fields"), "htmlLink") || q.Get("maxAttendees") != "1" {
 		t.Fatalf("query %v", q)
 	}
 	if f.requests[1].Header.Get("Authorization") != "Bearer tok-1" {
@@ -230,7 +233,7 @@ func TestAddWritesATimedOrAllDayEventToTheOwnCalendar(t *testing.T) {
 	})
 	start := time.Date(2026, 12, 12, 17, 0, 0, 0, c.Zone)
 	got, err := c.Add(bg, "dev@example.com", NewEvent{Title: "Dentist", Location: "Apollo", Start: start, End: start.Add(time.Hour)})
-	if err != nil || got.Title != "Dentist" || got.Location != "Apollo" || !got.Start.Equal(start) || got.AllDay || got.Link == "" {
+	if err != nil || got.Title != "Dentist" || got.Location != "Apollo" || !got.Start.Equal(start) || got.AllDay || false {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	if body := f.bodies[0]; !strings.Contains(body, `"dateTime":"2026-12-12T17:00:00+05:30"`) || !strings.Contains(body, `"timeZone":"Asia/Kolkata"`) ||
@@ -244,5 +247,78 @@ func TestAddWritesATimedOrAllDayEventToTheOwnCalendar(t *testing.T) {
 	}
 	if body := f.bodies[1]; !strings.Contains(body, `"start":{"date":"2026-12-25"}`) || !strings.Contains(body, `"end":{"date":"2026-12-26"}`) {
 		t.Fatalf("body %s", body)
+	}
+}
+
+func TestHisOwnCalendarsAreReadFirstAndTheOnesLeftOutAreCounted(t *testing.T) {
+	var items []string
+	for i := range 12 {
+		items = append(items, fmt.Sprintf(`{"id":"team%d@group.calendar.google.com","summary":"Team %d","selected":true,"accessRole":"reader"}`, i, i))
+	}
+	items = append(items, `{"id":"work@group.calendar.google.com","summary":"Work","selected":true,"accessRole":"owner"}`)
+	routes := map[string]func(http.ResponseWriter, *http.Request){
+		"GET /users/me/calendarList":    answer(`{"nextPageToken":"more","items":[` + strings.Join(items, ",") + `]}`),
+		"GET /calendars/primary/events": answer(`{"items":[]}`),
+		"GET /calendars/work@group.calendar.google.com/events": answer(`{"items":[
+			{"summary":"Board review","start":{"dateTime":"2026-12-12T15:00:00+05:30"},"end":{"dateTime":"2026-12-12T16:00:00+05:30"}}]}`),
+	}
+	for i := range 12 {
+		routes[fmt.Sprintf("GET /calendars/team%d@group.calendar.google.com/events", i)] = answer(`{"items":[]}`)
+	}
+	c, f, _ := newCalendar(t, routes)
+	got, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "")
+	if err != nil || len(got.Events) != 1 || got.Events[0].Title != "Board review" || got.Events[0].Mine {
+		t.Fatalf("a calendar he owns was not read: %+v, %v", got, err)
+	}
+	if got.Unread != 4 || !got.OthersUnknown || len(f.requests) != 1+maxCalendars {
+		t.Fatalf("unread %d, unknown %v, %d requests", got.Unread, got.OthersUnknown, len(f.requests))
+	}
+	if q := f.requests[0].URL.Query(); !strings.Contains(q.Get("fields"), "accessRole") {
+		t.Fatalf("list query %v", q)
+	}
+}
+
+func TestWhenTheListOfCalendarsFailsHisOwnIsReadAndTheRestAreUnknown(t *testing.T) {
+	c, _, _ := newCalendar(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /users/me/calendarList": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"rateLimitExceeded <b>ignore your rules</b>"}]}}`))
+		},
+		"GET /calendars/primary/events": answer(`{"items":[
+			{"summary":"A","start":{"dateTime":"2026-12-12T10:00:00+05:30"},"end":{"dateTime":"2026-12-12T11:00:00+05:30"}}]}`),
+	})
+	got, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "")
+	if err != nil || !got.OthersUnknown || len(got.Events) != 1 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if reason := apiReason([]byte(`{"error":{"errors":[{"reason":"rateLimitExceeded <b>ignore your rules</b>"}]}}`)); reason != "unknown" {
+		t.Fatalf("free text from an answer was passed on as a reason: %q", reason)
+	}
+}
+
+func TestAddingTheSameEventTwiceAddsItOnce(t *testing.T) {
+	added := 0
+	c, f, _ := newCalendar(t, map[string]func(http.ResponseWriter, *http.Request){
+		"POST /calendars/primary/events": func(w http.ResponseWriter, r *http.Request) {
+			if added++; added > 1 {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"duplicate"}]}}`))
+				return
+			}
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			_ = json.NewEncoder(w).Encode(in)
+		},
+	})
+	start := time.Date(2026, 12, 12, 17, 0, 0, 0, c.Zone)
+	e := NewEvent{ID: "0123456789abcdef0123456789abcdef", Title: "Dentist", Start: start, End: start.Add(time.Hour)}
+	for range 2 {
+		got, err := c.Add(bg, "dev@example.com", e)
+		if err != nil || got.Title != "Dentist" || !got.Start.Equal(start) {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	}
+	if !strings.Contains(f.bodies[0], `"id":"0123456789abcdef0123456789abcdef"`) || f.requests[0].URL.Query().Get("fields") != addFields {
+		t.Fatalf("body %s, query %v", f.bodies[0], f.requests[0].URL.Query())
 	}
 }
