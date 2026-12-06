@@ -1031,6 +1031,7 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Services, repo layout, how services talk, engineering standards |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Every settled decision with its reason, plus open questions |
 | [docs/GOOGLE.md](docs/GOOGLE.md) | Making your own Google OAuth client and connecting an account |
+| [docs/PRIVACY.md](docs/PRIVACY.md) | What a running Kaya does with your data, and with Google data |
 | [contracts/README.md](contracts/README.md) | The gateway and core contracts, and how to change them |
 
 ## Contributing
