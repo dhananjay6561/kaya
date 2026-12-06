@@ -230,8 +230,11 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		toolset = append(toolset, tools.GoogleAccount(googleAccounts, zone, tell), tools.GoogleDisconnect(googleAccounts, ownJID(db)))
+		calendar := &google.Calendar{Tokens: googleAccounts, Zone: zone}
+		toolset = append(toolset, tools.GoogleAccount(googleAccounts, zone, tell), tools.GoogleDisconnect(googleAccounts, ownJID(db)),
+			tools.CalendarEvents(calendar, googleAccounts, zone, time.Now), tools.CalendarAdd(googleAccounts, ownJID(db), zone, time.Now))
 		runner.Executors[tools.GoogleDisconnectKind] = tools.GoogleDisconnectExecutor(googleAccounts)
+		runner.Executors[tools.CalendarAddKind] = tools.CalendarAddExecutor(calendar, zone)
 	}
 	if cfg.SendsPerHour > 0 {
 		toolset = append(toolset, tools.SendMessage(searcher, db))
@@ -609,7 +612,7 @@ func alertsStatus(alerter *alerts.Alerter, sw *alerts.Switch) func(context.Conte
 // ownMessageID finds the row of a message DJ sent by its WhatsApp id.
 // googleScopes is what a Google login asks for: who the account is, and what the Google tools
 // built so far need. It grows with them.
-var googleScopes = []string{"openid", "email"}
+var googleScopes = []string{"openid", "email", google.ScopeCalendarRead, google.ScopeCalendarWrite, google.ScopeCalendarList}
 
 // googleStatus reads the connected Google accounts for /status; nil when Google is not set up.
 func googleStatus(accounts *google.Accounts) func(context.Context) ([]string, []string, error) {
