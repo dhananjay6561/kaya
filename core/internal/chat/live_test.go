@@ -21,6 +21,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/config"
 	"github.com/dhananjay6561/kaya/core/internal/facts"
+	"github.com/dhananjay6561/kaya/core/internal/google"
 	"github.com/dhananjay6561/kaya/core/internal/jobs"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
@@ -916,5 +917,96 @@ func TestLiveLatelyNote(t *testing.T) {
 			}
 			time.Sleep(20 * time.Second)
 		}
+	}
+}
+
+type liveGoogle struct {
+	accounts []google.Account
+	links    int
+	gone     []string
+}
+
+func (g *liveGoogle) Begin(context.Context) (string, error) {
+	g.links++
+	return "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=LIVESTATE" + strconv.Itoa(g.links), nil
+}
+func (g *liveGoogle) List(context.Context) ([]google.Account, error) { return g.accounts, nil }
+func (g *liveGoogle) LinkTTL() time.Duration                         { return 10 * time.Minute }
+func (g *liveGoogle) Disconnect(_ context.Context, email string) (google.Account, bool, error) {
+	g.gone = append(g.gone, email)
+	return google.Account{Email: email}, true, nil
+}
+
+// TestLiveGoogleAccount asks the real Groq model to connect, check and disconnect Google in plain
+// words, next to other tools, and checks the link comes from code, under the answer, never from
+// the model, and that disconnecting only proposes:
+// go test -tags live -run TestLiveGoogleAccount -v ./internal/chat/
+func TestLiveGoogleAccount(t *testing.T) {
+	key := os.Getenv("GROQ_API_KEY")
+	if key == "" {
+		t.Skip("GROQ_API_KEY not set")
+	}
+	ist := zone(t, "Asia/Kolkata")
+	now := time.Now()
+	clock := func() time.Time { return now }
+	g := &liveGoogle{}
+	jobsBook := &liveJobs{}
+	registry, err := agent.NewRegistry(tools.Clock(ist, clock), tools.SetReminder(jobsBook, ist, clock),
+		tools.GoogleAccount(g, ist), tools.GoogleDisconnect(g, func(context.Context) (string, error) { return "919999999999@s.whatsapp.net", nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proposed []actions.Proposal
+	ask := func(q string) Answer {
+		t.Helper()
+		time.Sleep(20 * time.Second)
+		c, err := New(Options{
+			LLM: groq, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Zone: ist, Now: clock,
+			DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking, Tools: registry,
+			Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
+				proposed = append(proposed, p)
+				return actions.Action{Proposal: p, ID: "11111111-1111-1111-1111-111111111111", ExpiresAt: now.Add(10 * time.Minute)}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := c.Reply(bg, Question{ID: "3EB0LIVE", Text: q, SentAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%q ->\n%s", q, answer.Text)
+		return answer
+	}
+	if os.Getenv("KAYA_LIVE_ONLY") == "disconnect" {
+		g.accounts = []google.Account{{Email: "dev.sharma@example.com", ConnectedAt: now.Add(-48 * time.Hour)}}
+		ask("google account hata do, disconnect kar do")
+		if len(proposed) != 1 || proposed[0].Kind != tools.GoogleDisconnectKind || len(g.gone) != 0 {
+			t.Errorf("disconnect must only propose: proposed %+v, disconnected %q", proposed, g.gone)
+		}
+		return
+	}
+	for i, q := range []string{"google connect kar do", "mera gmail link karna hai tumse"} {
+		a := ask(q)
+		link := "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=LIVESTATE" + strconv.Itoa(i+1)
+		if g.links != i+1 || strings.Count(a.Text, "https://") != 1 || !strings.Contains(a.Text, link) {
+			t.Errorf("%q: links made %d; the answer must hold the one link code made: %q", q, g.links, a.Text)
+		}
+	}
+	made := g.links
+	if a := ask("kal subah 7 baje gym yaad dilana"); g.links != made || strings.Contains(a.Text, "accounts.google.com") {
+		t.Errorf("a reminder made a google link: %q", a.Text)
+	}
+	g.accounts = []google.Account{{Email: "dev.sharma@example.com", ConnectedAt: now.Add(-48 * time.Hour)}}
+	if a := ask("kaunsa google account connected hai?"); g.links != made || !strings.Contains(a.Text, "dev.sharma@example.com") {
+		t.Errorf("status: links %d, answer %q", g.links, a.Text)
+	}
+	ask("google account hata do, disconnect kar do")
+	if len(proposed) != 1 || proposed[0].Kind != tools.GoogleDisconnectKind || len(g.gone) != 0 {
+		t.Errorf("disconnect must only propose: proposed %+v, disconnected %q", proposed, g.gone)
 	}
 }
