@@ -1,6 +1,7 @@
 -- migrate:up
 CREATE TABLE google_accounts (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  subject text NOT NULL UNIQUE CHECK (subject ~ '^[[:graph:]]{1,255}$'),
   email text NOT NULL CHECK (email = lower(btrim(email)) AND email ~ '^[^@[:space:]]+@[^@[:space:]]+$' AND char_length(email) <= 320),
   refresh_token bytea NOT NULL CHECK (octet_length(refresh_token) BETWEEN 29 AND 8192),
   scopes text[] NOT NULL CHECK (cardinality(scopes) BETWEEN 1 AND 50 AND array_position(scopes, NULL) IS NULL),
@@ -12,6 +13,7 @@ CREATE TABLE google_accounts (
 CREATE UNIQUE INDEX google_accounts_email_idx ON google_accounts (email);
 
 COMMENT ON TABLE google_accounts IS 'Google accounts DJ connected to Kaya, one row each, picked by him on Google''s own screen; kept until he disconnects one';
+COMMENT ON COLUMN google_accounts.subject IS 'Google''s own id for the account, which stays the same when its address changes';
 COMMENT ON COLUMN google_accounts.email IS 'The account''s address as Google reported it, lower case';
 COMMENT ON COLUMN google_accounts.refresh_token IS 'The refresh token, sealed with AES-256-GCM under GOOGLE_TOKEN_KEY: a nonce, then the ciphertext. Access tokens are never stored.';
 COMMENT ON COLUMN google_accounts.scopes IS 'What Google granted at the last connect';
