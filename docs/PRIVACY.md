@@ -19,8 +19,11 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
   the list of your calendars, and to add an event to a calendar you own after your yes; never to
   change a calendar someone shares with you). Of an event Kaya asks Google only for its name, place, times, kind,
   whether you made it and your own answer to it, never its description, guests or meeting link;
-  of a calendar, its name and whether you keep it shown. Gmail and Drive features
-  each ask for their own permission when they arrive.
+  of a calendar, its name and whether you keep it shown. Your mail (to find and read a mail
+  when you ask, and to send one after your yes): of a mail Kaya reads who it is from, its subject
+  and its text; a link in it is shown to the model by its site only, never whole, since a link in
+  a mail can be a password reset; attached files are named, never opened. Drive features ask for
+  their own permission when they arrive.
 - **What is stored:** the account's address and Google's id for it, the permissions granted, and a
   refresh token, encrypted (AES-256-GCM) in your own database with a key that only you hold.
   Access tokens are kept in memory only. Kaya's answers are kept like the rest of your

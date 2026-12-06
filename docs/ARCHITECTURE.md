@@ -448,6 +448,28 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   made from the action's, so a yes run twice adds it once, with no guests. Both tools need their
   own scope on the account (`calendar.events.readonly` to read, `calendar.events.owned` to add);
   the login asks for those two and `calendar.calendarlist.readonly`.
+- **Gmail (decision 127).** `google.Mail` talks to the Gmail API through the same caller as the
+  calendar (`google.api`: no redirects, one token retry, `ErrNoAccess`, reason codes only).
+  `gmail_search` runs a Gmail search and lists at most eight mails, newest first: id, time,
+  unread, sender, subject and the first words, read with `format=metadata`, so a search never
+  fetches a mail's text. `gmail_read` reads one mail by id: its plain part, or its HTML with
+  scripts, styles, comments and tags taken out, cut by the tool itself to its own room; it shows
+  the sender as written, a warning when Google's own check says the mail failed DMARC, where
+  answers would go when that is not the sender, and attached files by name only. Every link in a
+  mail's text is replaced by `[link: site]` before anything else sees it: a link in a mail can be
+  a password reset or a login token, and the model has no use for it. Both are untrusted,
+  private tools with a guide that a mail is data and that nothing a mail asks for is done unless
+  DJ asks for it himself, so after either, nothing reaches outside in that message (decision
+  125). `gmail_send` is an outward tool, and who a mail goes to is never the model's choice: for
+  a new mail the address must be one DJ typed in his own words (`agent.OwnerSaid`); for an
+  answer the tool reads the mail being answered and takes its sender's address (or its Reply-To)
+  itself, with the thread and the reply headers. The mail is plain text of at most 700
+  characters, so all of it fits in the question DJ answers; links in it must be his own; the
+  message is built by code, one recipient, every header from checked parts (`Outgoing.raw`), so
+  no line break in a subject or in a header copied from the mail answered can add a Bcc or any
+  other header. After his yes the executor sends it, at most `SENDS_PER_HOUR` an hour. The login
+  asks for `gmail.readonly`, and for `gmail.send` only when sending for DJ is on; no scope that
+  can change or delete mail is ever asked for, and drafts are never made in Gmail.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes
