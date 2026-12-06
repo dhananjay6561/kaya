@@ -23,11 +23,14 @@ CREATE TABLE google_links (
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
   used_at timestamptz,
-  CHECK (expires_at > created_at AND expires_at <= created_at + interval '1 hour')
+  email text,
+  CHECK (expires_at > created_at AND expires_at <= created_at + interval '1 hour'),
+  CHECK (email IS NULL OR used_at IS NOT NULL)
 );
 
 COMMENT ON TABLE google_links IS 'Links Kaya gave DJ to connect a Google account, each good once until it expires; old ones are deleted when a new one is made';
 COMMENT ON COLUMN google_links.state IS 'The random state in the link, which Google hands back with the code';
+COMMENT ON COLUMN google_links.email IS 'The account the link connected, once it did, so opening the same callback again says so instead of failing';
 COMMENT ON COLUMN google_links.verifier IS 'The PKCE verifier for the link, sent with the code when it is exchanged';
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON google_accounts, google_links TO kaya_core;
