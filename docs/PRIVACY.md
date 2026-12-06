@@ -17,8 +17,9 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
 - **What Kaya asks for:** only what the Google features built so far need: your account's email
   address, so Kaya can tell you which account is connected, and your calendar (to see events and
   the list of your calendars, and to add an event to a calendar you own after your yes; never to
-  change a calendar someone shares with you). Of an event Kaya reads only its name, place, times
-  and your answer to it, never its description, guests or meeting link. Gmail and Drive features
+  change a calendar someone shares with you). Of an event Kaya asks Google only for its name, place, times, kind,
+  whether you made it and your own answer to it, never its description, guests or meeting link;
+  of a calendar, its name and whether you keep it shown. Gmail and Drive features
   each ask for their own permission when they arrive.
 - **What is stored:** the account's address and Google's id for it, the permissions granted, and a
   refresh token, encrypted (AES-256-GCM) in your own database with a key that only you hold.
