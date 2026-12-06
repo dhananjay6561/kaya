@@ -384,7 +384,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		},
 		Chat: func(ctx context.Context, m channel.IncomingMessage) (commands.ChatAnswer, error) {
 			answer, err := replies.Reply(ctx, chat.Question{ID: m.ID, Text: m.Text, SentAt: m.SentAt})
-			return commands.ChatAnswer{Text: answer.Text, Parts: answer.Parts, Remember: answer.Remember, ActionID: answer.ActionID}, err
+			return commands.ChatAnswer{Text: answer.Text, Parts: answer.Parts, Remember: answer.Remember, ActionID: answer.ActionID, FromOthers: answer.FromOthers}, err
 		},
 		DatabaseAway: databaseAway,
 		Alerts:       alertsCommand(alerter, alertSwitch),

@@ -339,7 +339,7 @@ func (in *Inbox) step(ctx context.Context, lock *lockHolder, deliver Deliver, re
 	}
 	if row.attempts > in.o.MaxAttempts {
 		in.o.Logger.Error("a command kept being interrupted and was given up on", "command_id", row.id)
-		return true, in.finish(db, row, "interrupted", nil)
+		return true, in.finish(db, row, "interrupted", nil, false)
 	}
 
 	var body, kind, heard, spoken *string
@@ -365,7 +365,7 @@ func (in *Inbox) step(ctx context.Context, lock *lockHolder, deliver Deliver, re
 		}
 	}
 	if words == "" {
-		return true, in.finish(db, row, "message_gone", nil)
+		return true, in.finish(db, row, "message_gone", nil, false)
 	}
 
 	if !row.urgent {
@@ -378,7 +378,7 @@ func (in *Inbox) step(ctx context.Context, lock *lockHolder, deliver Deliver, re
 		}
 		if recent >= in.o.MaxPerMinute {
 			in.o.Logger.Error("too many commands in a minute; this one was dropped", "command_id", row.id)
-			return true, in.finish(db, row, "over_cap", nil)
+			return true, in.finish(db, row, "over_cap", nil, false)
 		}
 	}
 
@@ -401,13 +401,13 @@ func (in *Inbox) step(ctx context.Context, lock *lockHolder, deliver Deliver, re
 		in.o.Logger.Error("a command failed", "command_id", row.id, "error_code", code, logging.Err(err))
 		done, cancel := context.WithTimeout(context.WithoutCancel(ctx), dbWork)
 		defer cancel()
-		return true, in.finish(done, row, code, nil)
+		return true, in.finish(done, row, code, nil, false)
 	}
 	// Answering can take a minute (searches, pages, waits on the model's rate limit), longer than
 	// db's window, so the command is finished in a window of its own.
 	done, cancel := context.WithTimeout(context.WithoutCancel(ctx), dbWork)
 	defer cancel()
-	return true, in.finish(done, row, "", handled.AnswerIDs)
+	return true, in.finish(done, row, "", handled.AnswerIDs, handled.FromOthers)
 }
 
 // DatabaseAway reports whether a handler failed because the database is down, not because of its
@@ -497,7 +497,7 @@ func codesIn(err error) []string {
 
 // finish marks a command done or failed, and keeps the exchange when the command was a question
 // that got an answer, in one statement.
-func (in *Inbox) finish(ctx context.Context, row commandRow, failure string, answerWAIDs []string) error {
+func (in *Inbox) finish(ctx context.Context, row commandRow, failure string, answerWAIDs []string, fromOthers bool) error {
 	state := "done"
 	var errCode, answer *string
 	if failure != "" {
@@ -513,9 +513,9 @@ func (in *Inbox) finish(ctx context.Context, row commandRow, failure string, ans
 		  WHERE id = $1 AND state = 'pending'
 		  RETURNING message_id
 		)
-		INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids)
-		SELECT message_id, $4, $5 FROM finished WHERE $4::text IS NOT NULL
-		ON CONFLICT (question_message_id) DO NOTHING`, row.id, state, errCode, answer, rest)
+		INSERT INTO exchanges (question_message_id, answer_wa_id, answer_part_wa_ids, from_others)
+		SELECT message_id, $4, $5, $6 FROM finished WHERE $4::text IS NOT NULL
+		ON CONFLICT (question_message_id) DO NOTHING`, row.id, state, errCode, answer, rest, fromOthers)
 	return err
 }
 

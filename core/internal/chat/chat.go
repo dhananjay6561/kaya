@@ -37,6 +37,9 @@ type Answer struct {
 	Remember bool
 	// ActionID is the action the answer asks DJ to confirm; it waits until the answer is sent.
 	ActionID string
+	// FromOthers says the answer was written after reading text other people wrote: excerpts of
+	// DJ's chats, or what a tool brought back from his tasks, his calendar or the web.
+	FromOthers bool
 }
 
 // MaskSession hides private details in text bound for a cloud model and puts them back in its
@@ -150,6 +153,14 @@ func New(o Options) (*Chat, error) {
 
 // Reply answers q with the model, carrying as much of the conversation as fits its budget.
 func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
+	fromOthers := false
+	a, err := c.reply(ctx, q, &fromOthers)
+	a.FromOthers = a.FromOthers || fromOthers
+	return a, err
+}
+
+// reply is Reply; it sets fromOthers once the model has read text other people wrote.
+func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer, error) {
 	o := c.o
 	now := o.Now()
 	name := ""
@@ -217,7 +228,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 		started := time.Now()
 		res, err := c.complete(ctx, llm.Request{
 			Tier: llm.Heavy, Effort: effort, MaxTokens: maxAnswerTokens, Messages: built.Messages, ToolChoice: forced,
-		}, offered, privacy, owner, built.Excerpts > 0)
+		}, offered, privacy, owner, built.Excerpts > 0, built.Others)
 		completion := res.Completion
 		if res.Proposed != nil {
 			proposed = res.Proposed
@@ -230,6 +241,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 		sources, evidence = res.Sources, res.Evidence
 		unforced = unforced || res.Unforced
 		private = private || res.Private || built.Excerpts > 0
+		*fromOthers = *fromOthers || private || res.Others
 		if err != nil {
 			return completion, err
 		}
@@ -519,8 +531,10 @@ func (c *Chat) read(ctx context.Context, q Question, source func(context.Context
 // complete asks the model once, or, with tools, until it stops calling them; a nil privacy means a
 // local model.
 // complete asks the model r with the tools offered. private says the request holds excerpts of
-// DJ's chats, which other people wrote: tools that reach outside are then not run for it.
-func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registry, privacy MaskSession, owner string, private bool) (agent.Result, error) {
+// DJ's chats, which other people wrote: tools that reach outside are then not run for it. others
+// says it carries an earlier answer that drew on other people's text: no reminder that acts by
+// itself is set from it.
+func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registry, privacy MaskSession, owner string, private, others bool) (agent.Result, error) {
 	if tools == nil {
 		completion, err := c.o.LLM.Complete(ctx, r)
 		return agent.Result{Completion: completion, Usage: completion.Usage}, err
@@ -530,7 +544,7 @@ func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registr
 		hide = privacy
 	}
 	return agent.Run(ctx, agent.Options{
-		LLM: c.o.LLM, Tools: tools, Logger: c.o.Logger, Privacy: hide, Budget: toolBudget(c.o.LLM.ContextTokens()), Propose: c.o.Propose, OwnerWords: owner, Private: private,
+		LLM: c.o.LLM, Tools: tools, Logger: c.o.Logger, Privacy: hide, Budget: toolBudget(c.o.LLM.ContextTokens()), Propose: c.o.Propose, OwnerWords: owner, Private: private, Others: others,
 		Fatal: func(err error) bool { return c.o.DatabaseAway != nil && c.o.DatabaseAway(err) },
 	}, r)
 }
