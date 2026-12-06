@@ -101,7 +101,7 @@ func (s *Sent) Open(ctx context.Context, messageID int64) (io.ReadCloser, int64,
 			return nil, 0, ErrGone
 		case state == "stored" && sha != nil && sha256Hex.MatchString(*sha):
 			// The path is built from the checked hash alone, never from a name a sender chose.
-			f, err := os.Open(filepath.Join(s.MediaDir, (*sha)[:2], *sha)) //nolint:gosec // see above
+			f, err := os.Open(filepath.Join(s.MediaDir, (*sha)[:2], *sha))
 			if err == nil {
 				info, err := f.Stat()
 				if err != nil || !info.Mode().IsRegular() {
