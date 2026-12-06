@@ -41,7 +41,7 @@ func listFacts(ctx context.Context, book FactBook) (string, error) {
 	}
 	note, err := book.Lately(ctx)
 	if err != nil {
-		return "", err
+		note = facts.Note{}
 	}
 	lately := ""
 	if note.Text != "" {

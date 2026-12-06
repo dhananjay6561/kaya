@@ -719,12 +719,13 @@ func TestPlainMessagesGetAPlainNoticeWhenTheModelFails(t *testing.T) {
 
 // book is an in-memory FactBook.
 type book struct {
-	mu     sync.Mutex
-	facts  []facts.Fact
-	next   int64
-	err    error
-	waIDs  []string
-	lately facts.Note
+	mu        sync.Mutex
+	facts     []facts.Fact
+	next      int64
+	err       error
+	waIDs     []string
+	lately    facts.Note
+	latelyErr error
 }
 
 func (b *book) List(context.Context) ([]facts.Fact, error) {
@@ -736,7 +737,7 @@ func (b *book) List(context.Context) ([]facts.Fact, error) {
 func (b *book) Lately(context.Context) (facts.Note, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.lately, nil
+	return b.lately, b.latelyErr
 }
 
 func (b *book) Remember(_ context.Context, body, waID string) (facts.Fact, bool, error) {
@@ -801,7 +802,9 @@ func TestRememberFactsAndForgetThemByNumber(t *testing.T) {
 	same(t, r.answers("/facts", now), []string{"*You told me*\n1. Works at Keploy\n\nRemove one with /forget and its number."})
 	b.lately = facts.Note{Text: "Has a fever; backend interview on Monday 7 December.", Through: time.Now()}
 	same(t, r.answers("/facts", now), []string{"*Lately*\nHas a fever; backend interview on Monday 7 December.\n\n*You told me*\n1. Works at Keploy\n\nRemove one with /forget and its number."})
-	b.lately = facts.Note{}
+	b.latelyErr = errors.New("chat_learning is gone")
+	same(t, r.answers("/facts", now), []string{"*You told me*\n1. Works at Keploy\n\nRemove one with /forget and its number."})
+	b.lately, b.latelyErr = facts.Note{}, nil
 	b.facts = append(b.facts, facts.Fact{ID: 8, Text: "Plays chess", Source: facts.Learned})
 	same(t, r.answers("/forget １, 8.", now), []string{"Forgot:\n1. Works at Keploy\n8. Plays chess"})
 }
