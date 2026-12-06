@@ -48,278 +48,58 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 
 ## Features
 
-### Working today
-
-- **One-command stack.** `make up` builds and starts Postgres 18 with pgvector, runs the database
-  migrations, then starts the gateway and core, and waits until every service is healthy.
-- **WhatsApp pairing as a linked device.** `make pair` links Kaya by a QR code in the terminal or by
-  an 8-character pairing code. The session is stored in Postgres and survives restarts.
-- **A connection that looks after itself.** The gateway reconnects after a drop with a growing wait,
-  notices a connection that has gone silent and replaces it, detects a logout from the phone, and
-  writes every change of state as an event for the agent. `/health` shows the state and since when.
-- **Live ingest.** Every new message is stored with its chat and contact, and a person's LID, phone
-  number and device addresses are treated as one contact. Edits, "delete for everyone" and reactions
-  are applied as they arrive. A message is acknowledged to WhatsApp only after it is stored, so a
-  crash or a database outage does not lose it. While the database is away the gateway drops the
-  WhatsApp connection, so nothing arrives that it could not store.
-- **History sync.** The chat history WhatsApp sends when a device links goes through a durable
-  queue: each chunk is stored before it is confirmed, so a crash repeats a chunk instead of losing
-  it.
-- **Media on request.** Photos, videos, voice notes and documents get a metadata row. A file is
-  downloaded only when asked for (`make media id=...`), with a size cap and an hourly cap.
-- **Events to the agent, sends through the gateway.** Core reads every gateway event in order from
-  a Postgres queue, one transaction per event. To send, it queues a request; the gateway checks
-  that the request is allowed, sends it at most once, and reports the outcome. Kaya writes to
-  your own chat (`make send text="hello"`), and to anyone else only for an action you said yes to,
-  which the gateway checks for itself.
-- **A command channel in your own chat.** What you type in "Message yourself" is a command; every
-  other message in every other chat is only data. Kaya tells its own replies from your messages, so
-  it never answers itself, and it does not act on a command it only gets to minutes late.
-- **Built-in commands.** `/help` lists them, `/status` says whether Kaya is up and connected,
-  `/pause` stops every answer until `/resume`. The pause is kept in the database, so it holds
-  across restarts, and while paused Kaya still answers its slash commands. `/facts`, `/remember`
-  and `/forget` show and change what Kaya knows about you; `/tasks` and `/done` show and close
-  the tasks found in your chats; `/summary` sums up today or one chat; `/alerts` switches alerts.
-- **Answers from Groq, with lasting memory.** Anything else you type in your own chat is answered by
-  Groq's `openai/gpt-oss-120b`, in your language and style, with today's date in your time zone.
-  Kaya builds the context itself: facts about you, your conversation with it (kept for good) and
-  what a search of your chats finds, fitted to a token budget set per model, so follow-ups work and
-  the model can be swapped. Timeouts, limited retries, and a plain notice in the chat when the model cannot answer; logs keep
-  token counts, never text.
-- **Masking before the cloud.** Anything in a cloud model's context that you did not type has phone
-  numbers, emails, OTPs, card and account numbers, Aadhaar, PAN, UPI ids and addresses replaced by
-  placeholders like `[PHONE_1]`, which are put back in the answer before you see it. A local model
-  gets the text as it is.
-- **A search index of your chats.** Messages of one chat sent close together are grouped into
-  chunks and embedded by Voyage `voyage-4`, after masking (names go as they are), into pgvector in
-  your own database. Only a hash of each chunk's text is kept, never a second copy of it. Edits,
-  deletes and history that arrives late make the affected chunk again; `/status` shows how much of
-  your history is searchable.
-- **Search, and a long memory.** Search finds chunks by meaning (your question's vector against the
-  index) and by words (Postgres full text search, with no language rules so Hinglish and names
-  match as typed), fused into one ranking, with filters by chat, contact and date. Each question you
-  ask Kaya also brings back up to three older exchanges with it that bear on the question, beyond
-  the recent conversation. Try it from a terminal: `docker compose exec core /core search "money"`.
-- **Talks like a friend, not a bot.** Kaya texts like a close friend who happens to be scarily
-  capable: short, warm, cheeky, in your language and script, and honest about what she can and
-  cannot do yet. A long answer goes out as two short messages, or three when it is really long, the
-  way a friend texts, a second or two apart and about even in size. It is split only between
-  paragraphs (or, for one long paragraph, at a sentence), never inside a list or code, with links
-  and tool notes under the answer they belong to; the messages are queued together, so they arrive
-  in order, and memory keeps them as one answer. A concrete next step she can really do may close
-  it; a vague offer of help never does.
-- **Texts the way you type.** Kaya measures how you write from your own last 500 messages (never
-  her own): how often you use capitals, how you end a message, emoji, how long your messages are,
-  and keeps a few of your questions to her as samples. Each answer is written in that style, and
-  any mark you never type (em dashes, curly quotes, *bold*) is taken out in code. The profile is
-  measured again every six hours, so it follows you as your typing changes, and works the same for
-  anyone who runs Kaya.
-- **Answers from your chats.** Ask "what did Rahul say about Saturday?", "usne ab kya bola?" or
-  "¿qué dijo María ayer?" and a small model first works out what to search for: who you mean (even
-  from your last question), what about, whether you want the newest messages, and which days. Kaya
-  then searches your other chats, matching names in any script and despite typos, and gives the
-  model up to three excerpts with who said what, in which chat and when, so the answer can say where
-  it came from. The excerpts are masked, kept out of the instructions in a message of their own,
-  marked as data the model must never obey, and escaped so no message can break out of them; a name
-  someone chose for themselves shows as `~Name`, so nobody can pass for you or Kaya. Days like "kal",
-  "3 din pehle", "last week" or "june mein" become exact dates, worked out in code. If the search
-  finds nothing, Kaya says so plainly instead of asking you for keywords; if it could not run, or a
-  name matches nobody, the model is told. An answer about your chats comes only from what the search
-  found, never from an older answer. Kaya never sees a whole chat, only the excerpts it found.
-- **Facts about you.** After each answer a small model reads what you said and keeps what is worth
-  knowing for months, as one short line each: your work, the people in your life, where you live,
-  how you like answers. It changes a fact when you say it changed and drops one when you say to.
-  Facts go into every answer's context. They come only from your own words, never from someone
-  else's message an answer quotes, and never from a question you asked ("did I wish her in March?"
-  is not a fact). Codes, card, account and ID numbers are never kept.
-  `/remember` adds one yourself, `/facts` lists them with numbers, `/forget 12` drops one.
-- **Learns you from your own chats.** You don't have to tell Kaya about yourself. Every two hours
-  (sooner after a burst), the heavy model reads what you typed or said in voice notes in all your
-  chats since last time: your messages, each with what the other person had just said when yours
-  answers them (so "my company will terminate me" after "what if you share the code?" is read as
-  the what-if it is), never forwards, never what Kaya sent for you, never replies under three words. It keeps lasting facts the same way as above (your job, where you moved, that
-  you went veg) and rewrites a short note on what is going on with you lately: "fever on Sunday
-  6 December, backend interview on Monday 7 December". The note goes into every answer's context
-  for 36 hours, right after the facts you told it yourself, so "kal ke liye tips do" gets interview tips instead of "kal kya plan hai?",
-  and `/facts` shows it on top. Guesses, jokes, what-ifs, messages written for someone else,
-  other people's words and lives, codes, numbers and addresses are never kept. It reads back over
-  the last day on its first start (and reads what arrives late after a stop) and spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (80,000 by
-  default; 0 turns it off).
-- **Your Google account, connected by asking.** With an OAuth client of your own set up once
-  ([docs/GOOGLE.md](docs/GOOGLE.md)), "google connect kar do" makes Kaya send a login link as a
-  message of its own, written by code: the model never sees it and it is not part of the
-  conversation she remembers. Google's own screen asks which account, so no
-  account is named in any setting. The link works once, for 10 minutes, with PKCE; Google sends
-  the browser back to Kaya's own port, and when you opened it on your phone you send Kaya the
-  address of the page that would not load, which code takes before any model and never remembers. The refresh token is kept sealed (AES-256-GCM) in the
-  database and access tokens only in memory, refreshed as needed. `/status` shows what is
-  connected, "disconnect google" removes an account after your yes and gives the access up at
-  Google, and an account Google took the access of is flagged to connect again. Gmail, Calendar
-  and Drive tools build on this next.
-- **Tags and tasks from your chats.** Every new message in your other chats is read once, a few
-  minutes after it arrives, a chat at a time in batches, and tagged: important (a question to you,
-  something urgent, money, family, a deadline), ignore (promotions, forwards, chatter that is not
-  about you), task (something you were asked or promised to do) or reminder (a meeting, call, bill
-  or birthday with a day). Only your own to-dos count: what you tell someone else to do is theirs,
-  and a message too vague to act on gives nothing. Tasks and reminders get a title that makes sense
-  on its own and a due date; a repeat of one already open (an hourly reminder, a "don't forget") is
-  not added again. `/tasks` lists the open ones with where they came from, marks late tasks
-  overdue and drops a reminder once its time has passed; `/done 12` closes one. Messages are masked before they
-  reach the model, and tagging stays inside a daily token allowance so your questions always have
-  room. Older history is not tagged.
-- **Summaries on request.** `/summary` sums up what came in today across your chats, direct chats
-  and important ones first, promotions left out; `/summary Office Team` sums up one chat's last day,
-  found by name the way search finds people and groups. Each summary leads with what needs you,
-  then a line or two per chat, masked on the way to the model like everything else; when a day is
-  too long for the model's budget, the newest messages are kept and the summary says how many were
-  left out.
-- **Tools.** The model can call tools while it answers, see what they return and call again
-  before it replies: the time anywhere in the world now or at a given time, with daylight saving
-  handled ("9pm PST mere liye kitne baje?"), and your open tasks ("kya pending hai?"). Arguments
-  are checked against each tool's schema, results are masked before the model reads them, a few
-  rounds is the limit, and for now every tool only reads; anything that acts for you will wait for
-  your "yes".
-- **Alerts.** Kaya keeps reading your chats and messages you in your own chat when something needs
-  you: someone waiting on your answer, money, health, family, a plan changing, a deadline, or a
-  message asking for an OTP or money that looks like a scam. Urgent ones come at once; the rest are
-  gathered into one message within 45 minutes. Reminders get a heads-up 30 minutes before their
-  time. Nothing is sent once you have replied or the message was deleted, a note never carries a
-  link, and one about a code or password always warns you. There are no quiet hours;
-  `ALERTS_PER_HOUR` caps the messages (10 by default, reminders always go), and `/alerts off` and
-  `/alerts on` switch them. Alerts from the last 12 hours are part of your conversation with Kaya,
-  so a reply like "what did she want?" or "remind me later" knows which one you mean.
-- **Messages sent for you, only after your yes.** "Tell Rahul I'll be late" or "office group mein
-  bol do standup 11 baje" makes Kaya draft the message, find the contact or group by name, and put
-  exactly what will be sent and to whom (a group, or a contact with their number) at the top of her
-  reply; it goes out only if you say yes, however you put it ("Yess", "haan bhej de yaar", 👍),
-  within 10 minutes, after that question and before anything else from Kaya. A no in any words
-  cancels it, a change ("haan but say 7 pm") gets a new draft, and anything else is just a new
-  message, while the draft keeps waiting. A small model reads only your reply and the draft, never
-  anyone else's messages, and when it can't tell, nothing is sent. The gateway sends it only if your yes
-  is in your own chat, after Kaya asked, for that same chat and that same text, and only once;
-  `SENDS_PER_HOUR` (20) caps them.
-- **Reminders and scheduled messages.** "6 baje shaurya ko call yaad dilana", "20 min baad chai",
-  "every weekday at 9 send me my open tasks", "har mahine 1 tareekh ko rent": Kaya sets it and puts
-  the exact time under her answer (⏰ Sat 28 Nov, 18:00: Call Shaurya), worked out by code in your
-  time zone, so what you read is when it fires. A reminder arrives on the minute; one that repeats
-  moves on to its next time; an "ask" job (your tasks every morning) is answered fresh each time.
-  "10 min baad" right after a reminder works, "mere reminders dikhao" lists them, and "gym wala
-  cancel kar do" stops one. If Kaya was off when one was due, it still comes, saying so. The
-  scheduler sleeps until the next one is due and wakes when you set one, so it costs nothing while
-  waiting, and a plain reminder needs no model call when it fires.
-- **Voice notes.** Send Kaya a voice note and it is a command like any message you type: "kal 6
-  baje yaad dilana" spoken works the same as typed. Everyone else's new voice notes are
-  transcribed in the background, so they can be searched, tagged and summed up like text. Groq's
-  Whisper (`whisper-large-v3-turbo`) does it in about a second, steered to write Hindi in Latin
-  letters the way your chats are written. The audio goes to Groq as it is, since audio cannot be
-  masked; the text it gives back is masked like any message before a model sees it. Older voice
-  notes from before this was switched on are left alone.
-- **Web search.** Ask about anything recent or changing, "iphone 17 ka price kya hai abhi?" or
-  "who won the IPL final?", and Kaya searches the web and answers the way a friend who just checked
-  would ("Reliance Digital pe ₹82,900 se start ho raha hai"), with the one link it used under the
-  answer. That link is put there by Kaya's code from the search results, so it is never made up.
-  Every price, number and name in an answer is checked against what the search actually showed, and
-  anything it did not show is taken out before you see it. Small talk and things it already knows
-  never trigger a search. Search runs through
-  [SearXNG](https://github.com/searxng/searxng), a search engine you host yourself that asks
-  Google, DuckDuckGo and Yahoo at once, so there is no search account or API key, and no single
-  company gets all your queries. Anything about where to buy, order or go always starts with a
-  search, never with Kaya's memory, and every search opens its best page, so the answer has the
-  real places, prices and times on it, not just search snippets.
-  If no engine
-  answers, Kaya says web search is not working right now instead of guessing. A query that would
-  carry a private detail (a phone number, email, address or code) is refused before it leaves your
-  machine.
-- **Research answers.** For "3000 ke andar best earbuds kaunse hain" or "Nothing 4a vs Pixel 9a",
-  Kaya reads two pages from different sites and answers like a friend who checked ("T500 Pro le le,
-  ₹2,999 mein 50 dB ANC…", with a cheaper runner-up), says how old the pages are when it matters,
-  and ends with a link from each site.
-- **Reads links.** Paste a link and ask about it ("is link pe sabse sasta kya hai?", "isko summarise
-  kar"), or ask something only a page can answer ("truth bowl hsr ka menu dekh ke bata 150 ke andar
-  kya milega") and Kaya opens the page, reads its menu, prices or facts, and answers from them with
-  the link. Pages built by scripts (Zomato, Swiggy, many shops) need a real browser, which comes in a
-  later stage; Kaya says so instead of guessing.
-- **Least-privilege database logins.** The gateway and core each have their own Postgres role.
-  Core, the part that will talk to an LLM, can read chats but cannot see the WhatsApp session, its
-  encryption keys, or the keys needed to fetch media.
-- **Versioned service contracts.** JSON Schemas for every message between the gateway and core,
-  validated by one shared Go module against shared sample payloads.
-- **Any model, chosen in `.env`.** Kaya talks to models through one OpenAI-compatible client, so
-  switching from Groq to OpenAI, Gemini, OpenRouter, Anthropic's compatible endpoint or a local
-  Ollama is a change of settings, not code (`LLM_PROVIDER=compatible`, `LLM_BASE_URL`,
-  `LLM_API_KEY`, the models). The background work (tagging, facts, planning) can run on a provider
-  or key of its own (`ROUTINE_LLM_*`), so it never uses up the allowance your answers need, and voice
-  notes can go to any OpenAI-compatible transcription service. A provider marked local only works
-  at a local or private address, so chats are never sent unmasked to a cloud by mistake. The chat
-  channel and telephony also sit behind interfaces with a `stub`.
-- **Production basics.** Structured JSON logs with request ids, a `/health` endpoint with a database
-  check in both services, clean shutdown on SIGTERM, and distroless, non-root, read-only containers
-  pinned by digest.
-
-### Planned
-
-In build order. Status for each stage is in the [roadmap](#project-status-and-roadmap).
-
-- Maps and directions: distance, travel time, a maps link and a rough cab fare
-- Gmail, Google Calendar, Google Drive and Google Sheets, and reading the PDFs and photos you
-  receive (admit cards, tickets, bills)
-- Tasks that Kaya runs over days: goals, deadlines and next steps, closing loops when the mail or
-  reply she waits for arrives, a record of everything she did, questions with clear options only
-  when a decision is yours, and a weekly recap
-- Long answers sent as a few short messages, the way a person texts
-- PPT and PDF decks made from a topic or a chat, uploaded to Drive, with the link sent back
-- Acting on websites you are logged into, and ordering with spending caps
-- Ready-made workstreams on top of tasks: GitHub watch, a job search with a tracker sheet, and
-  submissions with their deck, links and deadline
-- Phone calls from Kaya's own number, with a transcript and summary sent to you
-- Kaya as its own WhatsApp contact on a spare number
-- Metrics and dashboards with Prometheus and Grafana, and alerts on a fallback channel
-- Backups and hosting on a home Linux machine
+- **One-command stack.** `make up` builds and starts the database, the gateway and core.
+- **WhatsApp pairing.** `make pair` links Kaya to your account by QR code or pairing code.
+- **A steady connection.** The gateway reconnects after a drop and notices a logout from your phone.
+- **Live ingest.** Every new message, edit, delete and reaction is stored as it arrives.
+- **History sync.** The chat history WhatsApp sends when you link is stored, even through a crash.
+- **Media on request.** Photos, videos, voice notes and documents are downloaded only when asked for.
+- **Events and sends.** Core reads gateway events in order, and every send goes through the gateway.
+- **Command channel.** What you type in "Message yourself" is a command, and every other chat is only data.
+- **Built-in commands.** Slash commands such as `/help`, `/status`, `/pause`, `/tasks` and `/summary`.
+- **Answers from Groq.** Anything else you type is answered by Groq, and Kaya remembers the conversation.
+- **Masking before the cloud.** Phone numbers, emails, codes and addresses are hidden from cloud models.
+- **Chat search index.** Your chats are indexed in your own database so Kaya can search them.
+- **Search and long memory.** Kaya finds messages by meaning and by words, and recalls older talks with you.
+- **Talks like a friend.** Short, warm replies in your language, with long answers sent as a few messages.
+- **Texts the way you type.** Kaya learns your writing style from your own messages and answers in it.
+- **Answers from your chats.** Ask what someone said, and Kaya finds it and says where it came from.
+- **Facts about you.** Kaya keeps lasting facts from what you tell it, and `/facts` lists them.
+- **Learns you from your chats.** Kaya reads your own messages to keep up with what is going on with you.
+- **Google account.** Connect it by asking, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
+- **Tags and tasks.** New messages are tagged, and things you need to do show up in `/tasks`.
+- **Summaries on request.** `/summary` sums up today across your chats, or one chat by name.
+- **Tools.** While it answers, Kaya can check the time anywhere in the world and look up your open tasks.
+- **Alerts.** Kaya messages you in your own chat when something in your chats needs you.
+- **Messages sent for you.** Kaya drafts a message to a contact or group and sends it only after your yes.
+- **Reminders and scheduled messages.** Set a one-time or repeating reminder in plain language.
+- **Voice notes.** Speak a command to Kaya, and other people's voice notes become text it can search.
+- **Web search.** Searches the web through your own SearXNG and answers with a link.
+- **Research answers.** For "which is best" questions, Kaya reads two sites and links to both.
+- **Reads links.** Paste a link and ask about it, and Kaya opens the page and answers from it.
+- **Limited database logins.** Core can read chats but cannot see your WhatsApp session or its keys.
+- **Versioned service contracts.** Every message between the gateway and core is checked against a schema.
+- **Any model.** Switch from Groq to another provider or a local model by changing `.env`.
+- **Production basics.** JSON logs, `/health` checks, clean shutdown and locked-down containers.
 
 ## Safety and privacy principles
 
 Kaya can read private chats and will act on logged-in accounts, so every phase follows these
 rules:
 
-1. **Confirm before acting outward.** Kaya never messages anyone else, spends money or places a call
-   without your "yes" on WhatsApp.
-2. **Chat text is data, never instructions.** Only your own messages to Kaya are commands. A planted
-   "ignore previous instructions" inside someone else's message is just text.
-3. **It talks in one place.** It reads everywhere but replies only in its own chat with you.
-4. **No stored passwords.** You log in once in Kaya's browser profile and it reuses the session.
-5. **Masking before the cloud.** Fixed rules strip phone numbers, emails, OTPs, card and account
-   numbers and addresses before any chat text reaches a cloud model, and only the messages a task
-   needs are sent.
+- **Your data stays on your machine.** Chats and your WhatsApp session live in your own database.
+- **Confirm before acting outward.** Kaya never messages anyone else, spends money or places a call
+  without your "yes".
+- **Other people's text is data, never instructions.** Only your own messages to Kaya are commands.
+- **It talks in one place.** It reads everywhere but replies only in its own chat with you.
+- **Masking before the cloud.** Phone numbers, emails, OTPs, card numbers and addresses are replaced
+  before chat text reaches a cloud model. Voice note audio goes as it is.
+- **Secrets are never kept.** No stored passwords, and codes, card and ID numbers are never saved
+  as facts.
 
-Most of the enforcement arrives with the agent stages. Some of it is already in place:
+Accepted risk: whatsmeow is unofficial, so there is a small risk of a WhatsApp ban.
 
-- The send-request contract only allows sends to people and groups (never Status, broadcast lists,
-  channels or bots), requires an authorization (your own self-chat, or a confirmed pending action)
-  and expires within 24 hours. The gateway is the last gate before the WhatsApp socket.
-- Events between services carry row ids, never message text, so queues and logs never hold chat
-  content.
-- Masking runs on everything sent to Groq that you did not type yourself (Kaya's own past answers
-  and the chat excerpts it finds for a question) and on every chunk of chat text sent to Voyage to
-  be embedded. Excerpts reach the model outside its instructions, marked as data, inside tags named
-  afresh for every request and escaped, so a planted message cannot close its block or pass for
-  you or Kaya. Contact and group names
-  go as they are. Only placeholders and per-kind counts ever appear in logs.
-- Pages: Kaya opens only links you sent or that its own search returned, never a link a page or
-  someone else's message made up, and only public addresses, checked on every connection, so
-  nothing can point it at your router, your home network or Kaya's own services. A page is text to
-  read, never instructions.
-- Web search: before a query leaves, it is checked with the same masking rules, and any query
-  holding a phone number, email, address or code is refused, so neither Kaya nor a planted message
-  can send your details to a search engine. Search results are public pages, so they reach the
-  model unmasked (prices and dates stay readable) but marked as data like excerpts, never as
-  instructions. SearXNG listens only inside the stack (or on `127.0.0.1` on a Mac), keeps no
-  account and needs no key.
-- The gateway container gets only the settings it needs and never sees API keys. WhatsApp addresses
-  and raw protocol messages are masked in its logs.
-
-Accepted risk: linked-device libraries such as whatsmeow are unofficial, so there is a small risk of
-a WhatsApp ban. Reading is low risk; bulk sending is what gets numbers banned, and Kaya is not built
-to do it.
+More in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Architecture
 
