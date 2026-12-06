@@ -345,6 +345,7 @@ BEGIN
     AND NOT has_table_privilege('kaya_gateway', 'fact_learning', 'SELECT'), 'the gateway cannot read the facts';
   ASSERT has_table_privilege('kaya_core', 'chat_learning', 'SELECT, UPDATE')
     AND NOT has_table_privilege('kaya_core', 'chat_learning', 'INSERT')
+    AND NOT has_table_privilege('kaya_core', 'chat_learning', 'DELETE')
     AND NOT has_table_privilege('kaya_gateway', 'chat_learning', 'SELECT'), 'core moves learning from chats but cannot add it, and the gateway cannot read the note';
   ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'messages_body_search_idx'), 'message text has a keyword index';
   ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'contacts_name_trgm_idx')

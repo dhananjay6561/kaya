@@ -13,12 +13,15 @@ CREATE TABLE chat_learning (
 COMMENT ON TABLE chat_learning IS 'Learning from what DJ types in his own chats: one row, moved in the same transaction as the facts and the note a batch gave, so no message is read twice';
 COMMENT ON COLUMN chat_learning.message_id IS 'messages.id of the last of his messages read; zero before the first';
 COMMENT ON COLUMN chat_learning.usage_day IS 'The day in DJ''s time zone that usage_tokens counts';
-COMMENT ON COLUMN chat_learning.lately IS 'What is going on with him lately, a few lines the routine model rewrites from each batch; empty until the first';
+COMMENT ON COLUMN chat_learning.lately IS 'What is going on with him lately, a few lines the heavy model rewrites from each batch; empty until the first';
 COMMENT ON COLUMN chat_learning.lately_through IS 'When the newest message the note was written from was sent; an old note is not shown';
 
 INSERT INTO chat_learning DEFAULT VALUES;
 
 GRANT SELECT, UPDATE ON chat_learning TO kaya_core;
 
+COMMENT ON COLUMN facts.message_id IS 'messages.id of the /remember command, the question, or the message of DJ''s own in any chat it was learned from. Not a foreign key: the chat tables belong to the gateway.';
+
 -- migrate:down
+COMMENT ON COLUMN facts.message_id IS 'messages.id of the /remember command or the question it was learned from. Not a foreign key: the chat tables belong to the gateway.';
 DROP TABLE chat_learning;
