@@ -70,7 +70,7 @@ func ReadPage(f PageFetcher, model llm.Provider, private func(string) bool) agen
 			if private(args.LookingFor) {
 				return "", agent.Problemf("looking_for holds a private detail, such as a phone number or an address. Leave it out.")
 			}
-			if privateInLink(private, args.URL) {
+			if !agent.OwnerWrote(ctx, args.URL) && privateInLink(private, args.URL) {
 				return "", agent.Problemf("the link carries a private detail, such as a phone number, an email or a code, so it is not opened.")
 			}
 			page, err := f.Fetch(ctx, args.URL)

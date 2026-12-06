@@ -83,7 +83,9 @@ func (e *Error) Error() string { return fmt.Sprintf("google refused: %s (HTTP %d
 
 func (o OAuth) client() *http.Client {
 	if o.HTTP != nil {
-		return o.HTTP
+		c := *o.HTTP
+		c.CheckRedirect = noRedirect
+		return &c
 	}
 	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
 }
