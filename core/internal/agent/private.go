@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -191,6 +192,15 @@ func OwnerWroteToken(ctx context.Context, token string) bool {
 		}
 	}
 	return false
+}
+
+var numberRe = regexp.MustCompile(`\pN+`)
+
+// OwnerWroteNumber says whether DJ wrote exactly this run of digits in the words this run was
+// given, whatever stood around it: "2500" is his in "Rs.2500/-", and "250" or "25000" are not.
+func OwnerWroteNumber(ctx context.Context, number string) bool {
+	owner, _ := ctx.Value(ownerKey{}).(string)
+	return number != "" && slices.Contains(numberRe.FindAllString(owner, -1), number)
 }
 
 // LinksIn is the links written in text, as the link checks see them: with or without a scheme,

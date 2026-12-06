@@ -226,6 +226,12 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 				if content, done, err = o.propose(ctx, call, limit, &res); err != nil {
 					return res, err
 				}
+				// A proposing tool that reads other people's text (the mail an answer is to) makes
+				// the run private like any other reading, whether it proposed or refused.
+				if o.Tools.tools[call.Name].Untrusted && (done.Outcome == Proposed || done.Outcome == Failed) {
+					secret.read()
+					secret.returned()
+				}
 			case o.Tools.tools[call.Name].Untrusted:
 				guide := o.Tools.tools[call.Name].Guide
 				if content, done, err = o.run(ctx, call, limit-fenceTokens-o.guideTokens(guide)); err != nil {
@@ -375,8 +381,14 @@ func (o *Options) propose(ctx context.Context, call llm.ToolCall, limit int, res
 	}
 	res.Proposed = &stored
 	done.Outcome, done.Elapsed = Proposed, time.Since(started)
-	return o.out("Nothing is done yet: it waits for their yes. Below your answer they will see exactly this and be asked to reply yes or no: "+
-		p.Summary+". In your answer just say briefly what you have drafted; do not ask for the yes yourself and never say it is done.", call, limit), done, nil
+	// What an Untrusted tool proposes may hold words other people wrote, which the model is not
+	// given as plain text: DJ sees all of it in the question itself.
+	shown := "exactly this and be asked to reply yes or no: " + p.Summary + "."
+	if tool.Untrusted {
+		shown = "exactly what would be done, with every detail, and be asked to reply yes or no."
+	}
+	return o.out("Nothing is done yet: it waits for their yes. Below your answer they will see "+shown+
+		" In your answer just say briefly what you have drafted; do not ask for the yes yourself and never say it is done.", call, limit), done, nil
 }
 
 // room is how many tokens the next result may take: its share of what the request leaves, the
