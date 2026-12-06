@@ -90,8 +90,10 @@ func TestUploadSendsTheFileOnlyToTheAddressItAskedFor(t *testing.T) {
 	}
 	d, f := newDrive(t, nil)
 	for _, bad := range []NewFile{
-		{Name: "a.pdf", Size: 0, Content: strings.NewReader("")}, {Name: " ", Size: 1, Content: strings.NewReader("a")},
-		{Name: "a.pdf", Size: 1}, {Key: "x' or name contains '", Name: "a.pdf", Size: 1, Content: strings.NewReader("a")},
+		{Name: "a.pdf", Size: 0, Content: strings.NewReader("")},
+		{Name: " ", Size: 1, Content: strings.NewReader("a")},
+		{Name: "a.pdf", Size: 1},
+		{Key: "x' or name contains '", Name: "a.pdf", Size: 1, Content: strings.NewReader("a")},
 	} {
 		if _, err := d.Upload(bg, "dev@example.com", bad); err == nil || len(f.requests) != 0 {
 			t.Errorf("%+v: %v, %d requests", bad, err, len(f.requests))
