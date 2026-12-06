@@ -501,8 +501,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   his own chat in the last 30 minutes (`files.Sent.Latest`: from him, live, not deleted, not one
   Kaya sent there, not stamped in the future), at most 50 MB, and proposes it by a name cleaned
   of path, link and formatting marks and shown between quotes (a photo, which has none, is named
-  by what it is and when), followed by what code knows of it: kind, type, size, when it was
-  sent, and whether it was forwarded from someone else. After his yes the executor asks
+  by what it is and when), followed by what code knows of it: kind, the type it was sent as,
+  size, when it was sent, and whether it was forwarded from someone else. After his yes the executor asks
   the gateway for the file through `media_requests`, waits for it, reads it from the read-only
   media folder by its hash (opened inside that folder, `os.OpenRoot`, so a link planted there
   leads nowhere else), and uploads it private to him in a resumable upload; the address
