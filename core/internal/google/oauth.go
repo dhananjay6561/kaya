@@ -18,7 +18,7 @@ import (
 type Endpoints struct{ Auth, Token, Revoke, UserInfo string }
 
 // Live is Google's own endpoints.
-var Live = Endpoints{
+var Live = Endpoints{ //nolint:gosec // addresses, not credentials
 	Auth:     "https://accounts.google.com/o/oauth2/v2/auth",
 	Token:    "https://oauth2.googleapis.com/token",
 	Revoke:   "https://oauth2.googleapis.com/revoke",
@@ -98,7 +98,7 @@ func (o OAuth) post(ctx context.Context, endpoint string, form url.Values, out a
 // do sends req and reads a JSON answer into out. An error never carries the request, whose form
 // holds codes and tokens.
 func (o OAuth) do(req *http.Request, out any) error {
-	res, err := o.client().Do(req)
+	res, err := o.client().Do(req) //nolint:gosec // the address is one of the configured endpoints
 	if err != nil {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {

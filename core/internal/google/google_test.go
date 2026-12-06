@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +57,7 @@ func newFake(t *testing.T) *fake {
 			fail("invalid_grant")
 		default:
 			f.issued++
-			out := map[string]any{"access_token": "access-" + string(rune('0'+f.issued)), "expires_in": 3600, "scope": "openid email"}
+			out := map[string]any{"access_token": "access-" + strconv.Itoa(f.issued), "expires_in": 3600, "scope": "openid email"}
 			if r.PostForm.Get("grant_type") == "authorization_code" && f.refresh != "" {
 				out["refresh_token"] = f.refresh
 			}
@@ -334,8 +335,10 @@ func TestDisconnectForgetsTheAccountAndRevokesItAtGoogle(t *testing.T) {
 
 func TestPastedFinishesOnlyTheCallbackAddress(t *testing.T) {
 	r := newRig(t)
-	for _, other := range []string{"connect google", "https://example.com/google/callback?state=x&code=y",
-		"see http://127.0.0.1:3000/google/callback?state=x&code=y", "http://127.0.0.1:3000/google/callback"} {
+	for _, other := range []string{
+		"connect google", "https://example.com/google/callback?state=x&code=y",
+		"see http://127.0.0.1:3000/google/callback?state=x&code=y", "http://127.0.0.1:3000/google/callback",
+	} {
 		if _, handled, err := r.a.Pasted(bg, other); handled || err != nil {
 			t.Fatalf("%q was taken for a callback: %v", other, err)
 		}
