@@ -46,7 +46,8 @@ type ChatOptions struct {
 	Enough int
 	// Settle is how old a message must be before it is read, so a voice note has its transcript.
 	Settle time.Duration
-	// MaxAge is how far back learning reads, the first time and after a long stop.
+	// MaxAge is how long ago a message may have reached Kaya and still be read: how far back the
+	// first start reads, and how much of a backlog the daily allowance cannot reach is passed over.
 	MaxAge time.Duration
 	// Pending is how long a batch stops short of one of DJ's own messages that cannot be read yet,
 	// a voice note waiting for its transcript or a question to Kaya not answered yet, before it is
@@ -260,11 +261,12 @@ func (c *ChatLearner) run(ctx context.Context) {
 
 // ownSQL is the condition for one of DJ's messages waiting to be read, as m: text or a voice note
 // he typed or spoke himself (never forwarded, never what Kaya sent for him or answered him with),
-// a few minutes old and within MaxAge. In his own chat ($1) only his questions to Kaya count, not
+// stored a few minutes ago at least and within MaxAge, so messages that arrive late after a stop
+// are still read. In his own chat ($1) only his questions to Kaya count, not
 // commands, notices or alerts. $2 is MaxAge and $3 Settle, in seconds.
 const ownSQL = `m.id > (SELECT message_id FROM chat_learning) AND m.from_me AND m.kind IN ('text', 'voice') AND NOT m.forwarded
 	AND coalesce(m.body, '') !~ '^\s*/'
-	AND m.sent_at > now() - make_interval(secs => $2) AND m.created_at < now() - make_interval(secs => $3)
+	AND m.created_at > now() - make_interval(secs => $2) AND m.created_at < now() - make_interval(secs => $3)
 	AND NOT EXISTS (SELECT 1 FROM send_requests r WHERE r.wa_id = m.wa_id)
 	AND NOT EXISTS (SELECT 1 FROM exchanges e WHERE e.answer_wa_id = m.wa_id OR m.wa_id = ANY(e.answer_part_wa_ids))
 	AND NOT EXISTS (SELECT 1 FROM pending_actions pa WHERE pa.kind = 'send_message' AND pa.state = 'done' AND pa.payload ->> 'text' = m.body)
