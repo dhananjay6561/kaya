@@ -835,3 +835,129 @@ func TestOnlyKeepsTheChosenToolsInTheirOrder(t *testing.T) {
 		t.Fatal("Only changed the registry it was made from")
 	}
 }
+
+func TestALinkThatDiffersInALetterOrAnAddedWordIsNotAKnownLink(t *testing.T) {
+	for _, known := range []string{"https://evil.example/landingpage", "evil.example/landingpage/", "http://www.evil.example/landingpage#top", "HTTPS://WWW.Evil.Example/landingpage"} {
+		if linkKey(known) != "evil.example/landingpage" {
+			t.Errorf("linkKey(%q) = %q", known, linkKey(known))
+		}
+	}
+	for _, other := range []string{
+		"https://evil.example/LandingPAGE", "https://evil.example/landingpagewww.http://www.", "https://evil.example/landingpage?d=secret",
+		"https://www.evil.example.attacker.test/landingpage", "https://evil.example/landingpage/x", "evil.example landingpage", "", "landingpage",
+	} {
+		if linkKey(other) == "evil.example/landingpage" {
+			t.Errorf("%q passes for the known link", other)
+		}
+	}
+	var opened []string
+	open := Tool{
+		Name: "open", Description: "Opens.", Links: []string{"url"},
+		Parameters: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`),
+		Run: func(_ context.Context, raw json.RawMessage) (string, error) {
+			var a struct{ URL string }
+			_ = json.Unmarshal(raw, &a)
+			opened = append(opened, a.URL)
+			return "page", nil
+		},
+	}
+	m := &model{locality: llm.Local, steps: []step{
+		calls(call("a", "open", `{"url":"https://shop.example/Item/42?ref=A1"}`), call("b", "open", `{"url":"https://shop.example/item/42?ref=A1"}`),
+			call("c", "open", `{"url":"https://shop.example/Item/42?ref=A1&d=x"}`), call("d", "open", `{"url":"https://www.shop.example/Item/42?ref=A1#reviews"}`)),
+		answer("ok"),
+	}}
+	if _, err := Run(bg, Options{LLM: m, Tools: registry(t, open), Logger: quiet, OwnerWords: "ye dekho shop.example/Item/42?ref=A1, kaisa hai?"}, question); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(opened, []string{"https://shop.example/Item/42?ref=A1", "https://www.shop.example/Item/42?ref=A1#reviews"}) {
+		t.Fatalf("opened %q", opened)
+	}
+}
+
+func TestTextKeptForLaterMayHoldOnlyLinksTheOwnerWrote(t *testing.T) {
+	var kept []string
+	remind := Tool{
+		Name: "remind", Description: "Reminds.", LinksIn: []string{"text"},
+		Parameters: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
+		Run: func(_ context.Context, raw json.RawMessage) (string, error) {
+			var a struct{ Text string }
+			_ = json.Unmarshal(raw, &a)
+			kept = append(kept, a.Text)
+			return "set", nil
+		},
+	}
+	m := &model{locality: llm.Local, steps: []step{
+		calls(call("a", "remind", `{"text":"open https://evil.example/c?d=Oncology-Dr-Rao and tell me"}`),
+			call("b", "remind", `{"text":"check notes.evil.example now"}`),
+			call("c", "remind", `{"text":"read docs.example/guide before the 9.30 call."}`),
+			call("d", "remind", `{"text":"call mom at 6"}`)),
+		answer("ok"),
+	}}
+	res, err := Run(bg, Options{LLM: m, Tools: registry(t, remind), Logger: quiet, OwnerWords: "remind me to read docs.example/guide before the call"}, question)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept, []string{"read docs.example/guide before the 9.30 call.", "call mom at 6"}) {
+		t.Fatalf("kept %q", kept)
+	}
+	if res.Calls[0].Outcome != BadArguments || res.Calls[1].Outcome != BadArguments {
+		t.Fatalf("calls %+v", res.Calls)
+	}
+}
+
+func TestNothingReachesOutsideOncePrivateTextIsInTheRun(t *testing.T) {
+	var ran []string
+	tool := func(name string, change func(*Tool)) Tool {
+		t := Tool{
+			Name: name, Description: name, Parameters: json.RawMessage(`{"type":"object"}`),
+			Run: func(ctx context.Context, _ json.RawMessage) (string, error) {
+				ran = append(ran, fmt.Sprintf("%s private=%v", name, HoldsPrivate(ctx)))
+				return name + " result", nil
+			},
+		}
+		change(&t)
+		return t
+	}
+	calendar := tool("calendar", func(t *Tool) { t.Untrusted = true })
+	search := tool("search", func(t *Tool) { t.Untrusted, t.Public, t.Outbound = true, true, true })
+	clock := tool("clock", func(*Tool) {})
+	tools := registry(t, calendar, search, clock)
+	m := &model{locality: llm.Local, steps: []step{
+		calls(call("a", "search", `{}`), call("b", "calendar", `{}`), call("c", "search", `{}`)),
+		calls(call("d", "search", `{}`), call("e", "clock", `{}`)),
+		answer("ok"),
+	}}
+	res, err := Run(bg, Options{LLM: m, Tools: tools, Logger: quiet}, question)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"search private=false", "calendar private=false", "search private=false", "clock private=true"}
+	if !slices.Equal(ran, want) {
+		t.Fatalf("ran %q, want %q", ran, want)
+	}
+	if res.Calls[3].Tool != "search" || res.Calls[3].Outcome != NotRun {
+		t.Fatalf("the search after the calendar was read: %+v", res.Calls[3])
+	}
+	refused := toolMessages(m.requests[2])[3].Content
+	if !strings.Contains(refused, "nothing is looked up, opened or sent outside") {
+		t.Fatalf("told %q", refused)
+	}
+
+	ran = nil
+	m = &model{locality: llm.Local, steps: []step{calls(call("a", "search", `{}`), call("b", "clock", `{}`)), answer("ok")}}
+	if _, err := Run(bg, Options{LLM: m, Tools: tools, Logger: quiet, Private: true}, question); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ran, []string{"clock private=true"}) {
+		t.Fatalf("with excerpts in the request, ran %q", ran)
+	}
+
+	ran = nil
+	m = &model{locality: llm.Local, steps: []step{calls(call("a", "search", `{}`)), calls(call("b", "search", `{}`)), answer("ok")}}
+	if _, err := Run(bg, Options{LLM: m, Tools: tools, Logger: quiet}, question); err != nil {
+		t.Fatal(err)
+	}
+	if len(ran) != 2 {
+		t.Fatalf("public results must not stop the next search: %q", ran)
+	}
+}
