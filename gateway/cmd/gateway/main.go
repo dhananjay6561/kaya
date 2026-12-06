@@ -143,6 +143,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		Version: version,
 		Checks:  map[string]httpapi.Checker{"db": db},
 		Info:    map[string]func() any{"whatsapp": func() any { return conn.Status() }},
+		Hosts:   httpapi.LocalHosts(cfg.Port),
 	})
 	logger.Info("gateway started", "addr", addr, "data_dir", cfg.DataDir)
 
