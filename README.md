@@ -290,6 +290,7 @@ erDiagram
         bigint question_message_id UK
         text answer_wa_id "Kaya's answer, its first message"
         text_array answer_part_wa_ids "the rest, when sent as a few"
+        boolean from_others "answer drew on other people's text"
         timestamptz created_at
     }
     chunks {
