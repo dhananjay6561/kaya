@@ -499,18 +499,24 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   itself, so nothing else in his Drive can be reached whatever the model is told. `drive_upload`
   is an outward tool with no argument for the file: it takes the newest file DJ himself sent to
   his own chat in the last 30 minutes (`files.Sent.Latest`: from him, live, not deleted, not one
-  Kaya sent there), at most 50 MB, and proposes it by a name cleaned of path and formatting marks
-  (a photo, which has none, is named by what it is and when). After his yes the executor asks
+  Kaya sent there, not stamped in the future), at most 50 MB, and proposes it by a name cleaned
+  of path, link and formatting marks and shown between quotes (a photo, which has none, is named
+  by what it is and when), followed by what code knows of it: kind, type, size, when it was
+  sent, and whether it was forwarded from someone else. After his yes the executor asks
   the gateway for the file through `media_requests`, waits for it, reads it from the read-only
-  media folder by its hash, and uploads it private to him in a resumable upload; the address
+  media folder by its hash (opened inside that folder, `os.OpenRoot`, so a link planted there
+  leads nowhere else), and uploads it private to him in a resumable upload; the address
   Google answers with is used only when it is the upload address asked, so the bytes and the
   token go nowhere else, and the action's id is kept on the file (`appProperties`), so a yes
   that runs twice adds one file. A type Drive would convert (`application/vnd.google-apps.*`) is
   never passed on. `drive_files` lists what Kaya added, as data, without links. `drive_share`,
   outward too, opens one of those files to anyone who has its link (reader, not findable by
-  search), after a question that names the file and says what opening it means; the link is
-  built by code from the checked id and reaches DJ straight from the executor, never through the
-  model. Both proposing tools read a file's name, which someone else may have chosen, so they
+  search), after a question that names the file, says when it was added and how large it is,
+  warns when another file has the same name, and says what opening it means. A link is built by
+  code from the checked id and sent to DJ as a message of its own, so it is in no answer that is
+  remembered and shown to the model again; and what any confirmed action answers is remembered
+  as a record (`from_others`), since it can hold a name someone else chose. One confirmed Drive
+  action has six minutes in all. Both proposing tools read a file's name, which someone else may have chosen, so they
   are `Untrusted` and record it with `agent.NotePrivate`.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
