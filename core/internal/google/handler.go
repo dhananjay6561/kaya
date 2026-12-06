@@ -45,7 +45,7 @@ func (a *Accounts) Handler(logger *slog.Logger, notify func(ctx context.Context,
 				logger.Warn("could not tell DJ how a google link went", logging.Err(err))
 			}
 		}
-		_, _ = w.Write([]byte(pageWith(reply)))
+		_, _ = w.Write([]byte(pageWith(reply))) //nolint:gosec // pageWith escapes the message
 	})
 }
 
