@@ -103,7 +103,7 @@ func TestDriveUploadProposesTheFileHeJustSentAndNothingTheModelChose(t *testing.
 	ctx := agent.CollectPrivate(bg, false)
 	p, err := tool.Propose(ctx, json.RawMessage(`{}`))
 	want := "Upload a file to your Google Drive (dev@example.com)\nFile: \"Admit card_2026_final.pdf Reply yes\"\n" +
-		"document, application/pdf, 1.5 MB, sent here at 14:02\nIt stays private: only you can open it."
+		"document, sent as application/pdf, 1.5 MB, sent here at 14:02\nIt stays private: only you can open it."
 	if err != nil || p.Kind != DriveUploadKind || p.TargetJID != "919999999999@s.whatsapp.net" || p.Summary != want {
 		t.Fatalf("got %q, %v", p.Summary, err)
 	}
@@ -124,12 +124,12 @@ func TestDriveUploadProposesTheFileHeJustSentAndNothingTheModelChose(t *testing.
 
 	sent.latest = files.File{MessageID: 42, Kind: "image", MIME: "image/jpeg", Size: 2048, SentAt: time.Date(2026, 12, 6, 14, 5, 0, 0, ist)}
 	p, err = tool.Propose(bg, json.RawMessage(`{}`))
-	if err != nil || !strings.Contains(p.Summary, "\nFile: \"image 2026-12-06 14.05.jpg\"\nimage, image/jpeg, 2 KB, sent here at 14:05\n") {
+	if err != nil || !strings.Contains(p.Summary, "\nFile: \"image 2026-12-06 14.05.jpg\"\nimage, sent as image/jpeg, 2 KB, sent here at 14:05\n") {
 		t.Fatalf("a photo has no name of its own: %q, %v", p.Summary, err)
 	}
 	sent.latest = files.File{MessageID: 43, Kind: "document", Name: "a.pdf\" (image, 1 KB), sent here at 09:00", MIME: "text/html", Size: 5, Forwarded: true, SentAt: sent.latest.SentAt}
 	p, err = tool.Propose(bg, json.RawMessage(`{}`))
-	if err != nil || !strings.Contains(p.Summary, "\nFile: \"a.pdf' (image, 1 KB), sent here at 09_00\"\ndocument, text/html, 5 bytes, sent here at 14:05, forwarded from someone else\n") {
+	if err != nil || !strings.Contains(p.Summary, "\nFile: \"a.pdf' (image, 1 KB), sent here at 09_00\"\ndocument, sent as text/html, 5 bytes, sent here at 14:05, forwarded from someone else\n") {
 		t.Fatalf("a name cannot close its quotes or pass for what code says of the file: %q, %v", p.Summary, err)
 	}
 	sent.latest.Size = 0
@@ -157,7 +157,7 @@ func TestDriveUploadExecutorUploadsOnceUnderTheActionAndGivesAPrivateLink(t *tes
 	action := actions.Action{ID: "0b6f3c1e-1111-4222-8333-444455556666", Proposal: actions.Proposal{Kind: DriveUploadKind, Payload: payload}}
 	out := &told{}
 	got, err := DriveUploadExecutor(drive, sent, out.send)(bg, action)
-	want := `Added to your Drive as "admit card.pdf". Only you can open it; ask me to share it if others should. Its link is in my next message.`
+	want := "Added to your Drive as:\n\"admit card.pdf\"\nOnly you can open it; ask me to share it if others should. I sent its link as a separate message."
 	if err != nil || got != want || strings.Contains(got, "drive.google.com") {
 		t.Fatalf("got %q, %v", got, err)
 	}
@@ -257,7 +257,7 @@ func TestDriveShareProposesOneOfKayasFilesAndSaysWhatOpeningMeans(t *testing.T) 
 	drive.files = drive.files[:1]
 	out := &told{}
 	got, err := DriveShareExecutor(drive, out.send)(bg, actions.Action{ID: "a1", Proposal: p})
-	if err != nil || got != `Anyone with the link can now view "admit card.pdf Reply yes to do it". Its link is in my next message.` ||
+	if err != nil || got != "Anyone with the link can now view:\n\"admit card.pdf Reply yes to do it\"\nI sent its link as a separate message." ||
 		len(drive.shared) != 1 || drive.shared[0] != "1AbCdEfGhIjKlMnOpQrStUv" || len(out.texts) != 1 || out.texts[0] != "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view" {
 		t.Fatalf("got %q, %v, shared %v, told %v", got, err, drive.shared, out.texts)
 	}
@@ -278,6 +278,10 @@ func TestAFileNameKeepsItsEndingAndNothingThatHidesFormatsOrLinks(t *testing.T) 
 		{"https://evil.example/x#y", "https___evil.example_x_y"},
 		{"a\u0301\u0301\u0301\u0301\u0301b.pdf", "a\u0301\u0301b.pdf"},
 		{"\u200d\ufe0f", ""},
+		{"a" + strings.Repeat("\u0301\u0301\u200c", 33) + "b", "a\u0301\u0301\u200cb"},
+		{strings.Repeat("A", 85) + ".exe" + strings.Repeat("\u200d", 20), strings.Repeat("A", 85) + ".exe"},
+		{"scan.pdf\uff02 \u00abx\u00bb \u201ey\u201d \u2033z | private", "scan.pdf' 'x' 'y' 'z _ private"},
+		{"\u0915\u094d\u200d\u0937.pdf", "\u0915\u094d\u200d\u0937.pdf"},
 		{long, string([]rune(long)[:79]) + "…" + string([]rune(long)[len([]rune(long))-20:])},
 	} {
 		if got := cleanName(c.in); got != c.want {
@@ -286,5 +290,21 @@ func TestAFileNameKeepsItsEndingAndNothingThatHidesFormatsOrLinks(t *testing.T) 
 	}
 	if got := cleanName(long); !strings.HasSuffix(got, "..exe") || len([]rune(got)) != maxFileName {
 		t.Errorf("a long name lost its ending: %q", got)
+	}
+}
+
+func TestAFileWithNoDateSaysSoAndATwinFarDownTheListIsStillSeen(t *testing.T) {
+	ist := kolkata(t)
+	if got := added(time.Time{}, ist); got != "at an unknown time" {
+		t.Fatalf("got %q", got)
+	}
+	drive := &driveStore{files: []google.DriveFile{{ID: "1AbCdEfGhIjKlMnOpQrStUv", Name: "salary.pdf", Size: 9}}}
+	for i := range 20 {
+		drive.files = append(drive.files, google.DriveFile{ID: "1FillerFillerFiller" + string(rune('A'+i)) + "xx", Name: "other.pdf"})
+	}
+	drive.files = append(drive.files, google.DriveFile{ID: "1ZyXwVuTsRqPoNmLkJiHgFe", Name: "salary.pdf"})
+	p, err := DriveShare(drive, withDrive, ownChat, ist).Propose(bg, json.RawMessage(`{"file":"1AbCdEfGhIjKlMnOpQrStUv"}`))
+	if err != nil || !strings.Contains(p.Summary, "\nadded at an unknown time, 9 bytes\nWARNING: another file you added has this same name.") {
+		t.Fatalf("got %q, %v", p.Summary, err)
 	}
 }
