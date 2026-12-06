@@ -453,23 +453,36 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `gmail_search` runs a Gmail search and lists at most eight mails, newest first: id, time,
   unread, sender, subject and the first words, read with `format=metadata`, so a search never
   fetches a mail's text. `gmail_read` reads one mail by id: its plain part, or its HTML with
-  scripts, styles, comments and tags taken out, cut by the tool itself to its own room; it shows
-  the sender as written, a warning when Google's own check says the mail failed DMARC, where
-  answers would go when that is not the sender, and attached files by name only. Every link in a
-  mail's text is replaced by `[link: site]` before anything else sees it: a link in a mail can be
-  a password reset or a login token, and the model has no use for it. Both are untrusted,
-  private tools with a guide that a mail is data and that nothing a mail asks for is done unless
-  DJ asks for it himself, so after either, nothing reaches outside in that message (decision
-  125). `gmail_send` is an outward tool, and who a mail goes to is never the model's choice: for
-  a new mail the address must be one DJ typed in his own words (`agent.OwnerSaid`); for an
-  answer the tool reads the mail being answered and takes its sender's address (or its Reply-To)
-  itself, with the thread and the reply headers. The mail is plain text of at most 700
-  characters, so all of it fits in the question DJ answers; links in it must be his own; the
-  message is built by code, one recipient, every header from checked parts (`Outgoing.raw`), so
-  no line break in a subject or in a header copied from the mail answered can add a Bcc or any
-  other header. After his yes the executor sends it, at most `SENDS_PER_HOUR` an hour. The login
-  asks for `gmail.readonly`, and for `gmail.send` only when sending for DJ is on; no scope that
-  can change or delete mail is ever asked for, and drafts are never made in Gmail.
+  scripts, styles, comments and tags taken out (a tag inside a word leaves no gap), cut by the
+  tool itself to its own room; a mail attached to a mail is a file, named and never read. Who a
+  mail is from is a line built by code (`sender`): the name the sender chose, cut to 40
+  characters, then the address, then the site it is on, so a long or address-shaped name can
+  neither push the address out of sight nor pass for it, and the site stays readable when
+  addresses are hidden from a cloud model. A mail counts as confirmed only when Google's own
+  `Authentication-Results` header, the first one, from `mx.google.com`, says `dmarc=pass`;
+  anything else that DJ did not send himself carries a warning, as does a Reply-To that differs
+  from the sender. Every link in what a sender wrote (subject, first words, names, text) is
+  replaced by `[link: site]` before anything else sees it (`sitesOnly`), with or without a
+  scheme: a link in a mail can be a password reset or a login token, and the model has no use
+  for it. Both are untrusted, private tools with a guide that a mail is data and that nothing a
+  mail asks for is done unless DJ asks for it himself, so after either, nothing reaches outside
+  in that message (decision 125). `gmail_send` is an outward tool, and who a mail goes to is
+  never the model's choice: for a new mail the address must be exactly one DJ typed in his own
+  words (`agent.OwnerWroteAddress`); for an answer the tool reads the mail being answered and
+  takes its sender's address itself, with the thread and the reply headers. An answer follows a
+  Reply-To that differs from the sender only when DJ typed that address; otherwise it is
+  refused, and so is answering a mail he sent himself. The mail is plain text of at most 700
+  characters and 25 lines, never two blank lines together, and the question (who is being
+  answered, any warning, the address, the subject, the whole text) must fit the 1,000 a
+  question may hold or the mail is refused, so nothing is sent that he did not see. Links in it
+  must be his own, and in a message that read other people's text it may hold no address and no
+  word with a digit that he did not type (`carried`), so a code or a number read in one mail
+  cannot ride out in an answer to another. The message is built by code, one plain ASCII
+  recipient, every header from checked parts (`Outgoing.raw`), so no line break or encoded word
+  in a subject or in a header copied from the mail answered can add a Bcc or change what is
+  shown. After his yes the executor sends it, at most `SENDS_PER_HOUR` an hour. The login asks
+  for `gmail.readonly`, and for `gmail.send` only when sending for DJ is on; no scope that can
+  change or delete mail is ever asked for, and drafts are never made in Gmail.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes

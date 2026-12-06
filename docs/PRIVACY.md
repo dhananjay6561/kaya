@@ -20,10 +20,12 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
   change a calendar someone shares with you). Of an event Kaya asks Google only for its name, place, times, kind,
   whether you made it and your own answer to it, never its description, guests or meeting link;
   of a calendar, its name and whether you keep it shown. Your mail (to find and read a mail
-  when you ask, and to send one after your yes): of a mail Kaya reads who it is from, its subject
-  and its text; a link in it is shown to the model by its site only, never whole, since a link in
-  a mail can be a password reset; attached files are named, never opened. Drive features ask for
-  their own permission when they arrive.
+  when you ask, and to send one after your yes): of a mail Kaya reads who it is from and to,
+  where it asks for answers to go, Google's own verdict on whether the sender is real, whether it
+  is unread or one you sent, its subject, its first words and its text; a link anywhere in it is
+  shown to the model by its site only, never whole, since a link in a mail can be a password
+  reset; attached files are named, never opened. Drive features ask for their own permission when
+  they arrive.
 - **What is stored:** the account's address and Google's id for it, the permissions granted, and a
   refresh token, encrypted (AES-256-GCM) in your own database with a key that only you hold.
   Access tokens are kept in memory only. Kaya's answers are kept like the rest of your
@@ -35,13 +37,14 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
 - **Who else sees it:** the services you configured, and no one else.
   - *The language model provider* (for example Groq) gets the parts Kaya needs to answer you.
     Phone numbers, emails, codes and similar details are hidden first; names, titles and places
-    are not. Because Kaya remembers your conversation, an answer that mentioned Google data can be
+    are not, and neither is anything the hiding does not recognise, such as a password written
+    as a plain word in a mail. Because Kaya remembers your conversation, an answer that mentioned Google data can be
     sent to that provider again later, as part of the conversation or when Kaya learns facts
     about you from it.
   - *The embeddings provider* (for example Voyage), if you use one for search, gets your chats to
     index them, your conversation with Kaya included.
   - *Search engines* get only the words of a web search. Kaya does not search the web in a
-    message that read your calendar, tasks or chats.
+    message that read your calendar, tasks, mail or chats.
   
   Google data is never sold and never used for advertising.
 - **How to take it back:** tell Kaya "disconnect google", which deletes the stored token and gives
