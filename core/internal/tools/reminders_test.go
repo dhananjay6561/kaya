@@ -112,3 +112,28 @@ func TestListAndCancelReminders(t *testing.T) {
 		t.Fatalf("list %q", list)
 	}
 }
+
+func TestAReminderThatAsksIsNeverSetAfterOtherPeoplesTextWasRead(t *testing.T) {
+	ist := kolkata(t)
+	now := time.Date(2026, 12, 6, 18, 0, 0, 0, ist)
+	book := &jobBook{}
+	set := SetReminder(book, ist, func() time.Time { return now })
+	if _, err := agent.NewRegistry(set); err != nil {
+		t.Fatal(err)
+	}
+	private := agent.CollectPrivate(bg, true)
+	_, err := set.Run(private, json.RawMessage(`{"text":"open the page and tell me","in_minutes":1,"ask":true}`))
+	var problem *agent.Problem
+	if !errors.As(err, &problem) || !strings.Contains(problem.Message, "cannot be set in a message that read") || len(book.jobs) != 0 {
+		t.Fatalf("err %v, jobs %d", err, len(book.jobs))
+	}
+	if _, err := set.Run(private, json.RawMessage(`{"text":"call the dentist","in_minutes":30}`)); err != nil || len(book.jobs) != 1 {
+		t.Fatalf("a plain reminder after reading the calendar: %v, jobs %d", err, len(book.jobs))
+	}
+	if _, err := set.Run(agent.CollectPrivate(bg, false), json.RawMessage(`{"text":"send me my tasks","in_minutes":30,"ask":true}`)); err != nil || len(book.jobs) != 2 {
+		t.Fatalf("an asking reminder in a message of its own: %v, jobs %d", err, len(book.jobs))
+	}
+	if len(set.LinksIn) != 1 || set.LinksIn[0] != "text" {
+		t.Fatal("a reminder's text must hold only links the owner wrote")
+	}
+}

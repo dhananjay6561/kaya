@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ func ReadPage(f PageFetcher, model llm.Provider, private func(string) bool) agen
 		}`),
 		Untrusted: true,
 		Public:    true,
+		Outbound:  true,
 		MaxCalls:  2,
 		Timeout:   60 * time.Second,
 		Links:     []string{"url"},
@@ -67,6 +69,9 @@ func ReadPage(f PageFetcher, model llm.Provider, private func(string) bool) agen
 			}
 			if private(args.LookingFor) {
 				return "", agent.Problemf("looking_for holds a private detail, such as a phone number or an address. Leave it out.")
+			}
+			if privateInLink(private, args.URL) {
+				return "", agent.Problemf("the link carries a private detail, such as a phone number, an email or a code, so it is not opened.")
 			}
 			page, err := f.Fetch(ctx, args.URL)
 			if err != nil {
@@ -137,4 +142,18 @@ func pageProblem(ctx context.Context, err error) error {
 	default:
 		return agent.Problemf("the site did not answer, so the page could not be opened.")
 	}
+}
+
+// privateInLink says whether what a link carries after its path, the query and the fragment,
+// holds a private detail: opening it would hand that detail to the site.
+func privateInLink(private func(string) bool, link string) bool {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil {
+		return private(link)
+	}
+	query, err := url.QueryUnescape(u.RawQuery)
+	if err != nil {
+		query = u.RawQuery
+	}
+	return private(strings.NewReplacer("&", " ", "=", " ", "+", " ").Replace(query)) || private(u.Fragment)
 }
