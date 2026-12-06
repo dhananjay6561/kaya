@@ -27,7 +27,7 @@ const AnswerIDsSQL = `ARRAY(SELECT p.id FROM messages p
 
 const conversationSQL = `
 SELECT q.id, coalesce(nullif(btrim(q.body), ''), (SELECT t.text FROM transcripts t WHERE t.message_id = q.id AND t.state = 'done')) AS question,
-       ` + AnswerSQL + ` AS answer, q.sent_at
+       ` + AnswerSQL + ` AS answer, q.sent_at, e.from_others
 FROM (SELECT * FROM exchanges ORDER BY id DESC LIMIT $1 * 2) e
 JOIN messages q ON q.id = e.question_message_id
 JOIN messages a ON a.chat_id = q.chat_id AND a.wa_id = e.answer_wa_id AND a.from_me
@@ -53,7 +53,7 @@ func ReadConversation(ctx context.Context, db *store.DB, maxExchanges int) ([]Ex
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Exchange, error) {
 			var e Exchange
 			var at time.Time
-			err := row.Scan(&e.ID, &e.Question, &e.Answer, &at)
+			err := row.Scan(&e.ID, &e.Question, &e.Answer, &at, &e.FromOthers)
 			e.Question = text.Trim(e.Question)
 			e.At = at
 			return e, err

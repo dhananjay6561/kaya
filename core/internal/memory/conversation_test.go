@@ -126,6 +126,15 @@ func TestReadConversationPairsEachQuestionWithKayasAnswerOldestFirst(t *testing.
 	if !exchanges[0].At.Equal(c.now.Add(-5 * time.Minute)) {
 		t.Fatalf("at = %v", exchanges[0].At)
 	}
+	if exchanges[0].FromOthers || exchanges[1].FromOthers {
+		t.Fatal("a plain exchange was read as drawn from other people's text")
+	}
+	if _, err := c.admin.Exec(bg, "UPDATE exchanges SET from_others = true WHERE id = (SELECT max(id) FROM exchanges)"); err != nil {
+		t.Fatal(err)
+	}
+	if exchanges, err = ReadConversation(bg, c.core, 0); err != nil || exchanges[0].FromOthers || !exchanges[1].FromOthers {
+		t.Fatalf("got %+v, %v", exchanges, err)
+	}
 }
 
 func TestReadConversationRemembersHoweverLongAgoKeepingTheLatestUpToTheLimit(t *testing.T) {
