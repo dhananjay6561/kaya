@@ -938,8 +938,8 @@ func (g *liveGoogle) Disconnect(_ context.Context, email string) (google.Account
 }
 
 // TestLiveGoogleAccount asks the real Groq model to connect, check and disconnect Google in plain
-// words, next to other tools, and checks the link comes from code, under the answer, never from
-// the model, and that disconnecting only proposes:
+// words, next to other tools, and checks the link is sent by code as its own message, never
+// written by the model or part of its answer, and that disconnecting only proposes:
 // go test -tags live -run TestLiveGoogleAccount -v ./internal/chat/
 func TestLiveGoogleAccount(t *testing.T) {
 	key := os.Getenv("GROQ_API_KEY")
@@ -951,8 +951,13 @@ func TestLiveGoogleAccount(t *testing.T) {
 	clock := func() time.Time { return now }
 	g := &liveGoogle{}
 	jobsBook := &liveJobs{}
+	var sent []string
+	send := func(_ context.Context, _, text string) error {
+		sent = append(sent, text)
+		return nil
+	}
 	registry, err := agent.NewRegistry(tools.Clock(ist, clock), tools.SetReminder(jobsBook, ist, clock),
-		tools.GoogleAccount(g, ist), tools.GoogleDisconnect(g, func(context.Context) (string, error) { return "919999999999@s.whatsapp.net", nil }))
+		tools.GoogleAccount(g, ist, send), tools.GoogleDisconnect(g, func(context.Context) (string, error) { return "919999999999@s.whatsapp.net", nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -993,8 +998,8 @@ func TestLiveGoogleAccount(t *testing.T) {
 	for i, q := range []string{"google connect kar do", "mera gmail link karna hai tumse"} {
 		a := ask(q)
 		link := "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=LIVESTATE" + strconv.Itoa(i+1)
-		if g.links != i+1 || strings.Count(a.Text, "https://") != 1 || !strings.Contains(a.Text, link) {
-			t.Errorf("%q: links made %d; the answer must hold the one link code made: %q", q, g.links, a.Text)
+		if g.links != i+1 || len(sent) != i+1 || !strings.HasSuffix(sent[i], link) || strings.Contains(a.Text, "http") {
+			t.Errorf("%q: links made %d, sent %q; code must send the one link and the answer hold none: %q", q, g.links, sent, a.Text)
 		}
 	}
 	made := g.links
