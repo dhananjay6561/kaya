@@ -146,6 +146,9 @@ func oneLine(s string) string { return strings.Join(strings.FieldsFunc(s, text.I
 
 var placeholder = regexp.MustCompile(`\[[A-Z]+_\d+\]`)
 
+// Cut shortens masked text to about max characters as Prepare does: never inside a placeholder.
+func Cut(s string, max int) string { return cut(s, max) }
+
 // cut keeps about max characters: it stops at the last space in the second half when there is
 // one, never inside a placeholder, and marks the cut with an ellipsis.
 func cut(s string, max int) string {
