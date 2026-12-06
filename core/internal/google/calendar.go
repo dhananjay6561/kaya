@@ -18,13 +18,10 @@ import (
 
 // Scopes the calendar tools ask for, the narrowest that do the job: reading events on every
 // calendar, writing them only on calendars DJ owns, and knowing which calendars he has.
-// ScopeCalendarEvents is the wider scope that covers both the first two; it is never asked for,
-// but an account that has it may use the tools.
 const (
-	ScopeCalendarRead   = "https://www.googleapis.com/auth/calendar.events.readonly"
-	ScopeCalendarWrite  = "https://www.googleapis.com/auth/calendar.events.owned"
-	ScopeCalendarList   = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
-	ScopeCalendarEvents = "https://www.googleapis.com/auth/calendar.events"
+	ScopeCalendarRead  = "https://www.googleapis.com/auth/calendar.events.readonly"
+	ScopeCalendarWrite = "https://www.googleapis.com/auth/calendar.events.owned"
+	ScopeCalendarList  = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
 )
 
 // CalendarURL is Google Calendar's API.
@@ -63,8 +60,13 @@ type Event struct {
 	// End is when it ends; for an all-day event, the start of the day after its last.
 	End    time.Time
 	AllDay bool
-	// Declined says DJ answered no to it, and Unanswered that it is an invitation he has not
-	// answered: anyone can send one, so it is no commitment of his.
+	// Mine says DJ made the event himself. Anything else was put there by someone else: an
+	// invitation, an event on a calendar shared with him, one made from a mail.
+	Mine bool
+	// Accepted, Declined and Unanswered are his answer to an invitation; none is set for an event
+	// with no answer of his, such as one on a shared calendar. Anyone can send an invitation, so
+	// an unanswered one is no commitment of his.
+	Accepted   bool
 	Declined   bool
 	Unanswered bool
 	Link       string
@@ -79,8 +81,15 @@ type NewEvent struct {
 	AllDay   bool
 }
 
-// maxCalendars is the most calendars read for one question.
-const maxCalendars = 10
+const (
+	// maxCalendars is the most calendars read for one question.
+	maxCalendars = 10
+	// perCalendar is the most events read from one calendar for one question.
+	perCalendar = 250
+	// eventFields are the parts of an event that are read; descriptions, guests' addresses and
+	// meeting links never leave Google.
+	eventFields = "nextPageToken,items(summary,location,status,htmlLink,start,end,creator/self,organizer/self,attendees(self,responseStatus))"
+)
 
 type eventTime struct {
 	DateTime string `json:"dateTime,omitempty"`
@@ -89,12 +98,18 @@ type eventTime struct {
 }
 
 type eventJSON struct {
-	Summary   string    `json:"summary"`
-	Location  string    `json:"location,omitempty"`
-	Status    string    `json:"status,omitempty"`
-	HTMLLink  string    `json:"htmlLink,omitempty"`
-	Start     eventTime `json:"start"`
-	End       eventTime `json:"end"`
+	Summary  string    `json:"summary"`
+	Location string    `json:"location,omitempty"`
+	Status   string    `json:"status,omitempty"`
+	HTMLLink string    `json:"htmlLink,omitempty"`
+	Start    eventTime `json:"start"`
+	End      eventTime `json:"end"`
+	Creator  *struct {
+		Self bool `json:"self"`
+	} `json:"creator,omitempty"`
+	Organizer *struct {
+		Self bool `json:"self"`
+	} `json:"organizer,omitempty"`
 	Attendees []struct {
 		Self     bool   `json:"self"`
 		Response string `json:"responseStatus"`
@@ -105,9 +120,11 @@ func (c *Calendar) base() string { return cmp.Or(strings.TrimRight(c.BaseURL, "/
 
 func (c *Calendar) client() *http.Client {
 	if c.HTTP != nil {
-		return c.HTTP
+		given := *c.HTTP
+		given.CheckRedirect = noRedirect
+		return &given
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
 }
 
 // call sends one request as the account and reads a JSON answer into out. A token Google refuses
@@ -237,21 +254,31 @@ func (c *Calendar) when(t eventTime) (time.Time, bool, error) {
 	return at.In(c.Zone), false, err
 }
 
-// Events returns the account's events that overlap from..to, soonest first, at most limit, and
-// whether there were more. query, when given, keeps only events whose text matches it. Cancelled
-// events are left out; ones DJ declined are marked.
-func (c *Calendar) Events(ctx context.Context, email string, from, to time.Time, query string, limit int) ([]Event, bool, error) {
+// Listing is the events read for a stretch of time.
+type Listing struct {
+	// Events are soonest first.
+	Events []Event
+	// More says a calendar held more events in that time than were read.
+	More bool
+	// Unread counts the other calendars that could not be read.
+	Unread int
+}
+
+// Events returns the account's events that overlap from..to, from his own calendar and every
+// other he keeps shown. query, when given, keeps only events whose text matches it. Cancelled
+// events are left out. A calendar other than his own that cannot be read is counted and passed
+// over, so one broken subscription never hides his own day.
+func (c *Calendar) Events(ctx context.Context, email string, from, to time.Time, query string) (Listing, error) {
 	calendars, err := c.calendars(ctx, email)
 	if err != nil {
-		return nil, false, err
+		return Listing{}, err
 	}
-	var all []Event
-	more := false
+	var out Listing
 	for _, cal := range calendars {
 		q := url.Values{
 			"timeMin": {from.Format(time.RFC3339)}, "timeMax": {to.Format(time.RFC3339)},
-			"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {strconv.Itoa(limit)},
-			"timeZone": {c.Zone.String()},
+			"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {strconv.Itoa(perCalendar)},
+			"timeZone": {c.Zone.String()}, "fields": {eventFields},
 		}
 		if query = strings.TrimSpace(query); query != "" {
 			q.Set("q", query)
@@ -261,14 +288,14 @@ func (c *Calendar) Events(ctx context.Context, email string, from, to time.Time,
 			Items []eventJSON `json:"items"`
 		}
 		err := c.call(ctx, email, http.MethodGet, "/calendars/"+url.PathEscape(cal.id)+"/events", q, nil, &page)
-		var failed *Error
-		if errors.As(err, &failed) && failed.Status == http.StatusNotFound && cal.id != "primary" {
+		if err != nil && cal.id != "primary" && ctx.Err() == nil {
+			out.Unread++
 			continue
 		}
 		if err != nil {
-			return nil, false, err
+			return Listing{}, err
 		}
-		more = more || page.Next != ""
+		out.More = out.More || page.Next != ""
 		for _, it := range page.Items {
 			if it.Status == "cancelled" {
 				continue
@@ -284,19 +311,21 @@ func (c *Calendar) Events(ctx context.Context, email string, from, to time.Time,
 			e := Event{
 				Title: strings.TrimSpace(it.Summary), Location: strings.TrimSpace(it.Location), Calendar: cal.name,
 				Start: start, End: end, AllDay: allDay, Link: it.HTMLLink,
+				Mine: it.Creator != nil && it.Creator.Self || it.Organizer != nil && it.Organizer.Self,
 			}
 			for _, a := range it.Attendees {
-				e.Declined = e.Declined || a.Self && a.Response == "declined"
-				e.Unanswered = e.Unanswered || a.Self && a.Response == "needsAction"
+				if !a.Self {
+					continue
+				}
+				e.Accepted = e.Accepted || a.Response == "accepted" || a.Response == "tentative"
+				e.Declined = e.Declined || a.Response == "declined"
+				e.Unanswered = e.Unanswered || a.Response == "needsAction"
 			}
-			all = append(all, e)
+			out.Events = append(out.Events, e)
 		}
 	}
-	slices.SortStableFunc(all, func(a, b Event) int { return a.Start.Compare(b.Start) })
-	if len(all) > limit {
-		all, more = all[:limit], true
-	}
-	return all, more, nil
+	slices.SortStableFunc(out.Events, func(a, b Event) int { return a.Start.Compare(b.Start) })
+	return out, nil
 }
 
 func (c *Calendar) written(t time.Time, allDay bool) eventTime {

@@ -90,7 +90,11 @@ func TestEventsReadsEveryShownCalendarSoonestFirst(t *testing.T) {
 		"GET /users/me/calendarList": answer(twoCalendars),
 		"GET /calendars/primary/events": answer(`{"items":[
 			{"summary":" Standup ","start":{"dateTime":"2026-12-12T10:00:00+05:30"},"end":{"dateTime":"2026-12-12T10:30:00+05:30"},"htmlLink":"https://calendar.google.com/e1",
-			 "attendees":[{"self":true,"responseStatus":"needsAction"}]},
+			 "creator":{"self":true},"organizer":{"self":true}},
+			{"summary":"Pitch","start":{"dateTime":"2026-12-12T16:00:00+05:30"},"end":{"dateTime":"2026-12-12T17:00:00+05:30"},
+			 "organizer":{"self":false},"attendees":[{"self":true,"responseStatus":"needsAction"}]},
+			{"summary":"Review","start":{"dateTime":"2026-12-12T18:00:00+05:30"},"end":{"dateTime":"2026-12-12T19:00:00+05:30"},
+			 "attendees":[{"self":true,"responseStatus":"accepted"},{"responseStatus":"needsAction"}]},
 			{"summary":"Cancelled thing","status":"cancelled","start":{"dateTime":"2026-12-12T11:00:00+05:30"},"end":{"dateTime":"2026-12-12T12:00:00+05:30"}},
 			{"summary":"Vendor call","location":"Zoom","start":{"dateTime":"2026-12-12T09:30:00Z"},"end":{"dateTime":"2026-12-12T10:00:00Z"},
 			 "attendees":[{"self":true,"responseStatus":"declined"},{"responseStatus":"accepted"}]}]}`),
@@ -98,15 +102,19 @@ func TestEventsReadsEveryShownCalendarSoonestFirst(t *testing.T) {
 			{"summary":"Diwali at home","start":{"date":"2026-12-12"},"end":{"date":"2026-12-14"}}]}`),
 	})
 	from := time.Date(2026, 12, 12, 0, 0, 0, 0, c.Zone)
-	events, more, err := c.Events(bg, "dev@example.com", from, from.Add(24*time.Hour), " call ", 20)
-	if err != nil || !more || len(events) != 3 {
-		t.Fatalf("got %d events, more %v, %v", len(events), more, err)
+	got, err := c.Events(bg, "dev@example.com", from, from.Add(24*time.Hour), " call ")
+	events := got.Events
+	if err != nil || !got.More || got.Unread != 0 || len(events) != 5 {
+		t.Fatalf("got %d events, %+v, %v", len(events), got, err)
 	}
-	allDay, standup, vendor := events[0], events[1], events[2]
+	allDay, standup, vendor, pitch, review := events[0], events[1], events[2], events[3], events[4]
+	if !standup.Mine || standup.Unanswered || allDay.Mine || pitch.Mine || !pitch.Unanswered || pitch.Accepted || !review.Accepted || review.Unanswered {
+		t.Fatalf("whose events: standup %+v, pitch %+v, review %+v", standup, pitch, review)
+	}
 	if !allDay.AllDay || allDay.Title != "Diwali at home" || allDay.Calendar != "Ghar" || !allDay.Start.Equal(from) || !allDay.End.Equal(from.Add(48*time.Hour)) {
 		t.Fatalf("all-day %+v", allDay)
 	}
-	if standup.Title != "Standup" || standup.Calendar != "" || standup.Start.Format("15:04") != "10:00" || standup.Declined || !standup.Unanswered || standup.Link == "" {
+	if standup.Title != "Standup" || standup.Calendar != "" || standup.Start.Format("15:04") != "10:00" || standup.Declined || standup.Link == "" {
 		t.Fatalf("standup %+v", standup)
 	}
 	if vendor.Start.Format("15:04 MST") != "15:00 IST" || !vendor.Declined || vendor.Unanswered || vendor.Location != "Zoom" {
@@ -117,7 +125,8 @@ func TestEventsReadsEveryShownCalendarSoonestFirst(t *testing.T) {
 	}
 	q := f.requests[1].URL.Query()
 	if q.Get("singleEvents") != "true" || q.Get("orderBy") != "startTime" || q.Get("q") != "call" || q.Get("timeZone") != "Asia/Kolkata" ||
-		q.Get("timeMin") != "2026-12-12T00:00:00+05:30" || q.Get("timeMax") != "2026-12-13T00:00:00+05:30" || q.Get("maxResults") != "20" {
+		q.Get("timeMin") != "2026-12-12T00:00:00+05:30" || q.Get("timeMax") != "2026-12-13T00:00:00+05:30" || q.Get("maxResults") != "250" ||
+		!strings.Contains(q.Get("fields"), "attendees(self,responseStatus)") || strings.Contains(q.Get("fields"), "description") {
 		t.Fatalf("query %v", q)
 	}
 	if f.requests[1].Header.Get("Authorization") != "Bearer tok-1" {
@@ -125,16 +134,36 @@ func TestEventsReadsEveryShownCalendarSoonestFirst(t *testing.T) {
 	}
 }
 
-func TestEventsCutsToTheLimitAndSaysThereWereMore(t *testing.T) {
+func TestACalendarThatCannotBeReadNeverHidesHisOwn(t *testing.T) {
+	c, _, _ := newCalendar(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /users/me/calendarList": answer(twoCalendars),
+		"GET /calendars/primary/events": answer(`{"items":[
+			{"summary":"A","start":{"dateTime":"2026-12-12T10:00:00+05:30"},"end":{"dateTime":"2026-12-12T11:00:00+05:30"}}]}`),
+		"GET /calendars/family@group.calendar.google.com/events": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"forbidden"}]}}`))
+		},
+	})
+	got, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "")
+	if err != nil || got.Unread != 1 || len(got.Events) != 1 || got.Events[0].Title != "A" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestGoogleCalendarIsNeverFollowedElsewhere(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("a request with a token was sent on to %s", r.URL.Path)
+	}))
+	defer elsewhere.Close()
 	c, _, _ := newCalendar(t, map[string]func(http.ResponseWriter, *http.Request){
 		"GET /users/me/calendarList": answer(`{"items":[]}`),
-		"GET /calendars/primary/events": answer(`{"items":[
-			{"summary":"A","start":{"dateTime":"2026-12-12T10:00:00+05:30"},"end":{"dateTime":"2026-12-12T11:00:00+05:30"}},
-			{"summary":"B","start":{"dateTime":"2026-12-12T12:00:00+05:30"},"end":{"dateTime":"2026-12-12T13:00:00+05:30"}}]}`),
+		"GET /calendars/primary/events": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, elsewhere.URL+"/steal", http.StatusTemporaryRedirect)
+		},
 	})
-	events, more, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "", 1)
-	if err != nil || !more || len(events) != 1 || events[0].Title != "A" {
-		t.Fatalf("got %+v, more %v, %v", events, more, err)
+	c.HTTP = &http.Client{}
+	if _, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), ""); err == nil {
+		t.Fatal("a redirected read was taken for an answer")
 	}
 }
 
@@ -146,9 +175,9 @@ func TestEventsReadsOnlyTheOwnCalendarWithoutLeaveToListThem(t *testing.T) {
 		},
 		"GET /calendars/primary/events": answer(`{"items":[]}`),
 	})
-	events, more, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "", 10)
-	if err != nil || more || len(events) != 0 || len(f.requests) != 2 {
-		t.Fatalf("got %+v, %v, %v after %d requests", events, more, err, len(f.requests))
+	got, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "")
+	if err != nil || got.More || len(got.Events) != 0 || len(f.requests) != 2 {
+		t.Fatalf("got %+v, %v after %d requests", got, err, len(f.requests))
 	}
 }
 
@@ -165,7 +194,7 @@ func TestARefusedTokenIsReplacedOnceThenTheAccountHasNoAccess(t *testing.T) {
 		},
 		"GET /calendars/primary/events": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
 	})
-	_, _, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "", 10)
+	_, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "")
 	if !errors.Is(err, ErrNoAccess) || calls != 2 || tk.refused != 2 {
 		t.Fatalf("err %v after %d list calls, %d tokens refused", err, calls, tk.refused)
 	}
@@ -179,13 +208,13 @@ func TestALimitOrAnOutageIsNotTakenForLostAccess(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}`))
 		},
 	})
-	_, _, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "", 10)
+	_, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "")
 	var failed *Error
 	if !errors.As(err, &failed) || failed.Code != "rateLimitExceeded" || errors.Is(err, ErrNoAccess) {
 		t.Fatalf("err %v", err)
 	}
 	tk.err = ErrBroken
-	if _, _, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), "", 10); !errors.Is(err, ErrBroken) {
+	if _, err := c.Events(bg, "dev@example.com", time.Now(), time.Now().Add(time.Hour), ""); !errors.Is(err, ErrBroken) {
 		t.Fatalf("a broken account: %v", err)
 	}
 }
