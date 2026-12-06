@@ -262,3 +262,16 @@ func TestCheckFailsOnBadStatus(t *testing.T) {
 		t.Fatal("expected an error for 503")
 	}
 }
+
+func TestRoutesAreServedNextToHealthWithARequestID(t *testing.T) {
+	h := NewHandler(Options{Service: "core", Routes: map[string]http.Handler{
+		"/google/callback": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("done")) }),
+	}})
+	rec := get(t, h, "/google/callback?state=x", nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != "done" || rec.Header().Get("X-Request-Id") == "" {
+		t.Fatalf("got %d %q, request id %q", rec.Code, rec.Body.String(), rec.Header().Get("X-Request-Id"))
+	}
+	if rec := get(t, h, "/health", nil); rec.Code != http.StatusOK {
+		t.Fatalf("health got %d", rec.Code)
+	}
+}

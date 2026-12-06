@@ -30,6 +30,8 @@ type Options struct {
 	CheckTimeout time.Duration
 	// Info adds state that /health reports without failing on, such as the WhatsApp connection.
 	Info map[string]func() any
+	// Routes are the service's other routes, by ServeMux pattern, wrapped like /health.
+	Routes map[string]http.Handler
 }
 
 type checkResult struct {
@@ -55,6 +57,9 @@ func NewHandler(o Options) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /health", health(o))
+	for pattern, h := range o.Routes {
+		mux.Handle(pattern, h)
+	}
 	return withRequestID(withLogging(withRecover(mux, o.Logger), o.Logger), o.Logger)
 }
 
