@@ -92,10 +92,8 @@ const (
 	// minWords is the fewest words a message needs to be read; shorter ones ("ok", "haan bhai")
 	// rarely tell anything and cost a line each.
 	minWords = 3
-	// contextLength is how much of the message before one of DJ's is shown, and contextRoom the
-	// tokens a batch keeps for it with each of his.
+	// contextLength is about how much of the message one of DJ's answers is shown.
 	contextLength = 200
-	contextRoom   = 30
 )
 
 var (
@@ -425,14 +423,14 @@ func (c *ChatLearner) read(ctx context.Context, self int64) (reading, bool, erro
 	if err != nil || len(all) == 0 {
 		return rd, false, err
 	}
-	rd.b = c.pick(rd.b.from, all)
+	if rd.before, err = c.before(ctx, all); err != nil {
+		return rd, true, err
+	}
+	rd.b = c.pick(rd.b.from, all, rd.before)
 	if len(rd.b.lines) == 0 {
 		return rd, true, nil
 	}
 	if rd.groups, err = c.groups(ctx, rd.b.lines); err != nil {
-		return rd, true, err
-	}
-	if rd.before, err = c.before(ctx, rd.b.lines); err != nil {
 		return rd, true, err
 	}
 	if rd.kept, err = NewStore(c.o.DB).List(ctx); err != nil {
@@ -486,7 +484,7 @@ func (c *ChatLearner) before(ctx context.Context, lines []search.ChatLine) (map[
 
 // pick is the batch from the messages read: in the order they were stored, as many as fit
 // InputTokens, leaving out ones too short to tell anything ("ok", "haan") but moving past them.
-func (c *ChatLearner) pick(from int64, all []search.ChatLine) batch {
+func (c *ChatLearner) pick(from int64, all []search.ChatLine, before map[int64]search.ChatLine) batch {
 	b := batch{from: from}
 	used := 0
 	for _, l := range all {
@@ -495,7 +493,10 @@ func (c *ChatLearner) pick(from int64, all []search.ChatLine) batch {
 			b.last = l.MessageID
 			continue
 		}
-		cost := c.o.LLM.CountTokens(text.Clip(t, chatLineLength)) + 12 + contextRoom
+		cost := c.o.LLM.CountTokens(text.Clip(t, chatLineLength)) + 12
+		if prev, ok := before[l.MessageID]; ok {
+			cost += c.o.LLM.CountTokens(prev.Sender+text.Clip(oneLine(prev.Text), contextLength)) + 10
+		}
 		if len(b.lines) > 0 && used+cost > c.o.InputTokens {
 			break
 		}
