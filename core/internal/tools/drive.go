@@ -8,13 +8,13 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dhananjay6561/kaya/core/internal/actions"
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/files"
 	"github.com/dhananjay6561/kaya/core/internal/google"
-	"github.com/dhananjay6561/kaya/core/internal/text"
 )
 
 // Kinds of the actions on DJ's Drive.
@@ -52,15 +52,42 @@ var extensions = map[string]string{
 	"audio/ogg": ".ogg", "audio/mp4": ".m4a", "application/pdf": ".pdf",
 }
 
-// fileName is the name a file is shown and stored under: the one it came with, on one line,
-// without marks that hide or format and without the marks of a path; or, for a photo or a video,
-// which come with none, what it is and when it was sent.
-func fileName(f files.File, zone *time.Location) string {
-	name := strings.NewReplacer("/", "_", "\\", "_", ":", "_", "*", "", "~", "", "`", "").Replace(plain(f.Name))
+// nameMarks are what a name may not keep: the marks of a path or a link, of WhatsApp formatting,
+// and the quotes the name is shown between.
+var nameMarks = strings.NewReplacer("/", "_", "\\", "_", ":", "_", "?", "_", "#", "_", "&", "_", "=", "_", "%", "_",
+	"*", "", "~", "", "`", "", "\"", "'", "\u201c", "'", "\u201d", "'")
+
+// cleanName is a file's name as it is shown and stored: on one line, without marks that hide,
+// format or make a path or a link, with at most two marks stacked on a letter, and cut in the
+// middle when long, so its ending stays in sight. "" when nothing of it would show.
+func cleanName(name string) string {
+	stacked := 0
+	name = strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Mn, unicode.Me) {
+			if stacked++; stacked > 2 {
+				return -1
+			}
+			return r
+		}
+		stacked = 0
+		return r
+	}, nameMarks.Replace(plain(name)))
 	if !visible(name) {
-		return f.Kind + " " + f.SentAt.In(zone).Format("2006-01-02 15.04") + extensions[google.FileType(f.MIME)]
+		return ""
 	}
-	return text.Clip(name, maxFileName)
+	if r := []rune(name); len(r) > maxFileName {
+		name = string(r[:maxFileName-21]) + "…" + string(r[len(r)-20:])
+	}
+	return name
+}
+
+// fileName is the name a file DJ sent is shown and stored under: the one it came with, cleaned;
+// or, for a photo or a video, which come with none, what it is and when it was sent.
+func fileName(f files.File, zone *time.Location) string {
+	if name := cleanName(f.Name); name != "" {
+		return name
+	}
+	return f.Kind + " " + f.SentAt.In(zone).Format("2006-01-02 15.04") + extensions[google.FileType(f.MIME)]
 }
 
 // fileSize is a size in words.
@@ -83,6 +110,8 @@ type driveUploadPayload struct {
 
 // DriveUpload proposes putting the newest file DJ sent to his own chat into his Drive; it is
 // uploaded only after his yes. Which file is never the model's choice: it has no argument for it.
+// The question shows the name between quotes, then what code knows of the file: its kind, its
+// type, its size, when it was sent and whether it was passed on from someone else.
 func DriveUpload(sent SentFiles, accounts GoogleLister, ownJID func(ctx context.Context) (string, error), zone *time.Location) agent.Tool {
 	return agent.Tool{
 		Name:    DriveUploadKind,
@@ -118,6 +147,8 @@ func DriveUpload(sent SentFiles, accounts GoogleLister, ownJID func(ctx context.
 				return actions.Proposal{}, agent.Problemf("they have not sent a file in this chat in the last 30 minutes; ask them to send the file here first and then ask again")
 			case err != nil:
 				return actions.Proposal{}, err
+			case f.Size <= 0:
+				return actions.Proposal{}, agent.Problemf("the size of the file they sent is not known, so it cannot be uploaded from here")
 			case f.Size > maxUpload:
 				return actions.Proposal{}, agent.Problemf("that file is %s, more than the %s that can be uploaded", fileSize(f.Size), fileSize(maxUpload))
 			}
@@ -134,14 +165,14 @@ func DriveUpload(sent SentFiles, accounts GoogleLister, ownJID func(ctx context.
 			if err != nil {
 				return actions.Proposal{}, err
 			}
-			size := ""
-			if f.Size > 0 {
-				size = ", " + fileSize(f.Size)
+			from := ""
+			if f.Forwarded {
+				from = ", forwarded from someone else"
 			}
 			return actions.Proposal{
 				Kind: DriveUploadKind, TargetJID: jid, Payload: payload,
-				Summary: "Upload a file to your Google Drive (" + acc.Email + ")\nFile: " + p.Name + " (" + f.Kind + size + "), sent here at " +
-					f.SentAt.In(zone).Format("15:04") + "\nIt stays private: only you can open it.",
+				Summary: "Upload a file to your Google Drive (" + acc.Email + ")\nFile: \"" + p.Name + "\"\n" + f.Kind + ", " + p.MIME + ", " +
+					fileSize(f.Size) + ", sent here at " + f.SentAt.In(zone).Format("15:04") + from + "\nIt stays private: only you can open it.",
 			}, nil
 		},
 	}
@@ -159,10 +190,28 @@ func driveFailure(err error, email string) (string, error) {
 	return "I could not reach Drive, so I can't tell whether it went through. Look in your Drive before asking again.", err
 }
 
+// linked sends DJ a file's link as a message of its own, so the link is never part of an answer
+// that is remembered and shown to the model again, and says where to look for it.
+func linked(ctx context.Context, send Teller, key, id string) string {
+	link := google.FileLink(id)
+	if link == "" || send(ctx, key, link) != nil {
+		return "I could not send you its link; you will find the file in your Drive."
+	}
+	return "Its link is in my next message."
+}
+
+// Teller sends DJ a message of its own, once per key.
+type Teller func(ctx context.Context, key, text string) error
+
+// driveTimeout bounds one confirmed Drive action, the wait for the file included.
+const driveTimeout = 6 * time.Minute
+
 // DriveUploadExecutor uploads the file of a confirmed action, once however often it runs, and
-// gives DJ the link only he can open.
-func DriveUploadExecutor(drive DriveStore, sent SentFiles) actions.Executor {
+// sends DJ the link only he can open.
+func DriveUploadExecutor(drive DriveStore, sent SentFiles, send Teller) actions.Executor {
 	return func(ctx context.Context, a actions.Action) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, driveTimeout)
+		defer cancel()
 		var p driveUploadPayload
 		if err := json.Unmarshal(a.Payload, &p); err != nil {
 			return "", err
@@ -184,19 +233,13 @@ func DriveUploadExecutor(drive DriveStore, sent SentFiles) actions.Executor {
 		if err != nil {
 			return driveFailure(err, p.Email)
 		}
-		link := google.FileLink(file.ID)
-		if link == "" {
-			return "It was uploaded as " + p.Name + ", but Drive gave no id I can make a link from. Look in your Drive.", nil
-		}
-		return "Added to your Drive as " + p.Name + ":\n" + link + "\nOnly you can open it. Ask me to share it if others should.", nil
+		return "Added to your Drive as \"" + p.Name + "\". Only you can open it; ask me to share it if others should. " +
+			linked(ctx, send, "drive:"+a.ID, file.ID), nil
 	}
 }
 
-// shownName is a Drive file's name as it is shown: on one line, hidden and formatting marks
-// gone, links by their site only.
-func shownName(name string) string {
-	return cmpOr(text.Clip(strings.NewReplacer("*", "", "~", "", "`", "").Replace(sitesOnly(plain(name))), maxFileName), "(no name)")
-}
+// shownName is a Drive file's name as it is shown.
+func shownName(name string) string { return cmpOr(cleanName(name), "(no name)") }
 
 // DriveFiles lists the files Kaya added to DJ's Drive. It can see no others.
 func DriveFiles(drive DriveStore, accounts GoogleLister, zone *time.Location) agent.Tool {
@@ -241,7 +284,7 @@ func DriveFiles(drive DriveStore, accounts GoogleLister, zone *time.Location) ag
 				if f.Open {
 					open = "open to anyone with the link"
 				}
-				fmt.Fprintf(&b, "- id %s | %s | added %s | %s | %s\n", f.ID, shownName(f.Name), f.Created.In(zone).Format("Mon 2 Jan 2006 15:04"), fileSize(f.Size), open)
+				fmt.Fprintf(&b, "- id %s | \"%s\" | added %s | %s | %s\n", f.ID, shownName(f.Name), f.Created.In(zone).Format("Mon 2 Jan 2006 15:04"), fileSize(f.Size), open)
 			}
 			if more {
 				b.WriteString("There are older ones too.")
@@ -258,8 +301,9 @@ type driveSharePayload struct {
 }
 
 // DriveShare proposes opening one of the files Kaya added to anyone who has its link; it is
-// opened only after DJ's yes, which names the file and says what opening it means.
-func DriveShare(drive DriveStore, accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
+// opened only after DJ's yes, which names the file, says when it was added and how large it is,
+// warns when another file has the same name, and says what opening it means.
+func DriveShare(drive DriveStore, accounts GoogleLister, ownJID func(ctx context.Context) (string, error), zone *time.Location) agent.Tool {
 	return agent.Tool{
 		Name:    DriveShareKind,
 		Outward: true,
@@ -313,8 +357,19 @@ func DriveShare(drive DriveStore, accounts GoogleLister, ownJID func(ctx context
 			if err != nil {
 				return actions.Proposal{}, err
 			}
-			summary := "Open a Drive file to anyone who has its link (" + acc.Email + ")\nFile: " + p.Name + ", added " + f.Created.Format("2 Jan 2006") +
-				"\nAnyone who gets the link can view the file without signing in, until you stop sharing it in Drive."
+			summary := "Open a Drive file to anyone who has its link (" + acc.Email + ")\nFile: \"" + p.Name + "\"\nadded " +
+				f.Created.In(zone).Format("Mon 2 Jan 2006 15:04") + ", " + fileSize(f.Size)
+			others, _, err := drive.Files(ctx, acc.Email, maxDriveFiles)
+			if err != nil {
+				return actions.Proposal{}, googleFailure(err, acc.Email, "Drive")
+			}
+			for _, other := range others {
+				if other.ID != f.ID && shownName(other.Name) == p.Name {
+					summary += "\nWARNING: another file you added has this same name. Check the time and size are the one you mean."
+					break
+				}
+			}
+			summary += "\nAnyone who gets the link can view the file without signing in, until you stop sharing it in Drive."
 			if utf8.RuneCountInString(summary) > maxSummary {
 				return actions.Proposal{}, agent.Problemf("that cannot be shown to them whole")
 			}
@@ -323,20 +378,21 @@ func DriveShare(drive DriveStore, accounts GoogleLister, ownJID func(ctx context
 	}
 }
 
-// DriveShareExecutor opens the file of a confirmed action to its link and gives DJ the link.
-func DriveShareExecutor(drive DriveStore) actions.Executor {
+// DriveShareExecutor opens the file of a confirmed action to its link and sends DJ the link.
+func DriveShareExecutor(drive DriveStore, send Teller) actions.Executor {
 	return func(ctx context.Context, a actions.Action) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, driveTimeout)
+		defer cancel()
 		var p driveSharePayload
 		if err := json.Unmarshal(a.Payload, &p); err != nil {
 			return "", err
 		}
-		link := google.FileLink(p.FileID)
-		if link == "" {
+		if !google.ValidFileID(p.FileID) {
 			return "", errors.New("the action names no file")
 		}
 		if err := drive.Share(ctx, p.Email, p.FileID); err != nil {
 			return driveFailure(err, p.Email)
 		}
-		return "Anyone with this link can now view " + p.Name + ":\n" + link, nil
+		return "Anyone with the link can now view \"" + p.Name + "\". " + linked(ctx, send, "drive:"+a.ID, p.FileID), nil
 	}
 }
