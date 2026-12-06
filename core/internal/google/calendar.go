@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -127,72 +125,9 @@ type eventJSON struct {
 
 func (c *Calendar) base() string { return cmp.Or(strings.TrimRight(c.BaseURL, "/"), CalendarURL) }
 
-func (c *Calendar) client() *http.Client {
-	if c.HTTP != nil {
-		given := *c.HTTP
-		given.CheckRedirect = noRedirect
-		return &given
-	}
-	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
-}
-
-// call sends one request as the account and reads a JSON answer into out. A token Google refuses
-// is replaced once; a refusal for want of permission is ErrNoAccess.
+// call sends one request as the account and reads a JSON answer into out.
 func (c *Calendar) call(ctx context.Context, email, method, path string, query url.Values, body, out any) error {
-	var sent []byte
-	if body != nil {
-		var err error
-		if sent, err = json.Marshal(body); err != nil {
-			return err
-		}
-	}
-	for attempt := 0; ; attempt++ {
-		token, err := c.Tokens.Token(ctx, email)
-		if err != nil {
-			return err
-		}
-		target := c.base() + path
-		if len(query) > 0 {
-			target += "?" + query.Encode()
-		}
-		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(sent))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		res, err := c.client().Do(req)
-		if err != nil {
-			var urlErr *url.Error
-			if errors.As(err, &urlErr) {
-				err = urlErr.Err
-			}
-			return fmt.Errorf("could not reach google calendar: %w", err)
-		}
-		answer, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-		_ = res.Body.Close()
-		if err != nil {
-			return fmt.Errorf("could not read google calendar's answer: %w", err)
-		}
-		switch {
-		case res.StatusCode == http.StatusUnauthorized && attempt == 0:
-			c.Tokens.Refused(email)
-			continue
-		case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden && scopeRefused(answer):
-			return ErrNoAccess
-		case res.StatusCode/100 != 2:
-			return &Error{Status: res.StatusCode, Code: apiReason(answer)}
-		}
-		if out == nil {
-			return nil
-		}
-		if err := json.Unmarshal(answer, out); err != nil {
-			return errors.New("google calendar's answer was not valid JSON")
-		}
-		return nil
-	}
+	return api{tokens: c.Tokens, http: c.HTTP, name: "google calendar"}.call(ctx, email, method, c.base()+path, query, body, out)
 }
 
 type apiFailure struct {
