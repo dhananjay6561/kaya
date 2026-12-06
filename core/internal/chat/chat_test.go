@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/config"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/masking"
@@ -1222,5 +1223,23 @@ func TestAnAnswerSaysWhetherItDrewOnOtherPeoplesText(t *testing.T) {
 	})
 	if got := reply(t, fromChats, "what did rahul say about saturday?"); !got.FromOthers {
 		t.Fatal("an answer from their chats was not marked")
+	}
+}
+
+func TestTheMarkDoesNotPassFromOneAnswerToTheNext(t *testing.T) {
+	stub := llm.NewStub(llm.StubOptions{Reply: func(llm.Request) string { return "Paris." }})
+	registry, err := agent.NewRegistry(agent.Tool{
+		Name: "noop", Description: "Does nothing.", Parameters: json.RawMessage(`{"type":"object"}`),
+		Run: func(context.Context, json.RawMessage) (string, error) { return "ok", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChat(t, Options{LLM: stub, Tools: registry, History: history(
+		memory.Exchange{ID: 1, Question: "what did rahul say?", Answer: "Rahul said Saturday.", At: time.Now().Add(-time.Hour), FromOthers: true},
+		memory.Exchange{Question: "(a heads-up you sent)", Answer: "Priya needs you", At: time.Now().Add(-time.Minute), Unasked: true},
+	)})
+	if got := reply(t, c, "capital of France?"); got.FromOthers {
+		t.Fatal("an answer that read nothing itself was marked because of what was in its history")
 	}
 }

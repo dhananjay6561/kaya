@@ -56,10 +56,6 @@ type Options struct {
 	// DJ's chats: Outbound tools are then not run at all. The result of a tool that is Untrusted
 	// and not Public makes a run private from its next round on.
 	Private bool
-	// Others says the request holds text other people wrote that need not be kept in, such as an
-	// earlier answer of Kaya's that drew on a chat or a page: tools still reach outside, but a
-	// reminder that acts by itself is not set.
-	Others bool
 	// Budget is the most tokens a request may carry, the tools' schemas included: results share
 	// what the request leaves, and a call with too little room is not run (its short note may go a
 	// few tokens past). Zero means no limit beyond ResultTokens.
@@ -155,7 +151,7 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 	r.Tools = o.Tools.Specs()
 	r.Messages = append([]llm.Message(nil), r.Messages...)
 	ctx, noted := withNotes(ctx)
-	ctx, secret := withPrivate(ctx, o.Private, o.Others)
+	ctx, secret := withPrivate(ctx, o.Private)
 	ctx = WithOwnerWords(ctx, o.OwnerWords)
 	defer func() { res.Private, res.Others = secret.ever() }()
 	ctx, cited := withSources(ctx)

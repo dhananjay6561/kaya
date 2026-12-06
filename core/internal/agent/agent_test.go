@@ -1015,19 +1015,3 @@ func TestStrangeLinksAreTheOnesNeitherTheOwnerNorAToolGave(t *testing.T) {
 		t.Fatal("OwnerWrote")
 	}
 }
-
-func TestARequestThatCarriesOthersTextStillReachesOutsideButSaysSo(t *testing.T) {
-	var saw []string
-	search := Tool{
-		Name: "search", Description: "Searches.", Parameters: json.RawMessage(`{"type":"object"}`), Untrusted: true, Public: true, Outbound: true,
-		Run: func(ctx context.Context, _ json.RawMessage) (string, error) {
-			saw = append(saw, fmt.Sprintf("others=%v private=%v", ReadOthers(ctx), HoldsPrivate(ctx)))
-			return "results", nil
-		},
-	}
-	m := &model{locality: llm.Local, steps: []step{calls(call("a", "search", `{}`)), answer("ok")}}
-	res, err := Run(bg, Options{LLM: m, Tools: registry(t, search), Logger: quiet, Others: true}, question)
-	if err != nil || !slices.Equal(saw, []string{"others=true private=false"}) || !res.Others || res.Private {
-		t.Fatalf("saw %q, result others %v private %v, err %v", saw, res.Others, res.Private, err)
-	}
-}
