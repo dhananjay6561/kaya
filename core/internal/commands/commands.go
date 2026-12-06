@@ -42,6 +42,10 @@ type Options struct {
 	Summary func(ctx context.Context, chat string) (string, error)
 	// Alerts switches alerts for /alerts; nil answers it with a notice.
 	Alerts AlertSwitch
+	// Private answers a plain message in code that must never reach a model or be remembered, such
+	// as the address of a login page he pastes; it reports false for any other message. Its
+	// answer is sent like a notice and the message is no part of the conversation.
+	Private func(ctx context.Context, m channel.IncomingMessage) (string, bool, error)
 	// Decide answers a plain message that decides the action waiting for DJ's yes, reporting false
 	// for any other message, which then goes to Chat; nil means no actions. Replay answers a
 	// message that already decided one, however late it is run again. Shown marks an action
@@ -319,7 +323,10 @@ func (h *handler) produce(ctx context.Context, m channel.IncomingMessage, slash 
 	var answer ChatAnswer
 	var err error
 	decided := false
-	if slash == nil && o.Decide != nil {
+	if slash == nil && o.Private != nil {
+		answer.Text, decided, err = o.Private(ctx, m)
+	}
+	if slash == nil && o.Decide != nil && !decided && err == nil {
 		answer.Text, decided, err = o.Decide(ctx, m)
 		answer.Remember = decided
 	}
