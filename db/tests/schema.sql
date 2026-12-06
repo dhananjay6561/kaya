@@ -343,6 +343,9 @@ BEGIN
     AND NOT has_table_privilege('kaya_core', 'fact_learning', 'DELETE'), 'core moves the learning cursor but cannot add or remove it';
   ASSERT NOT has_table_privilege('kaya_gateway', 'facts', 'SELECT')
     AND NOT has_table_privilege('kaya_gateway', 'fact_learning', 'SELECT'), 'the gateway cannot read the facts';
+  ASSERT has_table_privilege('kaya_core', 'google_accounts', 'SELECT, INSERT, UPDATE, DELETE')
+    AND NOT has_table_privilege('kaya_gateway', 'google_accounts', 'SELECT')
+    AND NOT has_table_privilege('kaya_gateway', 'google_links', 'SELECT'), 'only core reads Google tokens and links';
   ASSERT has_table_privilege('kaya_core', 'chat_learning', 'SELECT, UPDATE')
     AND NOT has_table_privilege('kaya_core', 'chat_learning', 'INSERT')
     AND NOT has_table_privilege('kaya_core', 'chat_learning', 'DELETE')
@@ -576,6 +579,14 @@ BEGIN
   ASSERT FOUND, 'learning starts before the first exchange';
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning DEFAULT VALUES', '23505');
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning (id) VALUES (2)', '23514');
+  INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('dev@example.com', decode(repeat('ab', 40), 'hex'), '{openid,email}');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('dev@example.com', decode(repeat('ab', 40), 'hex'), '{openid}')$q$, '23505');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('Dev@Example.com', decode(repeat('ab', 40), 'hex'), '{openid}')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('short@example.com', decode('abcd', 'hex'), '{openid}')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('none@example.com', decode(repeat('ab', 40), 'hex'), '{}')$q$, '23514');
+  INSERT INTO google_links (state, verifier, expires_at) VALUES (repeat('s', 43), repeat('v', 43), now() + interval '10 minutes');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_links (state, verifier, expires_at) VALUES (repeat('t', 43), repeat('v', 43), now() + interval '2 hours')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_links (state, verifier, expires_at) VALUES ('short', repeat('v', 43), now() + interval '10 minutes')$q$, '23514');
   PERFORM 1 FROM chat_learning WHERE message_id = 0 AND lately = '';
   ASSERT FOUND, 'learning from chats starts before the first message, with no note';
   PERFORM pg_temp.expect_error('INSERT INTO chat_learning DEFAULT VALUES', '23505');
