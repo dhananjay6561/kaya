@@ -244,3 +244,18 @@ func TestShowsWhetherAlertsAreOn(t *testing.T) {
 	st.Alerts.On = false
 	matches(t, Format(st), `^Alerts: off \(/alerts on starts them\)\.$`)
 }
+
+func TestSaysWhichGoogleAccountsAreConnected(t *testing.T) {
+	st := healthy()
+	if text := Format(st); strings.Contains(text, "Google") {
+		t.Fatalf("google is not set up, yet: %s", text)
+	}
+	st.Google = &Google{}
+	matches(t, Format(st), `^Google: not connected \(ask me to connect it\)\.$`)
+	st.Google = &Google{Connected: []string{"a@example.com", "b@example.com"}}
+	matches(t, Format(st), `^Google: a@example\.com, b@example\.com\.$`)
+	st.Google = &Google{Connected: []string{"a@example.com"}, Broken: []string{"b@example.com"}}
+	matches(t, Format(st), `^Google: a@example\.com; b@example\.com must be connected again\.$`)
+	st.Google = &Google{Broken: []string{"b@example.com"}}
+	matches(t, Format(st), `^Google: b@example\.com must be connected again\.$`)
+}

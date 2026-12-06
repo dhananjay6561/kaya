@@ -39,6 +39,15 @@ type Status struct {
 	Tagging *Tagging
 	// Alerts is set when alerts are set up: whether they are on and how many wait to go out.
 	Alerts *Alerts
+	// Google is set when Google is set up: the connected accounts.
+	Google *Google
+}
+
+// Google is which Google accounts are connected: Broken are the ones Google took the access of
+// away, which must be connected again.
+type Google struct {
+	Connected []string
+	Broken    []string
 }
 
 // Alerts is how alerts stand.
@@ -67,6 +76,9 @@ type Source struct {
 	Tagging func(ctx context.Context) (waiting, openTasks int, err error)
 	// Alerts reports whether alerts are on and how many wait; nil leaves the line out.
 	Alerts func(ctx context.Context) (on bool, waiting int, err error)
+	// Google reports the connected Google accounts and the ones to connect again; nil leaves the
+	// line out.
+	Google func(ctx context.Context) (connected, broken []string, err error)
 }
 
 // Read gathers the status.
@@ -111,6 +123,11 @@ func Read(ctx context.Context, src Source) (Status, error) {
 	if src.Alerts != nil {
 		if on, waiting, err := src.Alerts(ctx); err == nil {
 			st.Alerts = &Alerts{On: on, Waiting: waiting}
+		}
+	}
+	if src.Google != nil {
+		if connected, broken, err := src.Google(ctx); err == nil {
+			st.Google = &Google{Connected: connected, Broken: broken}
 		}
 	}
 	st.Now = time.Now()
@@ -183,6 +200,20 @@ func Format(st Status) string {
 			lines = append(lines, fmt.Sprintf("Alerts: on, %d waiting.", al.Waiting))
 		default:
 			lines = append(lines, "Alerts: on.")
+		}
+	}
+	if g := st.Google; g != nil {
+		switch {
+		case len(g.Connected)+len(g.Broken) == 0:
+			lines = append(lines, "Google: not connected (ask me to connect it).")
+		case len(g.Broken) > 0:
+			line := "Google: "
+			if len(g.Connected) > 0 {
+				line += strings.Join(g.Connected, ", ") + "; "
+			}
+			lines = append(lines, line+strings.Join(g.Broken, ", ")+" must be connected again.")
+		default:
+			lines = append(lines, "Google: "+strings.Join(g.Connected, ", ")+".")
 		}
 	}
 	if st.EventsWaiting > 0 {
