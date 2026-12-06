@@ -40,12 +40,38 @@ type OAuth struct {
 type Tokens struct {
 	Access  string
 	Refresh string
-	Expires time.Time
-	Scopes  []string
+	// Lifetime is how long the access token works from when it was given.
+	Lifetime time.Duration
+	// Scopes are what Google granted, by the names in Scope.
+	Scopes []string
+}
+
+// Identity is which Google account a token belongs to.
+type Identity struct {
+	// Subject is Google's own id for the account, which outlives a change of address.
+	Subject string
+	Email   string
+}
+
+// scopeNames are the short names of scopes Google reports by their full address.
+var scopeNames = map[string]string{
+	"https://www.googleapis.com/auth/userinfo.email":   "email",
+	"https://www.googleapis.com/auth/userinfo.profile": "profile",
+}
+
+// Scope is a scope by one name, whichever way Google wrote it.
+func Scope(s string) string {
+	if short, ok := scopeNames[s]; ok {
+		return short
+	}
+	return s
 }
 
 // ErrRevoked is Google refusing a refresh token for good: DJ removed Kaya's access, or it expired.
 var ErrRevoked = errors.New("google no longer accepts this account's token")
+
+// ErrUnverified is an account whose address Google has not verified, or did not name.
+var ErrUnverified = errors.New("google did not name a verified account")
 
 // Error is a failure Google reported, by its OAuth error code. It never holds a code or a token.
 type Error struct {
@@ -140,11 +166,15 @@ type tokenAnswer struct {
 	Scope   string `json:"scope"`
 }
 
-func (t tokenAnswer) tokens(now time.Time) (Tokens, error) {
+func (t tokenAnswer) tokens() (Tokens, error) {
 	if t.Access == "" || t.Expires <= 0 {
 		return Tokens{}, errors.New("google's answer held no access token")
 	}
-	return Tokens{Access: t.Access, Refresh: t.Refresh, Expires: now.Add(time.Duration(t.Expires) * time.Second), Scopes: strings.Fields(t.Scope)}, nil
+	scopes := strings.Fields(t.Scope)
+	for i, s := range scopes {
+		scopes[i] = Scope(s)
+	}
+	return Tokens{Access: t.Access, Refresh: t.Refresh, Lifetime: time.Duration(t.Expires) * time.Second, Scopes: scopes}, nil
 }
 
 // Exchange trades the code Google sent to the callback for tokens.
@@ -157,7 +187,7 @@ func (o OAuth) Exchange(ctx context.Context, code, verifier string) (Tokens, err
 	if err != nil {
 		return Tokens{}, err
 	}
-	return t.tokens(time.Now())
+	return t.tokens()
 }
 
 // Refresh gets a new access token. It returns ErrRevoked when Google refuses the refresh token.
@@ -174,7 +204,7 @@ func (o OAuth) Refresh(ctx context.Context, refresh string) (Tokens, error) {
 	if err != nil {
 		return Tokens{}, err
 	}
-	return t.tokens(time.Now())
+	return t.tokens()
 }
 
 // Revoke takes Kaya's access away at Google. A token Google no longer knows counts as revoked.
@@ -187,23 +217,25 @@ func (o OAuth) Revoke(ctx context.Context, token string) error {
 	return err
 }
 
-// Email is the address of the account an access token belongs to, once Google has verified it.
-func (o OAuth) Email(ctx context.Context, access string) (string, error) {
+// Identity is the account an access token belongs to. It returns ErrUnverified unless Google
+// names the account and has verified its address.
+func (o OAuth) Identity(ctx context.Context, access string) (Identity, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.Endpoints.UserInfo, nil)
 	if err != nil {
-		return "", err
+		return Identity{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+access)
 	var info struct {
+		Subject  string `json:"sub"`
 		Email    string `json:"email"`
 		Verified bool   `json:"email_verified"`
 	}
 	if err := o.do(req, &info); err != nil {
-		return "", err
+		return Identity{}, err
 	}
-	email := strings.ToLower(strings.TrimSpace(info.Email))
-	if email == "" || !info.Verified {
-		return "", errors.New("google did not say which verified account this is")
+	id := Identity{Subject: strings.TrimSpace(info.Subject), Email: strings.ToLower(strings.TrimSpace(info.Email))}
+	if id.Subject == "" || id.Email == "" || !info.Verified {
+		return Identity{}, ErrUnverified
 	}
-	return email, nil
+	return id, nil
 }
