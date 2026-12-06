@@ -90,6 +90,7 @@ type rigOptions struct {
 	summary func(context.Context, string) (string, error)
 	alerts  AlertSwitch
 	decide  func(context.Context, channel.IncomingMessage) (string, bool, error)
+	private func(context.Context, channel.IncomingMessage) (string, bool, error)
 	replay  func(context.Context, channel.IncomingMessage) (string, bool, error)
 	shown   func(context.Context, string, channel.SentMessage) error
 }
@@ -110,7 +111,7 @@ func newRig(t *testing.T, o rigOptions) *rig {
 			return ChatAnswer{Text: "You said: " + Clip(m.Text), Remember: true}, nil
 		}
 	}
-	r.stop = Start(Options{Channel: r.ch, Logger: quiet, Pause: r.pause, Status: o.status, Chat: o.chat, Now: o.now, DatabaseAway: isAway, Facts: o.facts, Tasks: o.tasks, Zone: kolkata, Summary: o.summary, Alerts: o.alerts, Decide: o.decide, Replay: o.replay, Shown: o.shown})
+	r.stop = Start(Options{Channel: r.ch, Logger: quiet, Pause: r.pause, Status: o.status, Chat: o.chat, Now: o.now, DatabaseAway: isAway, Facts: o.facts, Tasks: o.tasks, Zone: kolkata, Summary: o.summary, Alerts: o.alerts, Decide: o.decide, Private: o.private, Replay: o.replay, Shown: o.shown})
 	if err := r.ch.Start(bg); err != nil {
 		t.Fatal(err)
 	}
@@ -1003,6 +1004,37 @@ func TestAYesOrNoForAWaitingActionNeverReachesTheModel(t *testing.T) {
 	same(t, r.answers("what's up", now), []string{"model: what's up"})
 	if !slices.Equal(asked, []string{"what's up"}) {
 		t.Fatalf("the model was asked %q", asked)
+	}
+}
+
+func TestAPrivateMessageIsAnsweredInCodeAndNeverRememberedOrShownToAModel(t *testing.T) {
+	var asked, judged []string
+	r := newRig(t, rigOptions{
+		chat: func(_ context.Context, m channel.IncomingMessage) (ChatAnswer, error) {
+			asked = append(asked, m.Text)
+			return ChatAnswer{Text: "model: " + m.Text, Remember: true}, nil
+		},
+		decide: func(_ context.Context, m channel.IncomingMessage) (string, bool, error) {
+			judged = append(judged, m.Text)
+			return "", false, nil
+		},
+		private: func(_ context.Context, m channel.IncomingMessage) (string, bool, error) {
+			if strings.Contains(m.Text, "/google/callback?") {
+				return "Google connected: dev@example.com", true, nil
+			}
+			return "", false, nil
+		},
+	})
+	_, handled, err := r.ch.Receive(bg, "here http://127.0.0.1:3000/google/callback?state=s&code=c", now)
+	if err != nil || len(handled.AnswerIDs) != 0 {
+		t.Fatalf("a private message was remembered as an exchange: %+v, %v", handled, err)
+	}
+	if sent := r.ch.sent(); len(sent) != 1 || sent[0].Text != "Google connected: dev@example.com" {
+		t.Fatalf("sent %+v", sent)
+	}
+	same(t, r.answers("what's up", now), []string{"model: what's up"})
+	if !slices.Equal(asked, []string{"what's up"}) || !slices.Equal(judged, []string{"what's up"}) {
+		t.Fatalf("the model was asked %q and the judge %q", asked, judged)
 	}
 }
 
