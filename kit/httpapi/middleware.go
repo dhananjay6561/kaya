@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/dhananjay6561/kaya/kit/logging"
@@ -122,5 +124,19 @@ func withRecover(next http.Handler, fallback *slog.Logger) http.Handler {
 			writeJSON(rec, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		}()
 		next.ServeHTTP(rec, r)
+	})
+}
+
+// withHosts serves only requests whose Host is one of hosts, and every request when there are none.
+func withHosts(next http.Handler, hosts []string) http.Handler {
+	if len(hosts) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !slices.Contains(hosts, strings.ToLower(r.Host)) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }

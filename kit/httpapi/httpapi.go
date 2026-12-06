@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -32,6 +33,17 @@ type Options struct {
 	Info map[string]func() any
 	// Routes are the service's other routes, by ServeMux pattern, wrapped like /health.
 	Routes map[string]http.Handler
+	// Hosts are the addresses the service is reached at, as a browser or client writes them in
+	// the Host header ("127.0.0.1:3000"). A request under any other name gets nothing: a web page
+	// that points a name of its own at this machine (DNS rebinding) arrives with that name. Empty
+	// means any host is served.
+	Hosts []string
+}
+
+// LocalHosts are the Host headers of a service on this machine's own loopback addresses.
+func LocalHosts(port int) []string {
+	p := strconv.Itoa(port)
+	return []string{"127.0.0.1:" + p, "localhost:" + p, "[::1]:" + p}
 }
 
 type checkResult struct {
@@ -60,7 +72,7 @@ func NewHandler(o Options) http.Handler {
 	for pattern, h := range o.Routes {
 		mux.Handle(pattern, h)
 	}
-	return withRequestID(withLogging(withRecover(mux, o.Logger), o.Logger), o.Logger)
+	return withRequestID(withLogging(withRecover(withHosts(mux, o.Hosts), o.Logger), o.Logger), o.Logger)
 }
 
 func health(o Options) http.HandlerFunc {
