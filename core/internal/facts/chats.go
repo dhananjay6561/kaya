@@ -81,7 +81,7 @@ type ChatLearner struct {
 
 const (
 	chatLearnerLock = 5011610
-	chatMaxTokens   = 2048
+	chatMaxTokens   = 1536
 	chatTimeout     = 30 * time.Second
 	chatLineLength  = 400
 	maxNewPerBatch  = 5
