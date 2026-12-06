@@ -138,3 +138,19 @@ func StrangeLinks(text, owner string, known []string) []string {
 const outboundRefused = "Not run: this message already brought in private text other people wrote (their chats, tasks or calendar), " +
 	"and after that nothing is looked up, opened or sent outside in the same message. Answer from what you have. If they " +
 	"also want that, tell them to send it as a message of its own."
+
+// NotOwnerWord is the first word of three letters or more in text that DJ did not write in the
+// words this run was given; "" when he wrote every one.
+func NotOwnerWord(ctx context.Context, text string) string {
+	owner, _ := ctx.Value(ownerKey{}).(string)
+	said := map[string]bool{}
+	for _, w := range words(owner) {
+		said[w] = true
+	}
+	for _, w := range words(text) {
+		if len([]rune(w)) >= 3 && !said[w] {
+			return w
+		}
+	}
+	return ""
+}
