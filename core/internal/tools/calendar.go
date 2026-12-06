@@ -142,7 +142,7 @@ func eventSpan(e google.Event, zone *time.Location) string {
 }
 
 // blanks are characters that show as nothing, which a name could be padded or split with.
-var blanks = map[rune]bool{0x2800: true, 0x3164: true, 0x115f: true, 0x1160: true, 0xffa0: true, 0x034f: true, 0x1d159: true}
+var blanks = map[rune]bool{0x2800: true, 0x3164: true, 0x115f: true, 0x1160: true, 0xffa0: true, 0x034f: true, 0x1d159: true, 0xfffc: true}
 
 // visible says whether s holds anything a reader would see: a letter, a number, a mark of
 // punctuation or a symbol, and not only marks that show as nothing.
