@@ -411,12 +411,11 @@ func acceptable(s string) (string, bool) {
 }
 
 // apply writes what an exchange taught and moves past it, in one transaction, so it is never read
-// twice and never half applied. Only learned facts can be changed or dropped; a change to one DJ
-// told is added as a fact of its own. It returns errLearned when another worker got there first.
+// twice and never half applied. It returns errLearned when another worker got there first.
 func (l *Learner) apply(ctx context.Context, e exchange, out learned) error {
-	var added, changed, forgot, refused int
+	var t tally
 	err := l.o.DB.InTx(ctx, func(tx pgx.Tx) error {
-		added, changed, forgot, refused = 0, 0, 0, 0
+		t = tally{}
 		var done int64
 		if err := tx.QueryRow(ctx, "SELECT exchange_id FROM fact_learning FOR UPDATE").Scan(&done); err != nil {
 			return err
@@ -424,75 +423,102 @@ func (l *Learner) apply(ctx context.Context, e exchange, out learned) error {
 		if done >= e.id {
 			return errLearned
 		}
-		if err := lockFacts(ctx, tx); err != nil {
-			return err
-		}
-		kept, err := list(ctx, tx)
-		if err != nil {
-			return err
-		}
-		learnedIDs := map[int64]bool{}
-		for _, f := range kept {
-			if f.Source == Learned {
-				learnedIDs[f.ID] = true
-			}
-		}
-		for _, id := range out.Forget {
-			if forgot >= maxForgotPerTurn || !learnedIDs[id] {
-				continue
-			}
-			if _, err := tx.Exec(ctx, "DELETE FROM facts WHERE id = $1", id); err != nil {
-				return err
-			}
-			delete(learnedIDs, id)
-			forgot++
-		}
 		asked := asksOnly(e.question)
+		var found []proposal
 		for i, f := range out.Facts {
 			body, ok := acceptable(f.Text)
 			if !ok || f.FromQuestion || asked || i >= maxNewPerExchange {
-				refused++
+				t.refused++
 				continue
 			}
-			if learnedIDs[f.Replaces] {
-				tag, err := tx.Exec(ctx, `UPDATE facts SET body = $1, message_id = $2, updated_at = now()
-					WHERE id = $3 AND NOT EXISTS (SELECT 1 FROM facts WHERE lower(body) = lower($1) AND id <> $3)`,
-					body, e.questionID, f.Replaces)
-				if err != nil {
-					return err
-				}
-				changed += int(tag.RowsAffected())
-				continue
-			}
-			var exists bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM facts WHERE lower(body) = lower($1))", body).Scan(&exists); err != nil {
-				return err
-			}
-			if exists {
-				continue
-			}
-			if err := makeRoom(ctx, tx); errors.Is(err, ErrFull) {
-				refused++
-				continue
-			} else if err != nil {
-				return err
-			}
-			var id int64
-			if err := tx.QueryRow(ctx, `INSERT INTO facts (body, source, message_id) VALUES ($1, 'learned', $2) RETURNING id`,
-				body, e.questionID).Scan(&id); err != nil {
-				return err
-			}
-			learnedIDs[id] = true
-			added++
+			found = append(found, proposal{body: body, replaces: f.Replaces, messageID: e.questionID})
+		}
+		var err error
+		if t, err = keep(ctx, tx, found, out.Forget, t); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, "UPDATE fact_learning SET exchange_id = $1, updated_at = now()", e.id)
 		return err
 	})
-	if err == nil && added+changed+forgot+refused > 0 {
+	if err == nil && t.any() {
 		l.o.Logger.Info("facts learned from an exchange", "exchange", e.id,
-			"added", added, "changed", changed, "forgot", forgot, "refused", refused)
+			"added", t.added, "changed", t.changed, "forgot", t.forgot, "refused", t.refused)
 	}
 	return err
+}
+
+// proposal is a fact the model found, cleaned and checked: a new one, or the whole new text of the
+// learned fact numbered replaces.
+type proposal struct {
+	body      string
+	replaces  int64
+	messageID *int64
+}
+
+// tally counts what learning did with what the model found.
+type tally struct{ added, changed, forgot, refused int }
+
+func (t tally) any() bool { return t.added+t.changed+t.forgot+t.refused > 0 }
+
+// keep forgets and writes facts inside tx, adding to t. Only learned facts can be changed or
+// dropped; a change to one DJ told is added as a fact of its own.
+func keep(ctx context.Context, tx pgx.Tx, found []proposal, forget []int64, t tally) (tally, error) {
+	if err := lockFacts(ctx, tx); err != nil {
+		return t, err
+	}
+	kept, err := list(ctx, tx)
+	if err != nil {
+		return t, err
+	}
+	learnedIDs := map[int64]bool{}
+	for _, f := range kept {
+		if f.Source == Learned {
+			learnedIDs[f.ID] = true
+		}
+	}
+	for _, id := range forget {
+		if t.forgot >= maxForgotPerTurn || !learnedIDs[id] {
+			continue
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM facts WHERE id = $1", id); err != nil {
+			return t, err
+		}
+		delete(learnedIDs, id)
+		t.forgot++
+	}
+	for _, f := range found {
+		if learnedIDs[f.replaces] {
+			tag, err := tx.Exec(ctx, `UPDATE facts SET body = $1, message_id = $2, updated_at = now()
+				WHERE id = $3 AND NOT EXISTS (SELECT 1 FROM facts WHERE lower(body) = lower($1) AND id <> $3)`,
+				f.body, f.messageID, f.replaces)
+			if err != nil {
+				return t, err
+			}
+			t.changed += int(tag.RowsAffected())
+			continue
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM facts WHERE lower(body) = lower($1))", f.body).Scan(&exists); err != nil {
+			return t, err
+		}
+		if exists {
+			continue
+		}
+		if err := makeRoom(ctx, tx); errors.Is(err, ErrFull) {
+			t.refused++
+			continue
+		} else if err != nil {
+			return t, err
+		}
+		var id int64
+		if err := tx.QueryRow(ctx, `INSERT INTO facts (body, source, message_id) VALUES ($1, 'learned', $2) RETURNING id`,
+			f.body, f.messageID).Scan(&id); err != nil {
+			return t, err
+		}
+		learnedIDs[id] = true
+		t.added++
+	}
+	return t, nil
 }
 
 // asksOnly says whether a message is one question and nothing else, so it states nothing to learn,
