@@ -221,7 +221,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			return err
 		}
 		googleAccounts, err = google.New(google.Options{
-			DB: db, Sealer: sealer, Scopes: googleScopes,
+			DB: db, Sealer: sealer, Scopes: googleScopes(cfg.SendsPerHour > 0),
 			OAuth: google.OAuth{
 				ClientID: cfg.Google.ClientID, ClientSecret: cfg.Google.ClientSecret, RedirectURL: cfg.Google.RedirectURL,
 				Endpoints: google.Live,
@@ -235,6 +235,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			tools.CalendarEvents(calendar, googleAccounts, zone, time.Now), tools.CalendarAdd(googleAccounts, ownJID(db), zone, time.Now))
 		runner.Executors[tools.GoogleDisconnectKind] = tools.GoogleDisconnectExecutor(googleAccounts)
 		runner.Executors[tools.CalendarAddKind] = tools.CalendarAddExecutor(calendar, zone)
+		mail := &google.Mail{Tokens: googleAccounts}
+		toolset = append(toolset, tools.MailSearch(mail, googleAccounts, zone), tools.MailRead(mail, googleAccounts, zone))
+		if cfg.SendsPerHour > 0 {
+			toolset = append(toolset, tools.MailSend(mail, googleAccounts, ownJID(db)))
+			runner.Executors[tools.MailSendKind] = tools.MailSendExecutor(mail, actionStore, cfg.SendsPerHour, time.Now)
+		}
 	}
 	if cfg.SendsPerHour > 0 {
 		toolset = append(toolset, tools.SendMessage(searcher, db))
@@ -611,8 +617,19 @@ func alertsStatus(alerter *alerts.Alerter, sw *alerts.Switch) func(context.Conte
 
 // ownMessageID finds the row of a message DJ sent by its WhatsApp id.
 // googleScopes is what a Google login asks for: who the account is, and what the Google tools
-// built so far need. It grows with them.
-var googleScopes = []string{"openid", "email", google.ScopeCalendarRead, google.ScopeCalendarWrite, google.ScopeCalendarList}
+// offered need, all on one screen. It grows with the tools. Leave to send mail is asked only when
+// sending for DJ is on.
+func googleScopes(sends bool) []string {
+	scopes := []string{
+		"openid", "email",
+		google.ScopeCalendarRead, google.ScopeCalendarWrite, google.ScopeCalendarList,
+		google.ScopeMailRead,
+	}
+	if sends {
+		scopes = append(scopes, google.ScopeMailSend)
+	}
+	return scopes
+}
 
 // googleStatus reads the connected Google accounts for /status; nil when Google is not set up.
 func googleStatus(accounts *google.Accounts) func(context.Context) ([]string, []string, error) {
