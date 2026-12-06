@@ -51,6 +51,8 @@ kaya/
 │       │                   the one that reads his own messages in all chats for facts and a note
 │       ├── style/          how DJ types, measured from his own messages, and the marks he never
 │       │                   types taken out of answers
+│       ├── google/         DJ's Google accounts: the OAuth login, sealed refresh tokens, access
+│       │                   tokens for the Google tools, the callback route
 │       ├── tagging/        tags on new messages and the tasks they give: the tagger and the store
 │       ├── summary/        /summary: today across chats, or one chat found by name
 │       ├── masking/        placeholders for private details before a cloud model
@@ -201,7 +203,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   days after it finishes), `exchanges` (the conversation memory, kept for good, one row per answer however many
   messages it went out as), `facts` and
   `fact_learning` (what Kaya knows about DJ, and how far the learner has read), `chat_learning`
-  (how far learning from his own chats has read, its spend today, and the note on him lately), `message_tags`,
+  (how far learning from his own chats has read, its spend today, and the note on him lately),
+  `google_accounts` and `google_links` (his connected Google accounts and the login links), `message_tags`,
   `tasks` and `tagging` (tags on new messages, the tasks they gave, and tagging's state),
   `alerts` and `alerting` (heads-ups for DJ and the `/alerts` switch), `pending_actions` (what
   Kaya would do elsewhere, waiting for DJ's yes; the gateway may only read it), `jobs` and
@@ -355,6 +358,32 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   before the learned ones ("Lately, from their own messages up to Sun 6 Dec 14:00: ..."), inside the
   facts' share of the budget, and on top of `/facts`. If the note cannot be read, answers and
   `/facts` go on without it.
+- **Google accounts (decision 123).** Google is off until `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET` and `GOOGLE_TOKEN_KEY` are set: the OAuth client is DJ's own, of type
+  "Desktop app", in his own Google Cloud project (docs/GOOGLE.md). No account is configured
+  anywhere: the tool `google_account` (connect, status) makes a link with `google.Accounts.Begin`,
+  which stores a random state and a PKCE verifier in `google_links` for 10 minutes and returns
+  Google's consent address (`prompt=consent select_account`, `access_type=offline`,
+  `include_granted_scopes`, S256 challenge, the scopes of the Google tools built so far), and adds
+  it to the answer as a note, so the link DJ gets is written by code and the model never sees or
+  writes it. Google's screen asks which account. The browser comes back to core's own
+  `/google/callback` (`GOOGLE_REDIRECT_URL`, by default `http://127.0.0.1:CORE_PORT/...`, a route
+  added through `httpapi.Options.Routes`, so it shares the request ids, logging of the path only,
+  and panic recovery): the link is spent in one statement, the code is exchanged with the
+  verifier, Google's userinfo names the verified address, and the refresh token is sealed with
+  AES-256-GCM under `GOOGLE_TOKEN_KEY`, bound to that address, and upserted into
+  `google_accounts`; the link then records the account, so the same callback coming again (a
+  reload, a retry after a crash) says what it connected instead of failing. DJ sees a small page
+  and a message in his own chat, keyed by the link. When he opened the link on another device the
+  last page cannot load there, so he sends its address to Kaya: `Accounts.Pasted` runs before the
+  action judge and the model in `commands.Decide`, takes only a message that is exactly the
+  callback address with a state, and finishes the same way. Access tokens live only in memory and
+  are refreshed a minute before they expire; when Google answers `invalid_grant` the account is
+  marked broken, `/status` says it must be connected again, and connecting again mends it, while
+  an outage marks nothing. `google_disconnect` is an outward tool: it only proposes, and after
+  DJ's yes the account's row is deleted and the token revoked at Google (when Google cannot be
+  reached he is told to remove Kaya in his Google account). Errors from Google carry its error
+  code only, never a code, token or request.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes
