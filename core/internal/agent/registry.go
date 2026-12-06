@@ -39,7 +39,9 @@ type Tool struct {
 	// else's message can never pick them.
 	Grounded []string
 	// Untrusted marks a tool whose results carry other people's words, such as tasks found in
-	// chats: they reach the model fenced in data tags and escaped, never as plain text.
+	// chats: they reach the model fenced in data tags and escaped, never as plain text. On an
+	// Outward tool it says that proposing reads such words (the mail an answer is to): the run
+	// counts as having read them, and what was proposed is not repeated to the model.
 	Untrusted bool
 	// Public marks a tool whose results are public text, such as web search results: they reach a
 	// cloud model unmasked, so prices, years and numbers stay readable. Only an Untrusted tool can
