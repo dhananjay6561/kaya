@@ -579,11 +579,12 @@ BEGIN
   ASSERT FOUND, 'learning starts before the first exchange';
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning DEFAULT VALUES', '23505');
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning (id) VALUES (2)', '23514');
-  INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('dev@example.com', decode(repeat('ab', 40), 'hex'), '{openid,email}');
-  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('dev@example.com', decode(repeat('ab', 40), 'hex'), '{openid}')$q$, '23505');
-  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('Dev@Example.com', decode(repeat('ab', 40), 'hex'), '{openid}')$q$, '23514');
-  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('short@example.com', decode('abcd', 'hex'), '{openid}')$q$, '23514');
-  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (email, refresh_token, scopes) VALUES ('none@example.com', decode(repeat('ab', 40), 'hex'), '{}')$q$, '23514');
+  INSERT INTO google_accounts (subject, email, refresh_token, scopes) VALUES ('1001', 'dev@example.com', decode(repeat('ab', 40), 'hex'), '{openid,email}');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (subject, email, refresh_token, scopes) VALUES ('1001', 'renamed@example.com', decode(repeat('ab', 40), 'hex'), '{openid}')$q$, '23505');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (subject, email, refresh_token, scopes) VALUES ('2000', 'dev@example.com', decode(repeat('ab', 40), 'hex'), '{openid}')$q$, '23505');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (subject, email, refresh_token, scopes) VALUES ('2001', 'Dev@Example.com', decode(repeat('ab', 40), 'hex'), '{openid}')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (subject, email, refresh_token, scopes) VALUES ('2002', 'short@example.com', decode('abcd', 'hex'), '{openid}')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO google_accounts (subject, email, refresh_token, scopes) VALUES ('2003', 'none@example.com', decode(repeat('ab', 40), 'hex'), '{}')$q$, '23514');
   INSERT INTO google_links (state, verifier, expires_at) VALUES (repeat('s', 43), repeat('v', 43), now() + interval '10 minutes');
   PERFORM pg_temp.expect_error($q$INSERT INTO google_links (state, verifier, expires_at) VALUES (repeat('t', 43), repeat('v', 43), now() + interval '2 hours')$q$, '23514');
   PERFORM pg_temp.expect_error($q$INSERT INTO google_links (state, verifier, expires_at) VALUES ('short', repeat('v', 43), now() + interval '10 minutes')$q$, '23514');
