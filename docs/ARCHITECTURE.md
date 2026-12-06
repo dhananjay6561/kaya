@@ -47,7 +47,8 @@ kaya/
 │       ├── embeddings/     the embeddings Provider interface, Voyage, the stub
 │       ├── search/         the index (chunks and the indexer that keeps them embedded) and search:
 │       │                   meaning and words fused, filters, recall of older exchanges
-│       ├── facts/          facts about DJ: the store, and the learner that reads each exchange
+│       ├── facts/          facts about DJ: the store, the learner that reads each exchange, and
+│       │                   the one that reads his own messages in all chats for facts and a note
 │       ├── style/          how DJ types, measured from his own messages, and the marks he never
 │       │                   types taken out of answers
 │       ├── tagging/        tags on new messages and the tasks they give: the tagger and the store
@@ -199,7 +200,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   everything it creates: today `commands` (its inbox of what DJ typed in his own chat, kept 30
   days after it finishes), `exchanges` (the conversation memory, kept for good, one row per answer however many
   messages it went out as), `facts` and
-  `fact_learning` (what Kaya knows about DJ, and how far the learner has read), `message_tags`,
+  `fact_learning` (what Kaya knows about DJ, and how far the learner has read), `chat_learning`
+  (how far learning from his own chats has read, its spend today, and the note on him lately), `message_tags`,
   `tasks` and `tagging` (tags on new messages, the tasks they gave, and tagging's state),
   `alerts` and `alerting` (heads-ups for DJ and the `/alerts` switch), `pending_actions` (what
   Kaya would do elsewhere, waiting for DJ's yes; the gateway may only read it), `jobs` and
@@ -309,6 +311,33 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   than half the room the system prompt and the question leave, those DJ told first, then the newest, in the system message,
   marked as background and not instructions. For a cloud model they are masked with the question's
   mask session, since a fact goes with every question for good.
+- **Learning from DJ's own chats (decision 121).** A second worker, under its own advisory lock,
+  reads DJ's own messages in all his chats once, in the order they were stored, through the
+  `chat_learning.message_id` cursor: text and transcribed voice notes he wrote himself, never
+  forwarded, never a message Kaya sent for him (by its send request, or the confirmed action that
+  carried its text) or one of her answers, and in his own chat only his questions to Kaya, no
+  commands, notices or alerts; only messages at least 10 minutes old (so a voice note has its
+  transcript) and sent in the last 7 days, which is also how far it reads back on its first start.
+  A batch is due when 40 messages wait or one has waited an hour. Messages of fewer than two words
+  are moved past without being read; the rest, as many as fit 2,500 tokens, go to the heavy model
+  (strict JSON, medium effort) with the kept facts that fit 1,500 tokens, the note so far and when
+  its newest message was sent, each message numbered, dated and marked with where it went ("to
+  Rahul", "in the group ...", "to you" for his own chat), each chat's lines readied and masked as
+  search readies chunks with one mask session per batch. The model returns facts (as the exchange
+  learner's, plus the number of the message each came from), facts to drop, and the note rewritten:
+  one to three sentences on how he is, what he is busy with and plans with their weekday and date,
+  never what the facts already say. Facts go through the same checks and the same writing code as
+  the exchange learner's (at most five a batch); a note holding a placeholder or a secret is
+  refused and the old one kept; a note is cut at 500 characters. The facts, the note with the send
+  time of its newest message, the tokens spent and the cursor commit in one transaction that first
+  locks and checks the cursor. A refused batch is halved until one message is left, then passed
+  over; a garbled answer passes the batch over without touching the note; a third refusal in a row
+  waits 10 minutes. It spends at most `CHAT_LEARNING_TOKENS_PER_DAY` (50,000 by default, 0 turns
+  it off) a day in DJ's time zone and about 2,000 a minute, well under the heavy model's 8,000,
+  which DJ's questions share, and waits while paused. The note is shown for 36 hours after its
+  newest message: it goes first among the facts in every answer's context ("Lately, from their own
+  messages up to Sun 6 Dec 14:00: ..."), inside the facts' share of the budget, and on top of
+  `/facts`.
 - **Tagging.** One worker in core, under its own advisory lock, reads every new live message in
   DJ's chats once: only messages stored after the migration that added it (`tagging.started_after`),
   never his own chat with Kaya, the same kinds the search index reads, once they are five minutes
