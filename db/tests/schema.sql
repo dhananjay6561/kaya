@@ -343,6 +343,9 @@ BEGIN
     AND NOT has_table_privilege('kaya_core', 'fact_learning', 'DELETE'), 'core moves the learning cursor but cannot add or remove it';
   ASSERT NOT has_table_privilege('kaya_gateway', 'facts', 'SELECT')
     AND NOT has_table_privilege('kaya_gateway', 'fact_learning', 'SELECT'), 'the gateway cannot read the facts';
+  ASSERT has_table_privilege('kaya_core', 'chat_learning', 'SELECT, UPDATE')
+    AND NOT has_table_privilege('kaya_core', 'chat_learning', 'INSERT')
+    AND NOT has_table_privilege('kaya_gateway', 'chat_learning', 'SELECT'), 'core moves learning from chats but cannot add it, and the gateway cannot read the note';
   ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'messages_body_search_idx'), 'message text has a keyword index';
   ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'contacts_name_trgm_idx')
     AND EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'chats_name_trgm_idx'), 'names have trigram indexes';
@@ -572,6 +575,11 @@ BEGIN
   ASSERT FOUND, 'learning starts before the first exchange';
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning DEFAULT VALUES', '23505');
   PERFORM pg_temp.expect_error('INSERT INTO fact_learning (id) VALUES (2)', '23514');
+  PERFORM 1 FROM chat_learning WHERE message_id = 0 AND lately = '';
+  ASSERT FOUND, 'learning from chats starts before the first message, with no note';
+  PERFORM pg_temp.expect_error('INSERT INTO chat_learning DEFAULT VALUES', '23505');
+  PERFORM pg_temp.expect_error($q$UPDATE chat_learning SET lately = 'Fever since Saturday'$q$, '23514');
+  PERFORM pg_temp.expect_error($q$UPDATE chat_learning SET lately = repeat('x', 601), lately_through = now()$q$, '23514');
   INSERT INTO facts (body, source) VALUES ('Works at Keploy', 'told');
   PERFORM pg_temp.expect_error($q$INSERT INTO facts (body, source) VALUES ('works at KEPLOY', 'learned')$q$, '23505');
   PERFORM pg_temp.expect_error($q$INSERT INTO facts (body, source) VALUES ('  ', 'told')$q$, '23514');
