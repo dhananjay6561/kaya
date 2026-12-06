@@ -292,6 +292,13 @@ func (c *ChatLearner) paused(ctx context.Context) error {
 
 func (c *ChatLearner) today() string { return c.o.Now().In(c.o.Zone).Format("2006-01-02") }
 
+// spend counts tokens a call took without moving past its batch.
+func (c *ChatLearner) spend(ctx context.Context, cost int) error {
+	_, err := c.o.DB.Exec(ctx, `UPDATE chat_learning SET
+		usage_tokens = CASE WHEN usage_day = $1::date THEN usage_tokens + $2 ELSE $2 END, usage_day = $1::date`, c.today(), cost)
+	return err
+}
+
 // due says whether enough of DJ's messages wait, or one has waited long enough, to read a batch.
 func (c *ChatLearner) due(ctx context.Context, self int64) (bool, error) {
 	var waiting int
@@ -393,15 +400,11 @@ func (c *ChatLearner) next(ctx context.Context) (bool, int, error) {
 			b.lines, b.last = b.lines[:half], b.lines[half-1].MessageID
 			continue
 		case refused:
-			c.o.Logger.Warn("the model would not read a batch of chats; it is skipped", "messages", len(b.lines), "error_code", failed.Code)
-			if err := c.save(ctx, b, fromChats{}, cost, nil); err != nil {
-				return true, cost, err
-			}
 			if c.refusals++; c.refusals >= maxRefusals {
-				c.refusals = 0
-				return true, cost, errors.Join(errRefused, failed)
+				return true, cost, errors.Join(errRefused, failed, c.spend(ctx, cost))
 			}
-			return true, cost, nil
+			c.o.Logger.Warn("the model would not read a batch of chats; it is skipped", "messages", len(b.lines), "error_code", failed.Code)
+			return true, cost, c.save(ctx, b, fromChats{}, cost, nil)
 		default:
 			return true, cost, err
 		}
@@ -531,8 +534,11 @@ func (c *ChatLearner) ask(ctx context.Context, system, user string) (string, int
 		Schema:   &llm.Schema{Name: "learned", Schema: json.RawMessage(chatSchema)},
 	})
 	cost := completion.Usage.InputTokens + completion.Usage.OutputTokens
-	if cost == 0 && err == nil {
-		cost = c.o.LLM.CountTokens(system) + c.o.LLM.CountTokens(user) + chatMaxTokens
+	if cost == 0 {
+		cost = c.o.LLM.CountTokens(system) + c.o.LLM.CountTokens(user)
+		if err == nil {
+			cost += chatMaxTokens
+		}
 	}
 	return completion.Text, cost, err
 }
