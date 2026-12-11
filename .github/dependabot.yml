@@ -14,6 +14,7 @@ updates:
       - /core
       - /kit
       - /contracts
+      - /services/extract
     schedule:
       interval: weekly
     groups:
@@ -24,6 +25,7 @@ updates:
     directories:
       - /core
       - /gateway
+      - /services/extract
     schedule:
       interval: weekly
     groups:
