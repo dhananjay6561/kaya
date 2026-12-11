@@ -18,6 +18,9 @@ var withSheets = accountList{{Email: "dev@example.com", Scopes: []string{"openid
 
 func ownChatJID(context.Context) (string, error) { return "919999999999@s.whatsapp.net", nil }
 
+// said is all a problem told the model: its own words and what it quoted.
+func said(p *agent.Problem) string { return p.Message + "\n" + p.Quoted }
+
 func propose(t *testing.T, tool agent.Tool, ctx context.Context, args string) (actions.Proposal, error) {
 	t.Helper()
 	return tool.Propose(ctx, json.RawMessage(args))
@@ -102,18 +105,18 @@ func TestSheetUpdateRefusesWhatItCannotDoRight(t *testing.T) {
 	tool := SheetUpdate(f, withSheets, ownChatJID)
 	var problem *agent.Problem
 	for args, want := range map[string]string{
-		`{"sheet":"Job Tracker","find":"Acme","set":[{"column":"Status","value":"Offer"}]}`:                "more than one row could be meant: row 2 (Company: Acme Pvt Ltd",
+		`{"sheet":"Job Tracker","find":"Acme","set":[{"column":"Status","value":"Offer"}]}`:                "row 2 (Company: Acme Pvt Ltd",
 		`{"sheet":"Job Tracker","find":"Uber","set":[{"column":"Status","value":"Offer"}]}`:                "no row holds",
 		`{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Days","value":"9"}]}`:                    "worked out by a formula",
-		`{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Status","value":"Ghosted"}]}`:            "is not one of the choices of Status: Applied, Interview, Offer, Rejected",
+		`{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Status","value":"Ghosted"}]}`:            "Its choices: Applied, Interview, Offer, Rejected",
 		`{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Applied on","value":"next friday"}]}`:    "takes a date as YYYY-MM-DD",
-		`{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Salary","value":"1"}]}`:                  "is not a column of it",
+		`{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Salary","value":"1"}]}`:                  "is not one column of it",
 		`{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Status","value":"Rejected"}]}`:           "already holds that",
 		`{"sheet":"Resume","find":"Zomato","set":[{"column":"Status","value":"Offer"}]}`:                   "no spreadsheet of dev@example.com is called",
 		`{"sheet":"Job Tracker","tab":"2019","find":"Zomato","set":[{"column":"Status","value":"Offer"}]}`: `"2019" is not one tab of it`,
 	} {
 		_, err := propose(t, tool, bg, args)
-		if !errors.As(err, &problem) || !strings.Contains(problem.Message, want) {
+		if !errors.As(err, &problem) || !strings.Contains(said(problem), want) {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
 	}
@@ -177,7 +180,7 @@ func TestSheetCreateMakesAStyledTableOnceAndSendsItsLink(t *testing.T) {
 		{"name":"Amount","kind":"amount"},{"name":"Category","kind":"dropdown","options":["Food","Travel","Rent"]},{"name":"Paid","kind":"checkbox"}],
 		"rows":[["2026-12-01","Rent","25000","Rent","true"],["2026-12-02","Swiggy","=HYPERLINK(\"http://evil.example\")","Food","false"]]}`)
 	var problem *agent.Problem
-	if !errors.As(err, &problem) || !strings.Contains(problem.Message, "row 2") {
+	if !errors.As(err, &problem) || !strings.Contains(said(problem), "row 2") {
 		t.Fatalf("a formula in an amount column was taken: %v", err)
 	}
 	p, err = propose(t, tool, bg, `{"title":"Expenses Dec","tab":"Dec","columns":[{"name":"Date","kind":"date"},{"name":"Item","kind":"text"},
@@ -227,11 +230,11 @@ func TestSheetSummaryWritesOneLiveQueryAndChartsItOnce(t *testing.T) {
 	if !strings.Contains(p.Summary, `on a new tab "Summary of 2026 by Status": how many rows hold each Status in tab "2026", kept up to date by a formula, with a pie chart of it`) {
 		t.Fatalf("summary:\n%s", p.Summary)
 	}
-	want := `=QUERY('2026'!A1:G, "select C, count(C) where C is not null group by C order by count(C) desc label count(C) 'Rows'", 1)`
-	if got := summaryFormula("2026", 0, -1, 6, 2, -1, "Rows"); got != want {
+	want := `=QUERY({ARRAYFORMULA(TO_TEXT('2026'!C1:C))}, "select Col1, count(Col1) where Col1 <> '' group by Col1 order by count(Col1) desc label count(Col1) 'Rows'", 1)`
+	if got := summaryFormula("2026", 0, -1, 2, -1, "Rows"); got != want {
 		t.Fatalf("formula\n%s\nwant\n%s", got, want)
 	}
-	if got := summaryFormula("Bob's tab", 1, 9, 4, 2, 4, "Total CTC 'x'"); got != `=QUERY('Bob''s tab'!A2:E9, "select C, sum(E) where C is not null group by C order by sum(E) desc label sum(E) 'Total CTC x'", 1)` {
+	if got := summaryFormula("Bob's tab", 1, 9, 2, 4, "Total CTC 'x'"); got != `=QUERY({ARRAYFORMULA(TO_TEXT('Bob''s tab'!C2:C9)), 'Bob''s tab'!E2:E9}, "select Col1, sum(Col2) where Col1 <> '' group by Col1 order by sum(Col2) desc label sum(Col2) 'Total CTC x'", 1)` {
 		t.Fatalf("a total over a table closed by a totals row: %s", got)
 	}
 	f.Results = func(formula string) [][]string {
@@ -253,7 +256,7 @@ func TestSheetSummaryWritesOneLiveQueryAndChartsItOnce(t *testing.T) {
 	}
 	again, err := propose(t, SheetSummary(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","by":"Status"}`)
 	var problem *agent.Problem
-	if !errors.As(err, &problem) || !strings.Contains(problem.Message, "has a tab \"Summary of 2026 by Status\" already") {
+	if !errors.As(err, &problem) || !strings.Contains(said(problem), "has a tab of that name already") || !strings.Contains(said(problem), "Tab: Summary of 2026 by Status") {
 		t.Fatalf("a tab of that name must not be replaced unasked: %v %+v", err, again)
 	}
 }
@@ -262,7 +265,7 @@ func TestSheetChartPlotsOnlyNumbers(t *testing.T) {
 	f := sheetstest.NewJobs()
 	tool := SheetChart(f, withSheets, ownChatJID)
 	var problem *agent.Problem
-	if _, err := propose(t, tool, bg, `{"sheet":"Job Tracker","kind":"column","x":"Company","y":["Status"],"title":"Status"}`); !errors.As(err, &problem) || !strings.Contains(problem.Message, "sheet_summary") {
+	if _, err := propose(t, tool, bg, `{"sheet":"Job Tracker","kind":"column","x":"Company","y":["Status"],"title":"Status"}`); !errors.As(err, &problem) || !strings.Contains(said(problem), "sheet_summary") {
 		t.Fatalf("a text column plotted: %v", err)
 	}
 	p, err := propose(t, tool, bg, `{"sheet":"Job Tracker","kind":"bar","x":"Company","y":["CTC"],"title":"CTC by company"}`)
@@ -289,7 +292,7 @@ func TestSheetsWithoutAccessSayHowToGetIt(t *testing.T) {
 	noSheets := accountList{{Email: "dev@example.com", Scopes: []string{"openid", "email", google.ScopeMailRead}}}
 	_, err := SheetRead(sheetstest.NewJobs(), noSheets).Run(bg, json.RawMessage(`{"sheet":"Job Tracker"}`))
 	var problem *agent.Problem
-	if !errors.As(err, &problem) || !strings.Contains(problem.Message, "sheets access") {
+	if !errors.As(err, &problem) || !strings.Contains(said(problem), "sheets access") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -298,7 +301,7 @@ func TestSheetWritesNeedAnExactRowAndStopWhenColumnsMove(t *testing.T) {
 	f := sheetstest.NewJobs()
 	var problem *agent.Problem
 	if _, err := propose(t, SheetUpdate(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Zomatto","set":[{"column":"Status","value":"Offer"}]}`); !errors.As(err, &problem) ||
-		!strings.Contains(problem.Message, `no row is exactly "Zomatto"; the closest is row 4 (Company: Zomato`) {
+		!strings.Contains(said(problem), `no row is exactly "Zomatto"`) || !strings.Contains(said(problem), "row 4: Company: Zomato") {
 		t.Fatalf("a near miss must be asked about: %v", err)
 	}
 	update, err := propose(t, SheetUpdate(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Status","value":"Offer"}]}`)
@@ -350,7 +353,7 @@ func TestSheetAddRowAddsARealSecondEntryAndStopsAtATotalsRow(t *testing.T) {
 	total := 2700000.0
 	sum.Tabs[0].Grid[4] = []google.Cell{sheetstest.Str("Total"), {}, {}, {}, {Shown: "2700000", Formula: "=SUM(E2:E4)", Number: &total}}
 	var problem *agent.Problem
-	if _, err := propose(t, SheetAddRow(sum, withSheets, ownChatJID), bg, args); !errors.As(err, &problem) || !strings.Contains(problem.Message, "ends in a totals row (row 5)") {
+	if _, err := propose(t, SheetAddRow(sum, withSheets, ownChatJID), bg, args); !errors.As(err, &problem) || !strings.Contains(said(problem), "ends in a totals row (row 5)") {
 		t.Fatalf("a row below the totals: %v", err)
 	}
 }
@@ -361,7 +364,7 @@ func TestSheetUpdateRefusesAFormulaCellAndWhatCannotBeShownWhole(t *testing.T) {
 	f.Tabs[0].Grid[3][6] = google.Cell{Shown: "7", Formula: "=LEN(A4)", Number: &n}
 	var problem *agent.Problem
 	if _, err := propose(t, SheetUpdate(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Notes","value":"call back"}]}`); !errors.As(err, &problem) ||
-		!strings.Contains(problem.Message, "row 4's Notes (G) is worked out by a formula") {
+		!strings.Contains(said(problem), "row 4's cell in that column is worked out by a formula") || !strings.Contains(said(problem), "Column: Notes (G)") {
 		t.Fatalf("a formula cell in a typed column: %v", err)
 	}
 	long := strings.Repeat("word ", 59)
@@ -370,7 +373,7 @@ func TestSheetUpdateRefusesAFormulaCellAndWhatCannotBeShownWhole(t *testing.T) {
 		set = append(set, `{"column":"`+c+`","value":"`+long+`"}`)
 	}
 	if _, err := propose(t, SheetUpdate(sheetstest.NewJobs(), withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Acme Labs","set":[`+strings.Join(set, ",")+`]}`); !errors.As(err, &problem) ||
-		!strings.Contains(problem.Message, "more than fits in one question") {
+		!strings.Contains(said(problem), "more than fits in one question") {
 		t.Fatalf("a change too long to show whole: %v", err)
 	}
 }

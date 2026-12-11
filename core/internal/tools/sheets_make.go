@@ -157,8 +157,8 @@ func SheetCreate(accounts GoogleLister, ownJID func(ctx context.Context) (string
 				nc := newColumn{Name: name, Kind: c.Kind}
 				if c.Kind == "dropdown" {
 					for _, o := range c.Options {
-						if strings.HasPrefix(strings.TrimSpace(o), "=") {
-							return actions.Proposal{}, agent.Problemf("a dropdown option cannot start with =")
+						if o = strings.TrimSpace(o); strings.HasPrefix(o, "=") || strings.HasPrefix(o, "+") {
+							return actions.Proposal{}, agent.Problemf("a dropdown option cannot start with = or +")
 						}
 						if o = text.Clip(unformatted(plain(o)), 60); o != "" {
 							nc.Options = append(nc.Options, o)
@@ -190,7 +190,7 @@ func SheetCreate(accounts GoogleLister, ownJID func(ctx context.Context) (string
 					typed, err := sheets.Prepare(cols[i], v)
 					var problem *sheets.Problem
 					if errors.As(err, &problem) {
-						return actions.Proposal{}, agent.Problemf("row %d: %s", r+1, problem.Message)
+						return actions.Proposal{}, agent.Quotingf(problem.Quoted, "row %d: %s", r+1, problem.Message)
 					}
 					if err != nil {
 						return actions.Proposal{}, err
@@ -474,17 +474,17 @@ func SheetChart(book SheetBook, accounts GoogleLister, ownJID func(ctx context.C
 			}
 			x, ok := o.table.Column(args.X)
 			if !ok {
-				return actions.Proposal{}, agent.Problemf("%q is not a column of it; its columns are %s", args.X, strings.Join(o.table.Names(), ", "))
+				return actions.Proposal{}, notColumn(args.X, o.table)
 			}
 			var series []int
 			var names []string
 			for _, y := range args.Y {
 				c, ok := o.table.Column(y)
 				if !ok {
-					return actions.Proposal{}, agent.Problemf("%q is not a column of it; its columns are %s", y, strings.Join(o.table.Names(), ", "))
+					return actions.Proposal{}, notColumn(y, o.table)
 				}
 				if c.Kind != sheets.Number && c.Kind != sheets.Currency && c.Kind != sheets.Percent && c.Kind != sheets.Formula {
-					return actions.Proposal{}, agent.Problemf("%s holds %s, not numbers, so it cannot be plotted; to count rows per value use sheet_summary", c.Name, c.Kind)
+					return actions.Proposal{}, agent.Quotingf("Column: "+c.Label(), "that column holds %s, not numbers, so it cannot be plotted; to count rows per value use sheet_summary", c.Kind)
 				}
 				series, names = append(series, c.Index), append(names, c.Name)
 			}
@@ -535,11 +535,13 @@ func SheetChartExecutor(book SheetBook) actions.Executor {
 
 type sheetSummaryPayload struct {
 	sheetPlace
-	Title   string `json:"title"`
-	Formula string `json:"formula"`
-	ByName  string `json:"by_name"`
-	Label   string `json:"label"`
-	Chart   string `json:"chart,omitempty"`
+	Title  string `json:"title"`
+	ByName string `json:"by_name"`
+	By     int    `json:"by"`
+	Sum    int    `json:"sum"`
+	Totals int    `json:"totals"`
+	Label  string `json:"label"`
+	Chart  string `json:"chart,omitempty"`
 }
 
 // summaryTitle is the tab a summary goes on: of which tab, by which column.
@@ -548,23 +550,34 @@ func summaryTitle(tab, by string) string { return text.Clip("Summary of "+tab+" 
 // queryLabel is a column name as a QUERY label can hold it.
 func queryLabel(s string) string { return strings.NewReplacer("'", "", "\"", "", "\n", " ").Replace(s) }
 
-// summaryFormula is the one formula of a summary: a QUERY over the table, from its header row to
-// the row above any totals row (or to the end of its columns), grouping the rows by column by and
-// giving how many hold each value, or the total of column sum in them, most first. QUERY groups
-// values exactly as written, and reads whole columns, so rows added later are counted too.
-func summaryFormula(tab string, header, totals, lastCol, by, sum int, label string) string {
-	end := google.ColumnName(lastCol)
-	if totals >= 0 {
-		end += fmt.Sprint(totals)
-	}
-	source := "'" + strings.ReplaceAll(tab, "'", "''") + "'!A" + fmt.Sprint(header+1) + ":" + end
-	key := google.ColumnName(by)
-	measure := "count(" + key + ")"
+// summaryMeasure is the measure a summary's QUERY gives, which also tells its formula apart.
+func summaryMeasure(sum int, label string) string {
 	if sum >= 0 {
-		measure = "sum(" + google.ColumnName(sum) + ")"
+		return "sum(Col2) label sum(Col2) '" + queryLabel(label) + "'"
 	}
-	return fmt.Sprintf(`=QUERY(%s, "select %s, %s where %s is not null group by %s order by %s desc label %s '%s'", 1)`,
-		source, key, measure, key, key, measure, measure, queryLabel(label))
+	return "count(Col1) label count(Col1) '" + queryLabel(label) + "'"
+}
+
+// summaryFormula is the one formula of a summary: a QUERY over column by, from the header row to
+// the row above any totals row or else to the end, read as text so every value is grouped as it
+// shows and blanks drop out, giving how many rows hold each value, or the total of column sum in
+// them, most first. It reads whole columns, so rows added later are counted too.
+func summaryFormula(tab string, header, totals, by, sum int, label string) string {
+	column := func(c int) string {
+		end := google.ColumnName(c)
+		if totals >= 0 {
+			end += fmt.Sprint(totals)
+		}
+		return "'" + strings.ReplaceAll(tab, "'", "''") + "'!" + google.ColumnName(c) + fmt.Sprint(header+1) + ":" + end
+	}
+	data := "{ARRAYFORMULA(TO_TEXT(" + column(by) + "))}"
+	measure, order := "count(Col1)", "count(Col1)"
+	if sum >= 0 {
+		data = "{ARRAYFORMULA(TO_TEXT(" + column(by) + ")), " + column(sum) + "}"
+		measure, order = "sum(Col2)", "sum(Col2)"
+	}
+	return fmt.Sprintf(`=QUERY(%s, "select Col1, %s where Col1 <> '' group by Col1 order by %s desc label %s '%s'", 1)`,
+		data, measure, order, measure, queryLabel(label))
 }
 
 // SheetSummary adds a live summary of a table, counts or totals per value, on a tab of its own,
@@ -601,17 +614,17 @@ func SheetSummary(book SheetBook, accounts GoogleLister, ownJID func(ctx context
 			}
 			by, ok := o.table.Column(args.By)
 			if !ok {
-				return actions.Proposal{}, agent.Problemf("%q is not one column of it; its columns are %s", args.By, strings.Join(o.table.Names(), ", "))
+				return actions.Proposal{}, notColumn(args.By, o.table)
 			}
 			sumCol, label := -1, "Rows"
 			what := "how many rows hold each " + by.Name
 			if strings.TrimSpace(args.Sum) != "" {
 				sum, ok := o.table.Column(args.Sum)
 				if !ok {
-					return actions.Proposal{}, agent.Problemf("%q is not one column of it; its columns are %s", args.Sum, strings.Join(o.table.Names(), ", "))
+					return actions.Proposal{}, notColumn(args.Sum, o.table)
 				}
 				if sum.Kind != sheets.Number && sum.Kind != sheets.Currency && sum.Kind != sheets.Percent && sum.Kind != sheets.Formula {
-					return actions.Proposal{}, agent.Problemf("%s does not hold numbers, so it cannot be totalled", sum.Name)
+					return actions.Proposal{}, agent.Quotingf("Column: "+sum.Label(), "that column does not hold numbers, so it cannot be totalled")
 				}
 				sumCol, label = sum.Index, "Total "+sum.Name
 				what = "the total of " + sum.Name + " for each " + by.Name
@@ -619,13 +632,12 @@ func SheetSummary(book SheetBook, accounts GoogleLister, ownJID func(ctx context
 			title := summaryTitle(o.table.Tab.Title, by.Name)
 			for _, t := range o.book.Tabs {
 				if strings.EqualFold(t.Title, title) {
-					return actions.Proposal{}, agent.Problemf("the spreadsheet has a tab %q already; ask them whether they want it replaced or kept", title)
+					return actions.Proposal{}, agent.Quotingf("Tab: "+title, "the spreadsheet has a tab of that name already; ask them whether they want it replaced or kept")
 				}
 			}
-			last := o.table.Columns[len(o.table.Columns)-1].Index
 			p := sheetSummaryPayload{
-				sheetPlace: placeOf(o), Title: title, ByName: by.Name, Label: label, Chart: chartKinds[args.Chart],
-				Formula: summaryFormula(o.table.Tab.Title, o.table.Header, o.table.Totals, last, by.Index, sumCol, label),
+				sheetPlace: placeOf(o), Title: title, ByName: by.Name, By: by.Index, Sum: sumCol, Totals: o.table.Totals,
+				Label: label, Chart: chartKinds[args.Chart],
 			}
 			summary := fmt.Sprintf("Add a summary to your Google Sheet \"%s\", on a new tab \"%s\": %s in tab \"%s\", kept up to date by a formula",
 				asked(o.file.Name), title, what, asked(o.table.Tab.Title))
@@ -655,6 +667,8 @@ func SheetSummaryExecutor(book SheetBook) actions.Executor {
 		if err != nil {
 			return sheetDone(err, p.Email, "added")
 		}
+		// The formula names the tab as it is called now, found again by its id.
+		formula := summaryFormula(p.Tab, p.Header, p.Totals, p.By, p.Sum, p.Label)
 		var tabID int64 = -1
 		for _, t := range b.Tabs {
 			if strings.EqualFold(t.Title, p.Title) {
@@ -662,7 +676,9 @@ func SheetSummaryExecutor(book SheetBook) actions.Executor {
 				if err != nil {
 					return sheetDone(err, p.Email, "added")
 				}
-				if cellAt(top, 0, 0).Formula != p.Formula {
+				// Google may write the formula back in its own way, quotes dropped, so a summary from a
+				// yes run before is known by its QUERY and its measure.
+				if f := cellAt(top, 0, 0).Formula; !strings.HasPrefix(strings.ToUpper(f), "=QUERY(") || !strings.Contains(f, summaryMeasure(p.Sum, p.Label)) {
 					return "\"" + p.Book + "\" has a tab \"" + p.Title + "\" of its own now, so I left it and added nothing. Ask me again.", nil
 				}
 				tabID = t.ID
@@ -684,7 +700,7 @@ func SheetSummaryExecutor(book SheetBook) actions.Executor {
 				return sheetDone(errors.New("google did not say which tab it added"), p.Email, "added")
 			}
 			tabID = reply.AddSheet.Properties.ID
-			requests := []any{google.UpdateRequest(google.CellWrite{Tab: tabID, Row: 0, Col: 0, Value: google.Formula(p.Formula)})}
+			requests := []any{google.UpdateRequest(google.CellWrite{Tab: tabID, Row: 0, Col: 0, Value: google.Formula(formula)})}
 			requests = append(requests, styleRequests(tabID, 0, 2, 2, false, false)[:2]...)
 			if _, err := book.Batch(ctx, p.Email, p.ID, requests); err != nil {
 				return sheetDone(err, p.Email, "added")
