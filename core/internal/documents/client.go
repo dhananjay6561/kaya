@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/dhananjay6561/kaya/contracts"
@@ -89,5 +90,7 @@ func (c *Client) Read(ctx context.Context, body io.Reader, size int64) (Text, er
 	if r.Text == nil || r.Pages == nil || r.PagesRead == nil || r.Truncated == nil {
 		return Text{}, errors.New("the extract service answered text without its parts")
 	}
-	return Text{Kind: r.Kind, Method: r.Method, Pages: *r.Pages, PagesRead: *r.PagesRead, Text: *r.Text, Truncated: *r.Truncated}, nil
+	// A NUL is valid in the contract's JSON but not in Postgres text.
+	text := strings.ReplaceAll(*r.Text, "\x00", "")
+	return Text{Kind: r.Kind, Method: r.Method, Pages: *r.Pages, PagesRead: *r.PagesRead, Text: text, Truncated: *r.Truncated}, nil
 }

@@ -332,8 +332,13 @@ BEGIN
   ASSERT NOT has_table_privilege('kaya_gateway', 'jobs', 'SELECT'), 'the gateway cannot read jobs';
   ASSERT has_table_privilege('kaya_core', 'transcripts', 'SELECT, INSERT, UPDATE')
     AND NOT has_table_privilege('kaya_core', 'transcripts', 'DELETE'), 'core keeps transcripts';
-  ASSERT has_table_privilege('kaya_core', 'documents', 'SELECT, INSERT, UPDATE, DELETE')
-    AND has_table_privilege('kaya_core', 'document_chunks', 'SELECT, INSERT, UPDATE, DELETE'), 'core owns the documents';
+  ASSERT has_table_privilege('kaya_core', 'documents', 'SELECT, INSERT, DELETE')
+    AND has_table_privilege('kaya_core', 'document_chunks', 'SELECT, INSERT, DELETE')
+    AND NOT has_table_privilege('kaya_core', 'documents', 'UPDATE')
+    AND NOT has_table_privilege('kaya_core', 'document_chunks', 'UPDATE'), 'core keeps documents and never rewrites one';
+  ASSERT has_column_privilege('kaya_core', 'media_requests', 'message_id', 'SELECT')
+    AND NOT has_column_privilege('kaya_core', 'media_requests', 'attempts', 'SELECT')
+    AND NOT has_table_privilege('kaya_core', 'media_requests', 'DELETE'), 'core sees which files are queued, nothing more';
   ASSERT has_table_privilege('kaya_core', 'document_reading', 'SELECT')
     AND NOT has_table_privilege('kaya_core', 'document_reading', 'UPDATE'), 'core cannot move where reading photos started';
   ASSERT NOT has_table_privilege('kaya_gateway', 'documents', 'SELECT')

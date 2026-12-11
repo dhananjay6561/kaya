@@ -60,10 +60,12 @@ INSERT INTO document_reading (started_after) SELECT coalesce(max(id), 0) FROM me
 
 CREATE INDEX messages_files_idx ON messages (sent_at DESC, id) WHERE kind IN ('document', 'image') AND deleted_at IS NULL;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON documents, document_chunks TO kaya_core;
+GRANT SELECT, INSERT, DELETE ON documents, document_chunks TO kaya_core;
 GRANT SELECT ON document_reading TO kaya_core;
+GRANT SELECT (message_id) ON media_requests TO kaya_core;
 
 -- migrate:down
+REVOKE SELECT (message_id) ON media_requests FROM kaya_core;
 DROP INDEX messages_files_idx;
 DROP TABLE document_reading;
 DROP TABLE document_chunks;
