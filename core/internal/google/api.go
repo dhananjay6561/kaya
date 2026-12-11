@@ -2,6 +2,7 @@ package google
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,9 @@ import (
 // maxAnswer is the most of an answer from a Google API that is read.
 const maxAnswer = 4 << 20
 
+// ErrTooLarge is an answer longer than is read.
+var ErrTooLarge = errors.New("the answer from Google was too large to read")
+
 // api calls one of Google's APIs as a connected account.
 type api struct {
 	tokens TokenSource
@@ -22,6 +26,8 @@ type api struct {
 	http *http.Client
 	// name is the API in words, for errors.
 	name string
+	// limit is the most of an answer read; 0 means maxAnswer.
+	limit int64
 }
 
 // client is the HTTP client, which never follows a redirect: one would carry the request, with
@@ -82,10 +88,14 @@ func (a api) send(ctx context.Context, email, method, target string, header http
 		if err != nil {
 			return nil, nil, a.unreached(err)
 		}
-		answer, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+		limit := cmp.Or(a.limit, maxAnswer)
+		answer, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 		_ = res.Body.Close()
 		if err != nil {
 			return nil, nil, fmt.Errorf("could not read the answer of %s: %w", a.name, err)
+		}
+		if int64(len(answer)) > limit {
+			return nil, nil, ErrTooLarge
 		}
 		if res.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			a.tokens.Refused(email)

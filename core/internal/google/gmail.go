@@ -106,7 +106,9 @@ type mailPart struct {
 		Value string `json:"value"`
 	} `json:"headers"`
 	Body struct {
-		Data string `json:"data"`
+		Data         string `json:"data"`
+		AttachmentID string `json:"attachmentId"`
+		Size         int64  `json:"size"`
 	} `json:"body"`
 	Parts []mailPart `json:"parts"`
 }
@@ -314,6 +316,99 @@ func (m *Mail) Read(ctx context.Context, email, id string) (MailMessage, error) 
 	}
 	out.Text = strings.TrimSpace(words)
 	return out, nil
+}
+
+// MailFile is one file attached to a mail.
+type MailFile struct {
+	// Part is its place among the mail's attachments, from 0, in the order Read names them.
+	Part int
+	Name string
+	MIME string
+	Size int64
+}
+
+// ErrNoAttachment is a mail with no attachment at that place.
+var ErrNoAttachment = errors.New("the mail has no such attachment")
+
+// attachmentLimit is the most of an attachment's answer read: a 25 MB file grows by a third as
+// base64, and the answer wraps it in a little JSON.
+const attachmentLimit = 36 << 20
+
+type attached struct {
+	MailFile
+	id, data string
+}
+
+// attachments gathers a mail's files in the order walk names them.
+func attachments(p mailPart, out *[]attached, depth int) {
+	if depth > 20 {
+		return
+	}
+	if p.Filename != "" {
+		*out = append(*out, attached{MailFile: MailFile{Part: len(*out), Name: p.Filename, MIME: p.MimeType, Size: p.Body.Size},
+			id: p.Body.AttachmentID, data: p.Body.Data})
+		return
+	}
+	for _, child := range p.Parts {
+		attachments(child, out, depth+1)
+	}
+}
+
+var attachmentIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// Attachment returns the file at place part among a mail's attachments, with its bytes, when it
+// is no bigger than limit bytes. It is ErrNoAttachment when the mail has none there, and
+// ErrTooLarge for a bigger one, which is never fetched.
+func (m *Mail) Attachment(ctx context.Context, email, id string, part int, limit int64) (MailFile, []byte, error) {
+	if !ValidMailID(id) {
+		return MailFile{}, nil, &Error{Status: http.StatusNotFound, Code: "notFound"}
+	}
+	var j mailJSON
+	if err := m.call(ctx, email, http.MethodGet, "/users/me/messages/"+id, url.Values{
+		"format": {"full"}, "fields": {"id,payload"},
+	}, nil, &j); err != nil {
+		return MailFile{}, nil, err
+	}
+	var files []attached
+	attachments(j.Payload, &files, 0)
+	if part < 0 || part >= len(files) {
+		return MailFile{}, nil, ErrNoAttachment
+	}
+	f := files[part]
+	if f.Size > limit {
+		return f.MailFile, nil, ErrTooLarge
+	}
+	data := f.data
+	if f.id != "" {
+		if len(f.id) > 2048 || !attachmentIDRe.MatchString(f.id) {
+			return f.MailFile, nil, ErrNoAttachment
+		}
+		var body struct {
+			Data string `json:"data"`
+		}
+		base := cmp.Or(strings.TrimRight(m.BaseURL, "/"), GmailURL)
+		client := m.HTTP
+		if client == nil {
+			client = &http.Client{Timeout: 2 * time.Minute}
+		}
+		err := api{tokens: m.Tokens, http: client, name: "gmail", limit: attachmentLimit}.call(ctx, email, http.MethodGet,
+			base+"/users/me/messages/"+id+"/attachments/"+f.id, nil, nil, &body)
+		if err != nil {
+			return f.MailFile, nil, err
+		}
+		data = body.Data
+	}
+	raw, err := base64.URLEncoding.DecodeString(data)
+	if err != nil {
+		if raw, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(data, "=")); err != nil {
+			return f.MailFile, nil, errors.New("gmail sent an attachment that could not be decoded")
+		}
+	}
+	if int64(len(raw)) > limit {
+		return f.MailFile, nil, ErrTooLarge
+	}
+	f.Size = int64(len(raw))
+	return f.MailFile, raw, nil
 }
 
 // Address is the bare address in a From, To or Reply-To header, lower case; "" when there is

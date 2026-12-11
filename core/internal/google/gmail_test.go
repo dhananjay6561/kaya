@@ -278,3 +278,40 @@ func TestASubjectThatLooksEncodedIsEncodedOnceMoreAndOddAddressesAreRefused(t *t
 		t.Errorf("Name = %q", got)
 	}
 }
+
+func TestAttachmentFetchesTheFileAtItsPlace(t *testing.T) {
+	m, f := newMail(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /users/me/messages/18c2f0a1b2c3d4e5": answer(`{"id":"18c2f0a1b2c3d4e5","payload":{"mimeType":"multipart/mixed","parts":[
+			{"mimeType":"text/plain","body":{"data":"` + b64("see attached") + `"}},
+			{"mimeType":"text/plain","filename":"notes.txt","body":{"size":5,"data":"` + b64("hello") + `"}},
+			{"mimeType":"multipart/alternative","parts":[
+				{"mimeType":"application/pdf","filename":"Admit Card.pdf","body":{"size":9,"attachmentId":"ANGjdJ8x-_1"}}]},
+			{"mimeType":"application/pdf","filename":"big.pdf","body":{"size":90000000,"attachmentId":"ANGjdJ9"}},
+			{"mimeType":"application/pdf","filename":"odd.pdf","body":{"size":3,"attachmentId":"../../drafts"}}]}}`),
+		"GET /users/me/messages/18c2f0a1b2c3d4e5/attachments/ANGjdJ8x-_1": answer(`{"size":9,"data":"` + b64("%PDF-1.7\n") + `"}`),
+	})
+	got, raw, err := m.Attachment(bg, "dev@example.com", "18c2f0a1b2c3d4e5", 1, 25<<20)
+	if err != nil || got.Name != "Admit Card.pdf" || got.Part != 1 || string(raw) != "%PDF-1.7\n" {
+		t.Fatalf("got %+v %q %v", got, raw, err)
+	}
+	got, raw, err = m.Attachment(bg, "dev@example.com", "18c2f0a1b2c3d4e5", 0, 25<<20)
+	if err != nil || got.Name != "notes.txt" || string(raw) != "hello" {
+		t.Fatalf("inline: %+v %q %v", got, raw, err)
+	}
+	asked := len(f.requests)
+	if _, _, err := m.Attachment(bg, "dev@example.com", "18c2f0a1b2c3d4e5", 2, 25<<20); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("big: %v", err)
+	}
+	if _, _, err := m.Attachment(bg, "dev@example.com", "18c2f0a1b2c3d4e5", 3, 25<<20); !errors.Is(err, ErrNoAttachment) {
+		t.Fatalf("an attachment id that is no id: %v", err)
+	}
+	if _, _, err := m.Attachment(bg, "dev@example.com", "18c2f0a1b2c3d4e5", 5, 25<<20); !errors.Is(err, ErrNoAttachment) {
+		t.Fatalf("no such place: %v", err)
+	}
+	if len(f.requests) != asked+3 {
+		t.Fatalf("%d requests after the refusals; a big file or a bad id must never be fetched", len(f.requests)-asked)
+	}
+	if _, _, err := m.Attachment(bg, "dev@example.com", "../x", 0, 25<<20); err == nil {
+		t.Fatal("a mail id that is no id was asked for")
+	}
+}
