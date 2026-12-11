@@ -314,4 +314,11 @@ func TestAttachmentFetchesTheFileAtItsPlace(t *testing.T) {
 	if _, _, err := m.Attachment(bg, "dev@example.com", "../x", 0, 25<<20); err == nil {
 		t.Fatal("a mail id that is no id was asked for")
 	}
+	gone, _ := newMail(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /users/me/messages/18c2f0a1b2c3d4e5": answer(`{"id":"18c2f0a1b2c3d4e5","payload":{"parts":[
+			{"mimeType":"application/pdf","filename":"a.pdf","body":{"size":9,"attachmentId":"ANGgone"}}]}}`),
+	})
+	if _, _, err := gone.Attachment(bg, "dev@example.com", "18c2f0a1b2c3d4e5", 0, 25<<20); !errors.Is(err, ErrNoAttachment) {
+		t.Fatalf("an attachment Google no longer has: %v", err)
+	}
 }
