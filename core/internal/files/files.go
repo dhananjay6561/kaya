@@ -54,6 +54,25 @@ type Sent struct {
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// OpenStored opens the file the gateway stored under its SHA-256, inside dir and nowhere else, and
+// says how big it is. It is ErrGone for a hash that is not one, or a file that is not there or not
+// a plain file.
+func OpenStored(dir, sha string) (*os.File, int64, error) {
+	if !sha256Hex.MatchString(sha) {
+		return nil, 0, ErrGone
+	}
+	f, err := openIn(dir, filepath.Join(sha[:2], sha))
+	if err != nil {
+		return nil, 0, ErrGone
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, 0, ErrGone
+	}
+	return f, info.Size(), nil
+}
+
 // openIn opens a file by its path under dir and nowhere outside it.
 func openIn(dir, name string) (*os.File, error) {
 	root, err := os.OpenRoot(dir)
@@ -115,14 +134,8 @@ func (s *Sent) Open(ctx context.Context, messageID int64) (io.ReadCloser, int64,
 		case state == "stored" && sha != nil && sha256Hex.MatchString(*sha):
 			// The path is built from the checked hash alone, never from a name a sender chose, and
 			// opened inside the media folder, so a link planted there leads nowhere else.
-			f, err := openIn(s.MediaDir, filepath.Join((*sha)[:2], *sha))
-			if err == nil {
-				info, err := f.Stat()
-				if err != nil || !info.Mode().IsRegular() {
-					_ = f.Close()
-					return nil, 0, ErrGone
-				}
-				return f, info.Size(), nil
+			if f, size, err := OpenStored(s.MediaDir, *sha); err == nil {
+				return f, size, nil
 			}
 		}
 		if !asked {
