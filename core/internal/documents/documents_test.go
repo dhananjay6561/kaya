@@ -102,8 +102,24 @@ func TestClientReadsByTheContractAndSaysWhatToRetry(t *testing.T) {
 		t.Errorf("an answer off the contract was taken: %v", err)
 	}
 	srv.Close()
-	if _, err := NewClient("http://127.0.0.1:1", v).Read(bg, strings.NewReader("x"), 1); !errors.As(err, &failed) || !failed.Retry {
+	if _, err := NewClient("http://127.0.0.1:1", v).Read(bg, strings.NewReader("x"), 1); !errors.As(err, &failed) || failed.Code != Unavailable {
 		t.Errorf("a service that is away: %v", err)
+	}
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+	}))
+	client := NewClient(slow.URL, v)
+	client.HTTP.Timeout = 50 * time.Millisecond
+	_, err = client.Read(bg, strings.NewReader("x"), 1)
+	slow.Close()
+	if !errors.As(err, &failed) || failed.Code != "timeout" {
+		t.Errorf("a file the client gave up waiting on counts as slow: %v", err)
+	}
+	if NewClient("http://127.0.0.1:1", v).Healthy(bg) {
+		t.Error("a service that is away was called healthy")
 	}
 }
 
@@ -112,7 +128,10 @@ type fakeReader struct {
 	texts map[string]string
 	err   error
 	read  []string
+	down  bool
 }
+
+func (f *fakeReader) Healthy(context.Context) bool { return !f.down }
 
 func (f *fakeReader) Read(_ context.Context, body io.Reader, _ int64) (Text, error) {
 	raw, _ := io.ReadAll(body)
@@ -383,15 +402,28 @@ func TestWorkerWaitsOutABusyReaderAndGivesUpOnAFileThatTimesOut(t *testing.T) {
 	id := r.file(r.chat, "document", "application/pdf", "a.pdf", "", time.Minute)
 	r.arrive(id, "a")
 	w := r.worker(20)
-	for _, code := range []string{"busy", "unavailable"} {
-		r.reader.err = &Error{Code: code, Retry: true}
-		for range 5 {
-			r.step(w)
-		}
-		if state, _, _ := r.document(id); state != "" {
-			t.Fatalf("a reader that was %s failed the file: %s", code, state)
+	r.reader.err = &Error{Code: "busy", Retry: true}
+	for range 5 {
+		r.step(w)
+	}
+	r.reader.err, r.reader.down = &Error{Code: "unavailable", Retry: true}, true
+	for range 5 {
+		if err := w.Step(bg); !errors.Is(err, errReaderAway) {
+			t.Fatalf("a reader that is away must be reported, not passed over: %v", err)
 		}
 	}
+	if state, _, _ := r.document(id); state != "" {
+		t.Fatalf("a reader that was busy or away failed the file: %s", state)
+	}
+	r.reader.down = false
+	r.step(w)
+	r.step(w)
+	r.step(w)
+	if _, _, code := r.document(id); code != "unavailable" {
+		t.Fatalf("a file a healthy reader keeps failing on must be given up on: %q", code)
+	}
+	id = r.file(r.chat, "document", "application/pdf", "c.pdf", "", time.Minute)
+	r.arrive(id, "c")
 	r.reader.err = &Error{Code: "timeout", Retry: true}
 	r.step(w)
 	r.step(w)
