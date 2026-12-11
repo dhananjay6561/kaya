@@ -11,8 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	_ "image/jpeg" // photos
-	_ "image/png"  // screenshots
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ type Options struct {
 	OCRPages int
 	// MaxChars is the most text one file gives (100,000).
 	MaxChars int
-	// MaxPixels is the largest photo read (50 million). A scanned page is drawn for OCR at 300
+	// MaxPixels is the largest photo read (25 million). A scanned page is drawn for OCR at 300
 	// dots an inch, less for a page so big its longer side would pass PageSide pixels (3600), and
 	// never more than PageSide either way, whatever size the PDF says its pages are.
 	MaxPixels int
@@ -97,7 +98,7 @@ func New(o Options) (*Extractor, error) {
 		o.MaxChars = 100_000
 	}
 	if o.MaxPixels == 0 {
-		o.MaxPixels = 50_000_000
+		o.MaxPixels = 25_000_000
 	}
 	if o.PageSide == 0 {
 		o.PageSide = 3600
@@ -130,7 +131,7 @@ func (x *Extractor) File(ctx context.Context, path string) (Result, error) {
 	case Image:
 		r, err = x.photo(ctx, path)
 	case DOCX:
-		r, err = x.word(path)
+		r, err = x.word(ctx, path)
 	case Text:
 		r, err = x.plain(path)
 	default:
@@ -145,13 +146,27 @@ func (x *Extractor) File(ctx context.Context, path string) (Result, error) {
 
 var (
 	pagesRe    = regexp.MustCompile(`(?m)^Pages:\s+(\d+)\s*$`)
-	pageSizeRe = regexp.MustCompile(`(?m)^Page size:\s+([0-9.]+) x ([0-9.]+) pts`)
+	pageSizeRe = regexp.MustCompile(`(?m)^Page\s+(?:\d+\s+)?size:\s+([0-9.]+) x ([0-9.]+) pts`)
 )
 
-// dpi is how finely a scan's pages are drawn: 300 dots an inch, the usual for OCR, unless the
-// first page is so big that would pass side pixels.
+// maxPDFPages is the most pages a PDF is taken to have, whatever it says.
+const maxPDFPages = 100_000
+
+// lastMatch is the last match of re in info. pdfinfo prints the PDF's own metadata, which its
+// writer chose and which can hold lines of any kind, before the lines it works out itself, so
+// only the last match is pdfinfo's.
+func lastMatch(re *regexp.Regexp, info []byte) [][]byte {
+	all := re.FindAllSubmatch(info, -1)
+	if len(all) == 0 {
+		return nil
+	}
+	return all[len(all)-1]
+}
+
+// dpi is how finely a page is drawn for OCR: 300 dots an inch, the usual for OCR, unless the page
+// is so big that would pass side pixels. info is pdfinfo's answer for that page alone.
 func dpi(info []byte, side int) int {
-	m := pageSizeRe.FindSubmatch(info)
+	m := lastMatch(pageSizeRe, info)
 	if m == nil {
 		return 200
 	}
@@ -168,7 +183,7 @@ func (x *Extractor) pdf(ctx context.Context, path string) (Result, error) {
 	if err != nil {
 		return Result{}, fault(ctx, err)
 	}
-	m := pagesRe.FindSubmatch(info)
+	m := lastMatch(pagesRe, info)
 	if m == nil {
 		return Result{}, ErrUnreadable
 	}
@@ -176,17 +191,18 @@ func (x *Extractor) pdf(ctx context.Context, path string) (Result, error) {
 	if err != nil || pages < 1 {
 		return Result{}, ErrUnreadable
 	}
+	pages = min(pages, maxPDFPages)
 	last := min(pages, x.o.MaxPages)
 	out, err := x.o.Runner.Run(ctx, "pdftotext", "-layout", "-enc", "UTF-8", "-eol", "unix", "-f", "1", "-l", strconv.Itoa(last), "--", path, "-")
 	if err != nil && !errors.Is(err, ErrToolOutput) {
 		return Result{}, fault(ctx, err)
 	}
 	layer := strings.Join(strings.Split(strings.TrimRight(string(out), "\f"), "\f"), "\n\n")
-	r := Result{Kind: PDF, Method: TextLayer, Pages: pages, PagesRead: last, Text: clean(layer), Truncated: errors.Is(err, ErrToolOutput) || last < pages}
+	r := Result{Kind: PDF, Method: TextLayer, Pages: pages, PagesRead: last, Text: tidy(layer), Truncated: errors.Is(err, ErrToolOutput) || last < pages}
 	if !sparse(r.Text, last) {
 		return r, nil
 	}
-	scan, read, err := x.scan(ctx, path, min(pages, x.o.OCRPages), dpi(info, x.o.PageSide))
+	scan, read, err := x.scan(ctx, path, min(pages, x.o.OCRPages))
 	if err != nil {
 		if visible(r.Text) > 0 {
 			return r, nil
@@ -201,7 +217,7 @@ func (x *Extractor) pdf(ctx context.Context, path string) (Result, error) {
 
 // scan reads the first pages of a PDF by drawing each one and reading the picture. A page that
 // runs out of time ends the reading, and the pages read so far are kept.
-func (x *Extractor) scan(ctx context.Context, path string, pages, dots int) (string, int, error) {
+func (x *Extractor) scan(ctx context.Context, path string, pages int) (string, int, error) {
 	dir, err := os.MkdirTemp(x.o.TempDir, "pages-")
 	if err != nil {
 		return "", 0, err
@@ -211,14 +227,18 @@ func (x *Extractor) scan(ctx context.Context, path string, pages, dots int) (str
 	read := 0
 	for page := 1; page <= pages; page++ {
 		base := filepath.Join(dir, "page")
-		_, err := x.o.Runner.Run(ctx, "pdftoppm", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), "-singlefile",
-			"-gray", "-png", "-r", strconv.Itoa(dots), "-W", strconv.Itoa(x.o.PageSide), "-H", strconv.Itoa(x.o.PageSide), "--", path, base)
+		n := strconv.Itoa(page)
+		info, err := x.o.Runner.Run(ctx, "pdfinfo", "-f", n, "-l", n, "--", path)
+		if err == nil {
+			_, err = x.o.Runner.Run(ctx, "pdftoppm", "-f", n, "-l", n, "-singlefile", "-gray", "-png", "-r", strconv.Itoa(dpi(info, x.o.PageSide)),
+				"-W", strconv.Itoa(x.o.PageSide), "-H", strconv.Itoa(x.o.PageSide), "--", path, base)
+		}
 		if err == nil {
 			var out []byte
 			out, err = x.o.Runner.Run(ctx, "tesseract", base+".png", "stdout", "-l", x.o.Languages, "--psm", "3")
 			_ = os.Remove(base + ".png")
 			if err == nil || errors.Is(err, ErrToolOutput) {
-				texts = append(texts, clean(string(out)))
+				texts = append(texts, tidy(string(out)))
 				read = page
 				continue
 			}
@@ -231,13 +251,16 @@ func (x *Extractor) scan(ctx context.Context, path string, pages, dots int) (str
 	return strings.Join(texts, "\n\n"), read, nil
 }
 
+// photo reads a picture by OCR. The picture is decoded here, its size checked first, and only its
+// first frame, as a plain grayscale PNG, goes to tesseract: a TIFF can hold more pages than its
+// first one says, and the image libraries under tesseract never parse what a sender made.
 func (x *Extractor) photo(ctx context.Context, path string) (Result, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Result{}, err
 	}
+	defer func() { _ = f.Close() }()
 	cfg, _, err := image.DecodeConfig(f)
-	_ = f.Close()
 	switch {
 	case err != nil:
 		return Result{}, ErrUnreadable
@@ -246,15 +269,48 @@ func (x *Extractor) photo(ctx context.Context, path string) (Result, error) {
 	case cfg.Width > x.o.MaxPixels/cfg.Height:
 		return Result{}, ErrTooLarge
 	}
-	out, err := x.o.Runner.Run(ctx, "tesseract", path, "stdout", "-l", x.o.Languages, "--psm", "3")
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return Result{}, err
+	}
+	img, _, err := image.Decode(f)
+	if err != nil {
+		return Result{}, ErrUnreadable
+	}
+	b := img.Bounds()
+	if b.Dx() != cfg.Width || b.Dy() != cfg.Height {
+		return Result{}, ErrUnreadable
+	}
+	gray := image.NewGray(b)
+	draw.Draw(gray, b, img, b.Min, draw.Src)
+	dir, err := os.MkdirTemp(x.o.TempDir, "photo-")
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	flat := filepath.Join(dir, "photo.png")
+	out, err := os.Create(flat)
+	if err != nil {
+		return Result{}, err
+	}
+	err = png.Encode(out, gray)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
+	text, err := x.o.Runner.Run(ctx, "tesseract", flat, "stdout", "-l", x.o.Languages, "--psm", "3")
 	if err != nil && !errors.Is(err, ErrToolOutput) {
 		return Result{}, fault(ctx, err)
 	}
-	return Result{Kind: Image, Method: OCR, Pages: 1, PagesRead: 1, Text: clean(string(out)), Truncated: errors.Is(err, ErrToolOutput)}, nil
+	return Result{Kind: Image, Method: OCR, Pages: 1, PagesRead: 1, Text: tidy(string(text)), Truncated: errors.Is(err, ErrToolOutput)}, nil
 }
 
 // word reads the words of a Word file's main part, paragraph by paragraph.
-func (x *Extractor) word(path string) (Result, error) {
+func (x *Extractor) word(ctx context.Context, path string) (Result, error) {
 	z, err := zip.OpenReader(path)
 	if err != nil {
 		return Result{}, ErrUnreadable
@@ -283,8 +339,14 @@ func (x *Extractor) word(path string) (Result, error) {
 	var b strings.Builder
 	dec := xml.NewDecoder(io.LimitReader(rc, x.o.MaxWordXML))
 	inText := false
-	for b.Len() < x.o.MaxChars*4 {
-		tok, err := dec.Token()
+	depth := 0
+	for read := 0; b.Len() < x.o.MaxChars*4; read++ {
+		if read%4096 == 0 && ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		// RawToken, with the depth counted here, keeps no stack of open elements, which a part
+		// of nothing but opening tags would grow to many times its own size.
+		tok, err := dec.RawToken()
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -293,6 +355,9 @@ func (x *Extractor) word(path string) (Result, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if depth++; depth > maxWordDepth {
+				return Result{}, ErrUnreadable
+			}
 			switch t.Name.Local {
 			case "t":
 				inText = true
@@ -302,6 +367,7 @@ func (x *Extractor) word(path string) (Result, error) {
 				b.WriteByte('\n')
 			}
 		case xml.EndElement:
+			depth--
 			switch t.Name.Local {
 			case "t":
 				inText = false
@@ -315,8 +381,11 @@ func (x *Extractor) word(path string) (Result, error) {
 		}
 	}
 	pages := wordPages(app, x.o.MaxWordXML)
-	return Result{Kind: DOCX, Method: Word, Pages: pages, PagesRead: pages, Text: clean(b.String())}, nil
+	return Result{Kind: DOCX, Method: Word, Pages: pages, PagesRead: pages, Text: tidy(b.String())}, nil
 }
+
+// maxWordDepth is the deepest a Word file's elements may nest; real ones stay under a few dozen.
+const maxWordDepth = 256
 
 var appPagesRe = regexp.MustCompile(`<Pages>(\d{1,5})</Pages>`)
 
@@ -355,7 +424,7 @@ func (x *Extractor) plain(path string) (Result, error) {
 	if over {
 		raw = raw[:limit]
 	}
-	return Result{Kind: Text, Method: Plain, Pages: 1, PagesRead: 1, Text: clean(strings.TrimPrefix(string(raw), "\ufeff")), Truncated: over}, nil
+	return Result{Kind: Text, Method: Plain, Pages: 1, PagesRead: 1, Text: tidy(strings.TrimPrefix(string(raw), "\ufeff")), Truncated: over}, nil
 }
 
 func (x *Extractor) clip(s string, truncated bool) (string, bool) {
@@ -381,9 +450,9 @@ var (
 	blanksRe = regexp.MustCompile(`\n{3,}`)
 )
 
-// clean is text with its lines trimmed, long runs of spaces cut to two, at most one blank line
+// tidy is text with its lines trimmed, long runs of spaces cut to two, at most one blank line
 // together, and nothing that is neither text nor a line break.
-func clean(s string) string {
+func tidy(s string) string {
 	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\r\n", "\n"), "")
 	s = strings.Map(func(r rune) rune {
 		switch {

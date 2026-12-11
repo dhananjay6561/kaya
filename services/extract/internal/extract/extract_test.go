@@ -1,9 +1,12 @@
 package extract
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"slices"
 	"strings"
@@ -82,8 +85,8 @@ func TestSniffGoesByTheFirstBytes(t *testing.T) {
 func TestCleanKeepsWordsAndDropsNoise(t *testing.T) {
 	in := "Name:\u00a0\u00a0\u00a0\u00a0Example Person   \r\n\n\n\n\nVenue:          Hall\x07 3\ufeff\f Page two\t \n"
 	want := "Name:  Example Person\n\nVenue:  Hall 3\n Page two"
-	if got := clean(in); got != want {
-		t.Errorf("clean:\n got %q\nwant %q", got, want)
+	if got := tidy(in); got != want {
+		t.Errorf("tidy:\n got %q\nwant %q", got, want)
 	}
 }
 
@@ -230,14 +233,26 @@ func TestDamagedPDFIsUnreadable(t *testing.T) {
 }
 
 func TestPhotoIsReadAndAHugeOneIsRefused(t *testing.T) {
+	var given []byte
 	r := &fakeRunner{reply: func(name string, args []string) ([]byte, error) {
 		if name != "tesseract" || !slices.Equal(args[1:], []string{"stdout", "-l", "eng+hin", "--psm", "3"}) {
 			return nil, errors.New("unexpected call")
 		}
+		given, _ = os.ReadFile(args[0])
 		return []byte("Reporting time: 8:30 AM\n"), nil
 	}}
 	x := newExtractor(t, r, Options{})
-	got, err := x.File(bg, writeFile(t, "p.png", pngOf(t, picture(1, "x"))))
+	sent := writeFile(t, "p.png", pngOf(t, picture(1, "x")))
+	got, err := x.File(bg, sent)
+	if r.calls[0].args[0] == sent || !strings.HasPrefix(r.calls[0].args[0], x.o.TempDir) {
+		t.Errorf("tesseract read the file as it was sent, %s, not a copy made here", r.calls[0].args[0])
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(given)); err != nil || cfg.ColorModel != color.GrayModel {
+		t.Errorf("tesseract was not given a grayscale PNG: %v", err)
+	}
+	if left, _ := os.ReadDir(x.o.TempDir); len(left) != 0 {
+		t.Errorf("the copy was left behind: %v", left)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +279,37 @@ func TestWordFileGivesItsParagraphs(t *testing.T) {
 	want := "Offer letter\nJoining date: 5 January\tGurugram\nLine one\nLine two"
 	if got.Kind != DOCX || got.Method != Word || got.Pages != 3 || got.Text != want {
 		t.Errorf("got %+v\nwant text %q", got, want)
+	}
+}
+
+func TestDeeplyNestedWordFileIsRefusedQuickly(t *testing.T) {
+	x := newExtractor(t, &fakeRunner{}, Options{})
+	started := time.Now()
+	_, err := x.File(bg, writeFile(t, "a.docx", docxWith(t, strings.Repeat("<a>", 2_000_000), 0)))
+	if !errors.Is(err, ErrUnreadable) || time.Since(started) > 5*time.Second {
+		t.Errorf("got %v after %s", err, time.Since(started))
+	}
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	if _, err := x.File(ctx, writeFile(t, "b.docx", docxWith(t, strings.Repeat("<w:p><w:r><w:t>x</w:t></w:r></w:p>", 10_000), 0))); !errors.Is(err, context.Canceled) {
+		t.Errorf("a Word file read after its time was up: %v", err)
+	}
+}
+
+func TestPDFMetadataCannotFakeThePageCount(t *testing.T) {
+	info := "Title:          x\nPages:          999999999\nPage size: 1 x 1 pts\nProducer: y\nPages:          2\nPage size:      595 x 842 pts (A4)\n"
+	r := &fakeRunner{reply: pdfReplies(info, strings.Repeat("Real text on the pages of the file. ", 10), func(string) ([]byte, error) { return nil, errors.New("not drawn") })}
+	got, err := newExtractor(t, r, Options{}).File(bg, writeFile(t, "a", []byte("%PDF-1.7\n")))
+	if err != nil || got.Pages != 2 {
+		t.Fatalf("pages %d, %v", got.Pages, err)
+	}
+	if d := dpi([]byte(info), 3600); d != 300 {
+		t.Errorf("dpi went by the planted page size: %d", d)
+	}
+	noOCR := func(string) ([]byte, error) { return nil, errors.New("not drawn") }
+	r = &fakeRunner{reply: pdfReplies("Pages: 99999999999\n", strings.Repeat("Words on a page. ", 10), noOCR)}
+	if got, err := newExtractor(t, r, Options{}).File(bg, writeFile(t, "a", []byte("%PDF-1.7\n"))); err != nil && !errors.Is(err, ErrUnreadable) || got.Pages > maxPDFPages {
+		t.Errorf("a page count past the contract: %+v %v", got, err)
 	}
 }
 
