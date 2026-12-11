@@ -56,7 +56,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 - **Reminders in plain words.** "kal subah 8 baje yaad dilana" just works, once or repeating.
 - **Tells you what needs you.** Alerts, tasks and summaries from your chats.
 - **Searches the web and reads links.** It answers from live pages and gives you the link.
-- **Understands voice notes.** Speak to Kaya, and voice notes in your chats become searchable text.
+- **Understands voice notes and documents.** Voice notes become text, and Kaya answers from the PDFs and photos of papers you get, read on your machine.
 - **Works with your Google Calendar, Gmail and Drive.** Ask what is on, what came in, to answer a mail, or to save a file you sent, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
 
 ## Safety and privacy principles
@@ -101,6 +101,7 @@ flowchart LR
         docs["docs<br/>PPT and PDF"]
         browser["browser<br/>Playwright, noVNC"]
         voice["voice<br/>phone calls"]
+        extract["extract<br/>Go, poppler, tesseract<br/>no internet"]
     end
 
     phone <-->|"linked device"| gateway
@@ -114,6 +115,7 @@ flowchart LR
     core -->|"masked chunks"| embed
     core -->|"voice notes"| stt
     core -->|"queries"| searxng
+    core -->|"files, to read"| extract
     searxng --> engines
     core -.-> docs
     core -.-> browser
@@ -125,8 +127,8 @@ flowchart LR
 
 *Figure 1. System architecture. Solid boxes and lines are built today: the gateway, core, Postgres,
 the migration step, events from the gateway to core, send requests from core to the gateway, and
-core asking Groq with masked context, Groq Whisper for voice note transcripts, Voyage for vectors of masked chunks, and SearXNG for
-web searches. SearXNG is drawn outside the Compose stack because on a Mac it runs on the Mac itself; on Linux it is a Compose
+core asking Groq with masked context, Groq Whisper for voice note transcripts, Voyage for vectors of masked chunks, SearXNG for
+web searches, and the extract service, which reads the text in files on your machine and has no internet. SearXNG is drawn outside the Compose stack because on a Mac it runs on the Mac itself; on Linux it is a Compose
 service. Dashed boxes and lines are planned: the docs, browser and voice services.*
 
 ### How the gateway and core talk
@@ -272,6 +274,8 @@ erDiagram
     messages ||..o| alerts : "needs DJ, no FK"
     tasks ||..o| alerts : "comes up in, no FK"
     jobs ||--o{ job_runs : "fired as"
+    messages ||..o| documents : "is read into, no FK"
+    documents ||--|{ document_chunks : "cut into"
 
     commands {
         bigint id PK
@@ -439,6 +443,23 @@ erDiagram
         timestamptz created_at
         timestamptz finished_at
     }
+    documents {
+        bigint id PK
+        text source "chat or mail"
+        bigint message_id UK "a chat file, no FK"
+        text mail_id "with mail_account and part"
+        text name "as the sender gave it"
+        text state "done or failed"
+        text method "text_layer, ocr, docx, plain"
+        text text "what the file says"
+    }
+    document_chunks {
+        bigint id PK
+        bigint document_id FK
+        int seq
+        text text "a few paragraphs"
+        halfvec embedding "1024, of the masked text"
+    }
     send_requests {
         bigint seq PK
         uuid id UK
@@ -468,7 +489,8 @@ has read, `tasks` the tasks and reminders it found, and `tagging` where it start
 today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a reminder coming up;
 `alerting` is the `/alerts` switch. `pending_actions` holds what Kaya would do outside your own chat
 until you say yes or no. `jobs` are reminders and scheduled messages, and `job_runs` each time one
-fired, so a time never fires twice. `pause_state` holds `/pause`. `gateway_events` and
+fired, so a time never fires twice. `documents` is the text of a file Kaya read, from a chat or a mail, and
+`document_chunks` that text in pieces, each embedded, so a file is found by what it is. `pause_state` holds `/pause`. `gateway_events` and
 `send_requests` are the queues between the services; handled and finished rows are deleted after 7
 days.*
 
@@ -488,6 +510,7 @@ target instead of adding rows.
 | LLM | One OpenAI-compatible client; Groq (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`) by default, any compatible provider by settings |
 | Embeddings | Voyage `voyage-4` behind a provider interface, 1024 dimensions, stored as `halfvec` with an HNSW index |
 | Web search | Self-hosted SearXNG (Google, DuckDuckGo, Yahoo), pinned by digest |
+| Documents | poppler and tesseract (English and Hindi) in a container of their own, with no internet |
 | Runtime | Docker Compose, distroless images, non-root, read-only root filesystem |
 | Quality | golangci-lint, `go test -race`, golden files from the TypeScript core, SQL schema tests, GitHub Actions |
 
@@ -502,7 +525,7 @@ kaya/
 │                       embeddings (Voyage, stub), search (index, search, excerpts), facts,
 │                       tagging (tags and tasks), summary, agent (tool registry and loop), tools,
 │                       alerts, actions (confirm-before-act), jobs (reminders, scheduler),
-│                       voice (transcription), web (SearXNG client),
+│                       voice (transcription), web (SearXNG client), documents (reading files),
 │                       google (OAuth login, sealed tokens)
 ├── gateway/            Go WhatsApp gateway (its own Go module)
 │   ├── cmd/gateway/    main package: serve, pair, media, healthcheck
@@ -514,6 +537,7 @@ kaya/
 │   └── tests/          SQL schema tests
 ├── docs/               spec, architecture, infra, decisions, phases
 ├── services/searxng/   SearXNG settings, shared by the container and the Mac install
+├── services/extract/   Go service that reads the text in PDFs, scans, photos and Word files
 ├── scripts/            host scripts run through make (check-network, searxng-mac)
 ├── compose.yml         base stack
 ├── compose.mac.yml     per-machine override (ports on 127.0.0.1, SearXNG outside Docker)
@@ -761,7 +785,7 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 | 5. Voice notes | Transcription, spoken commands (built) | 🟨 |
 | 6. Sending as you | Messages to contacts and groups after confirmation, with rate limits (built); auto-reply in chosen chats | 🟨 |
 | 7. Web | Web search through SearXNG, reading pages from links or results, research answers comparing two sites (built); maps and directions | 🟨 |
-| 8. Google | Connecting an account by asking (built); Calendar, Gmail, Drive, Sheets, reading documents | 🟨 |
+| 8. Google | Connecting an account by asking, Calendar, Gmail, Drive, reading documents (built); Sheets | 🟨 |
 | 8T. Tasks | Work run over days: goals and deadlines, loops closed across channels, an action ledger, decision prompts, autonomy, weekly recap | ⬜ |
 | 9. Documents | PPT and PDF from a topic or chat, uploaded to Drive | ⬜ |
 | 10. Scheduler | Persistent jobs, plain-language schedules, reminders (built); morning brief | 🟨 |

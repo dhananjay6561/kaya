@@ -9,6 +9,11 @@ page says what a running Kaya does with data, and with Google data in particular
 Only you. Kaya's database, your WhatsApp session and every file it keeps live on the computer you
 run it on. Nothing is sent to the authors of Kaya, and Kaya has no analytics, ads or tracking.
 
+Files you receive (PDFs, Word files, scans and photos of papers) are read on that computer, by a
+service with no internet. Their text is kept there; masked pieces of it go to the embeddings
+provider to make it searchable, and the parts that answer a question go to the language model with
+private details hidden, as your chats do.
+
 ## Google data
 
 When you connect a Google account, you do it through an OAuth client you made yourself in your own
@@ -24,7 +29,8 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
   where it asks for answers to go, Google's own verdict on whether the sender is real, whether it
   is unread or one you sent, its subject, its first words and its text; a link anywhere in it is
   shown to the model by its site only, never whole, since a link in a mail can be a password
-  reset; attached files are named, never opened. Your Drive, in the narrowest form
+  reset; an attached file is named, and opened only when you ask about it, to read its text on your
+  computer as with the files in your chats. Your Drive, in the narrowest form
   Google has: Kaya can add a file and can see, list and share only the files it added itself,
   never anything else in your Drive. A file goes there only when you sent it to your own chat
   and said yes to the upload, and it is private to you until you say yes to opening it to its
