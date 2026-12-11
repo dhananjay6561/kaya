@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev dev-core dev-gateway lint lint-core lint-gateway lint-kit format test test-core \
-	test-gateway test-kit build build-core build-gateway check clean \
+.PHONY: help install dev dev-core dev-gateway lint lint-core lint-gateway lint-kit lint-extract format test test-core \
+	test-gateway test-kit test-extract test-extract-tools build build-core build-gateway build-extract check clean \
 	up down db logs ps pair pair-dev media send data-dirs migrate rollback migration test-db check-network searxng-mac searxng-mac-stop
 
 GOLANGCI_LINT_VERSION := v2.15.0
@@ -17,6 +17,7 @@ install: ## download the Go modules of every service
 	cd core && go mod download
 	cd kit && go mod download
 	cd contracts && go mod download
+	cd services/extract && go mod download
 
 dev: dev-core ## run core from source
 
@@ -26,7 +27,7 @@ dev-core: ## run core from source
 dev-gateway: ## run the gateway from source
 	cd gateway && go run ./cmd/gateway
 
-lint: lint-core lint-gateway lint-kit ## lint and format-check everything
+lint: lint-core lint-gateway lint-kit lint-extract ## lint and format-check everything
 
 lint-core: ## lint and format-check core
 	cd core && $(GOLANGCI_LINT) run ./...
@@ -38,13 +39,17 @@ lint-kit: ## lint and format-check the shared Go modules
 	cd kit && $(GOLANGCI_LINT) run ./...
 	cd contracts && $(GOLANGCI_LINT) run ./...
 
+lint-extract: ## lint and format-check the extract service
+	cd services/extract && $(GOLANGCI_LINT) run ./...
+
 format: ## fix lint and formatting where possible
 	cd core && $(GOLANGCI_LINT) fmt ./...
 	cd gateway && $(GOLANGCI_LINT) fmt ./...
 	cd kit && $(GOLANGCI_LINT) fmt ./...
 	cd contracts && $(GOLANGCI_LINT) fmt ./...
+	cd services/extract && $(GOLANGCI_LINT) fmt ./...
 
-test: test-core test-gateway test-kit ## run every test suite
+test: test-core test-gateway test-kit test-extract ## run every test suite
 
 test-core: ## run core tests with the race detector, then its timing tests without it
 	cd core && go test -race -count=1 ./...
@@ -57,7 +62,13 @@ test-kit: ## run the shared Go modules' tests with the race detector
 	cd kit && go test -race -count=1 ./...
 	cd contracts && go test -race -count=1 ./...
 
-build: build-core build-gateway ## build every service
+test-extract: ## run the extract service's tests (those needing poppler and tesseract skip without them)
+	cd services/extract && go test -race -count=1 ./...
+
+test-extract-tools: ## run the extract service's tests in its image, with the real poppler and tesseract
+	docker build --target test -f services/extract/Dockerfile .
+
+build: build-core build-gateway build-extract ## build every service
 
 build-core: ## build core into core/bin
 	cd core && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" \
@@ -67,10 +78,14 @@ build-gateway: ## build the gateway into gateway/bin
 	cd gateway && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" \
 		-o bin/gateway ./cmd/gateway
 
+build-extract: ## build the extract service into services/extract/bin
+	cd services/extract && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" \
+		-o bin/extract ./cmd/extract
+
 check: lint test build ## everything CI runs
 
 clean: ## remove build output
-	rm -rf gateway/bin core/bin
+	rm -rf gateway/bin core/bin services/extract/bin
 
 data-dirs:
 	@mkdir -p "$(DATA_DIR)/postgres" "$(DATA_DIR)/core" "$(DATA_DIR)/gateway/media"
