@@ -2,6 +2,7 @@ package sheets
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -33,6 +34,19 @@ func what(c Column) string {
 	return "text"
 }
 
+// figure is a number as the card shows it: whole when it is, a percent as one.
+func figure(n float64, c Column) string {
+	if c.Kind == Percent {
+		n *= 100
+	}
+	out := strconv.FormatFloat(n, 'f', 2, 64)
+	out = strings.TrimSuffix(strings.TrimRight(out, "0"), ".")
+	if c.Kind == Percent {
+		out += "%"
+	}
+	return out
+}
+
 // Card describes the table for the model: where it is, its columns and what each takes, and the
 // counts of its dropdowns and checkboxes.
 func (t Table) Card(book string) string {
@@ -47,6 +61,27 @@ func (t Table) Card(book string) string {
 	b.WriteString(".\nColumns:\n")
 	for _, c := range t.Columns {
 		fmt.Fprintf(&b, "- %s (column %s): %s\n", c.Name, c.Letter, what(c))
+	}
+	for _, c := range t.Columns {
+		if c.Kind != Number && c.Kind != Currency && c.Kind != Percent {
+			continue
+		}
+		sum, count, low, high := 0.0, 0, 0.0, 0.0
+		for _, r := range t.Rows {
+			if n := r.Cell(c.Index).Number; n != nil {
+				if count == 0 || *n < low {
+					low = *n
+				}
+				if count == 0 || *n > high {
+					high = *n
+				}
+				sum += *n
+				count++
+			}
+		}
+		if count > 0 {
+			fmt.Fprintf(&b, "%s over %d rows: total %s, lowest %s, highest %s\n", c.Name, count, figure(sum, c), figure(low, c), figure(high, c))
+		}
 	}
 	for _, c := range t.Columns {
 		if c.Kind != Dropdown && c.Kind != Checkbox {
