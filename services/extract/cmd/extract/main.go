@@ -74,7 +74,8 @@ func loadConfig() (config, error) {
 	if c.OCRPages, err = number("EXTRACT_OCR_PAGES", 10, 1, 200); err != nil {
 		errs = append(errs, err)
 	}
-	if seconds, err = number("EXTRACT_TIMEOUT_SECONDS", 120, 5, 1800); err != nil {
+	// Core waits three minutes for a file, so the service must give up on one well before that.
+	if seconds, err = number("EXTRACT_TIMEOUT_SECONDS", 120, 5, 150); err != nil {
 		errs = append(errs, err)
 	}
 	if c.Concurrency, err = number("EXTRACT_CONCURRENCY", 1, 1, 16); err != nil {
