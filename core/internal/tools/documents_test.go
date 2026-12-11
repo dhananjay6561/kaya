@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func (b *docBook) Parts(_ context.Context, id int64, lookingFor string, _ int) (
 }
 
 func (b *docBook) Mailed(_ context.Context, account, mailID string, part int) (int64, error) {
-	if id, ok := b.mailed[account+mailID+string(rune('0'+part))]; ok {
+	if id, ok := b.mailed[account+mailID+strconv.Itoa(part)]; ok {
 		return id, nil
 	}
 	return 0, documents.ErrNotFound
@@ -56,8 +57,10 @@ func (b *docBook) Save(_ context.Context, src documents.Source, t documents.Text
 	b.saved = append(b.saved, src)
 	b.texts = append(b.texts, t.Text)
 	id := int64(100 + len(b.saved))
-	b.docs[id] = documents.Document{ID: id, Source: "mail", Name: src.Name, Kind: t.Kind, Method: t.Method, Pages: t.Pages, Read: t.PagesRead,
-		Account: src.Account, At: time.Date(2026, 12, 10, 9, 0, 0, 0, docZone), Chars: len(t.Text)}
+	b.docs[id] = documents.Document{
+		ID: id, Source: "mail", Name: src.Name, Kind: t.Kind, Method: t.Method, Pages: t.Pages, Read: t.PagesRead,
+		Account: src.Account, At: time.Date(2026, 12, 10, 9, 0, 0, 0, docZone), Chars: len(t.Text),
+	}
 	b.parts[id] = []documents.Part{{Seq: 0, Text: t.Text}}
 	return id, nil
 }
