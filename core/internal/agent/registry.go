@@ -80,12 +80,23 @@ type Tool struct {
 
 // Problem is a failure the model is told about in the tool's own words, so it can try another way.
 // Any other error is reported to the model only as a failure.
-type Problem struct{ Message string }
+type Problem struct {
+	Message string
+	// Quoted is what the tool read that the problem must show, such as the rows that could be
+	// meant: it reaches the model fenced as data, apart from Message, which is Kaya's own words.
+	Quoted string
+}
 
 func (p *Problem) Error() string { return p.Message }
 
 // Problemf returns a Problem.
 func Problemf(format string, a ...any) error { return &Problem{Message: fmt.Sprintf(format, a...)} }
+
+// Quotingf returns a Problem that shows quoted, text the tool read, fenced as data after its
+// message, and makes the run private as reading it would.
+func Quotingf(quoted, format string, a ...any) error {
+	return &Problem{Message: fmt.Sprintf(format, a...), Quoted: quoted}
+}
 
 // ErrOutward refuses an outward tool that could act without asking: it must propose, never run.
 var ErrOutward = errors.New("an outward tool must only propose an action for DJ to confirm, never run one")
