@@ -97,6 +97,13 @@ type Config struct {
 	MediaDir string
 	// WebSearchURL is the SearXNG core searches the web through; "" turns web search off.
 	WebSearchURL string
+	// ExtractURL is the extract service documents are read through; "" turns reading documents off.
+	ExtractURL string
+	// DocumentsPerHour is the most files a hour the documents worker asks the gateway for, so it
+	// never crowds out a voice note DJ is waiting on; 0 stops it reading files from chats.
+	DocumentsPerHour int
+	// DocumentsHistoryDays is how far back documents already in the chats are read (365).
+	DocumentsHistoryDays int
 	// Google is the OAuth client DJ's Google accounts are connected through; an empty ClientID
 	// turns Google off.
 	Google Google
@@ -248,6 +255,34 @@ func Load(getenv func(string) string, baseDir string) (Config, error) {
 			fail("WEB_SEARCH_URL", "must be an http:// or https:// URL, or empty to turn web search off")
 		} else {
 			cfg.WebSearchURL = raw
+		}
+	}
+	if raw := strings.TrimSpace(getenv("EXTRACT_URL")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			fail("EXTRACT_URL", "must be an http:// or https:// URL, or empty to turn reading documents off")
+		} else {
+			cfg.ExtractURL = strings.TrimRight(raw, "/")
+		}
+	}
+	cfg.DocumentsPerHour = 20
+	if raw := strings.TrimSpace(getenv("DOCUMENTS_PER_HOUR")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		switch {
+		case err != nil || n < 0 || n > 60:
+			fail("DOCUMENTS_PER_HOUR", "must be a whole number from 0 (off) to 60")
+		default:
+			cfg.DocumentsPerHour = n
+		}
+	}
+	cfg.DocumentsHistoryDays = 365
+	if raw := strings.TrimSpace(getenv("DOCUMENTS_HISTORY_DAYS")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		switch {
+		case err != nil || n < 0 || n > 3650:
+			fail("DOCUMENTS_HISTORY_DAYS", "must be a whole number from 0 (only new files) to 3650")
+		default:
+			cfg.DocumentsHistoryDays = n
 		}
 	}
 	cfg.Google = google(getenv, fail, cfg.Port)
