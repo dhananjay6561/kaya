@@ -701,8 +701,12 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   showing the exact change; after the yes the executor reads the row again and changes nothing if
   it no longer holds what DJ was shown, writes, reads it back and reports what Google kept. A yes
   run twice does nothing more: a row already holding the values, a sheet made under the action's
-  key, a chart with that title. Summaries are formulas Kaya builds (`SORT(UNIQUE(FILTER(...)))` and
-  `COUNTIF`/`SUMIF` over whole columns), so they stay right as rows are added. After other people's
+  key, a chart with that title. A summary is one `QUERY` Kaya builds at the yes, over the column
+  read as text (`TO_TEXT`), so every value is grouped exactly as it shows and blanks drop out, from
+  the header to the row above any totals row, so it stays right as rows are added. A problem that
+  must show what a tool read (the rows that could be meant, a sheet's columns) carries it apart
+  (`agent.Quotingf`): the loop fences that part and makes the run private, and the problem's own
+  words stay plain. After other people's
   text was read, every word of a text value must be one DJ wrote. A tab is read up to 2,000 rows
   and 40 columns.
 - **Documents (decision 129).** The `extract` service reads one file per `POST /extract` and tells
