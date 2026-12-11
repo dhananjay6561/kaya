@@ -223,15 +223,24 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 			case o.Tools.tools[call.Name].Outbound && held:
 				content, done = outboundRefused, Call{Tool: call.Name, Outcome: NotRun}
 			case o.Tools.tools[call.Name].Outward:
-				if content, done, err = o.propose(ctx, call, limit, &res); err != nil {
+				if content, done, err = o.propose(ctx, call, limit-fenceTokens, &res); err != nil {
 					return res, err
+				}
+				// A problem an Untrusted tool's proposing ran into can quote what it read, a row of
+				// a sheet or the name of a file: it is fenced and counted like a result.
+				if done.Outcome == Failed && o.Tools.tools[call.Name].Untrusted {
+					content = fence(content, tag)
+					secret.read()
+					if !o.Tools.tools[call.Name].Public {
+						secret.returned()
+					}
 				}
 			case o.Tools.tools[call.Name].Untrusted:
 				guide := o.Tools.tools[call.Name].Guide
 				if content, done, err = o.run(ctx, call, limit-fenceTokens-o.guideTokens(guide)); err != nil {
 					return res, err
 				}
-				if done.Outcome == Ran {
+				if done.Outcome == Ran || done.Outcome == Failed {
 					content = withGuide(fence(content, tag), guide)
 					secret.read()
 					if !o.Tools.tools[call.Name].Public {
