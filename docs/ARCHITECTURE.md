@@ -12,6 +12,7 @@ kept outside this repository.
 | `core` | Go (decision 72) | The agent: commands, LLM calls, tools, safety rules, confirmations, scheduler, browser control |
 | `services/docs` (later) | Python | PPT and PDF generation, Drive upload |
 | `services/voice` (later) | Python (Pipecat) | Live phone calls |
+| `services/extract` | Go, running poppler and tesseract | Reading the text in a file: a PDF's own text, OCR of scans and photos (English and Hindi), Word files, plain text. No internet, no database, keeps nothing (decision 129) |
 | `db` | Postgres + pgvector | All shared data |
 | `searxng` | Python ([SearXNG](https://github.com/searxng/searxng), the official image pinned by digest) | Web search: asks several engines, answers core in JSON. On a Mac it runs outside Docker (`scripts/searxng-mac.sh`) |
 
@@ -44,6 +45,8 @@ kaya/
 │       ├── actions/        confirm-before-act: pending actions, DJ's yes or no, running them
 │       ├── jobs/           reminders and scheduled jobs: the schedule maths, the store, the scheduler
 │       ├── voice/          voice notes: the Groq speech client and the transcribing worker
+│       ├── documents/      files read: the extract client, the store (pieces embedded, found by
+│       │                   meaning and words), the worker that reads the files in the chats
 │       ├── embeddings/     the embeddings Provider interface, Voyage, the stub
 │       ├── search/         the index (chunks and the indexer that keeps them embedded) and search:
 │       │                   meaning and words fused, filters, recall of older exchanges
@@ -62,7 +65,8 @@ kaya/
 │   └── internal/           config, whatsapp, ingest, events, send, media, testdb
 ├── kit/                    Go code both services share (its own module): logging, httpapi (the
 │                           /health server), envfile, store (the Postgres pool), testdb
-├── services/               searxng/settings.yml now; Python services (docs, voice) in their stages
+├── services/               searxng/settings.yml; extract/ (Go: reading files, its own module);
+│                           Python services (docs, voice) in their stages
 ├── contracts/              JSON Schemas for every message between services, and the Go types and
 │                           validator for them (its own module)
 ├── db/migrations/          plain SQL migrations (dbmate)
@@ -103,6 +107,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
     fields, so both validators check this on top of it, and the shared samples cover it.
 
   Media comes later as a new content type.
+- **core → extract:** `POST /extract` with one file as the body; the answer is an
+  `extract-result.schema.json` payload (the text, or why there is none), validated on both sides.
+  The service is on a Compose network of its own with `internal: true`, which only core shares.
 - **core → docs / voice:** HTTP requests.
 - **Transport: Postgres.** Each direction is an outbox table in the shared database, used as a
   durable queue. The tables arrive with the first phase that writes to them: 1.2 for events, 1.6
@@ -209,7 +216,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `alerts` and `alerting` (heads-ups for DJ and the `/alerts` switch), `pending_actions` (what
   Kaya would do elsewhere, waiting for DJ's yes; the gateway may only read it), `jobs` and
   `job_runs` (reminders and scheduled jobs, and each time one fired), `transcripts` and
-  `transcribing` (what voice notes said, and where transcribing started), `pause_state`, and
+  `transcribing` (what voice notes said, and where transcribing started), `documents`,
+  `document_chunks` and `document_reading` (the text of files read, its embedded pieces, and where
+  reading photos started), `pause_state`, and
   the search index, `chunks` and `message_chunks`; later tasks, jobs, pending actions and usage. Core's tables point at messages by id or WhatsApp
   id, never by foreign key, because the chat tables belong to the gateway.
 - **Media.** A media message gets a `media` row (what the file is, and whether it is `remote`,
@@ -674,6 +683,32 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   transcript (the worker wakes it), then hands the transcript on as the command, or a note that it
   could not be heard. Search, tagging and summaries share one rule for a readable message,
   `search.Readable`, under which a voice note with a transcript counts and reads "(voice note) …".
+- **Documents (decision 129).** The `extract` service reads one file per `POST /extract` and tells
+  its kind by its first bytes, never by its name: a PDF by its own text (`pdftotext -layout`, the
+  first 50 pages), or, when that is thinner than 40 characters a page, by OCR of its first 10 pages,
+  each drawn at 300 dots an inch (less for a page over 3,600 pixels a side, and never more than that
+  either way); a photo by OCR, refused over 50 million pixels; a Word file by its `word/document.xml`,
+  at most 20 MB of it; text as it is. OCR is tesseract with English and Hindi. Each tool runs with
+  only `PATH`, `OMP_THREAD_LIMIT=1` and a temp folder in its environment, its output capped at 8 MB
+  and killed at the file's deadline (120 s); a file over 25 MB is refused unread, one file is read at
+  a time and another is answered `busy` at once, and the text is cut at 100,000 characters. Core's
+  documents worker, under its own advisory lock, every 15 seconds while not paused, embeds what was
+  read and not yet (cut into pieces of about 1,200 characters, masked as chat chunks are, a piece the
+  service refuses kept to be found by its words), then reads the files of the chats: documents of
+  any chat back `DOCUMENTS_HISTORY_DAYS` (365) whose type or name is one the service reads, and photos
+  in direct chats stored after `document_reading.started_after`, those already downloaded first,
+  then the newest. It asks the gateway for one file at a time and for at most `DOCUMENTS_PER_HOUR`
+  (20) an hour, because the gateway's download queue is first in, first out and a voice note DJ is
+  waiting on must never queue behind old files; a file not in after 20 minutes, expired, failed, over
+  25 MB, of a kind the service does not read, or busy three times is kept as failed with a code. A
+  deleted message hides its document. `find_documents` fuses, as search does, the pieces nearest the
+  question in meaning with those, and the names and captions, that have any of its words (DJ's words
+  are not the file's: "mera admit card"); `read_document` gives the pieces that bear on what is
+  looked for, in their order with a gap marked, within 6,000 characters; `gmail_attachment` fetches a
+  mail's file by its number in `gmail_read` (at most 25 MB, the attachment id checked before it goes
+  in the path), reads it the same way and keeps it, so it is found again. All three are `Untrusted`:
+  their text reaches the model fenced, masked, every link by its site only, and no Outbound tool runs
+  for the rest of that message.
 - **Web search.** `web_search` asks SearXNG's JSON API (`WEB_SEARCH_URL`; empty turns the tool
   off) for up to 5 results, each link once, http and https only, titles and snippets put on one
   line and clipped. Before a query leaves, the restored query is run through masking: if anything
