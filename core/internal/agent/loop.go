@@ -77,6 +77,8 @@ type Call struct {
 	Tool    string
 	Outcome string
 	Elapsed time.Duration
+	// quoted is what a problem showed of what the tool read, fenced when the model is told.
+	quoted string
 }
 
 // Result is the model's answer once it stopped calling tools, with what the calls and every
@@ -226,21 +228,12 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 				if content, done, err = o.propose(ctx, call, limit-fenceTokens, &res); err != nil {
 					return res, err
 				}
-				// A problem an Untrusted tool's proposing ran into can quote what it read, a row of
-				// a sheet or the name of a file: it is fenced and counted like a result.
-				if done.Outcome == Failed && o.Tools.tools[call.Name].Untrusted {
-					content = fence(content, tag)
-					secret.read()
-					if !o.Tools.tools[call.Name].Public {
-						secret.returned()
-					}
-				}
 			case o.Tools.tools[call.Name].Untrusted:
 				guide := o.Tools.tools[call.Name].Guide
 				if content, done, err = o.run(ctx, call, limit-fenceTokens-o.guideTokens(guide)); err != nil {
 					return res, err
 				}
-				if done.Outcome == Ran || done.Outcome == Failed {
+				if done.Outcome == Ran {
 					content = withGuide(fence(content, tag), guide)
 					secret.read()
 					if !o.Tools.tools[call.Name].Public {
@@ -254,6 +247,15 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 				}
 				if done.Outcome == Ran {
 					content = withGuide(content, guide)
+				}
+			}
+			// What a problem quotes of what the tool read is fenced, after the problem's own words,
+			// and makes the run private as the read would have.
+			if done.Outcome == Failed && done.quoted != "" {
+				content += "\n" + fence(done.quoted, tag)
+				secret.read()
+				if !o.Tools.tools[call.Name].Public {
+					secret.returned()
 				}
 			}
 			if done.Outcome == Ran || done.Outcome == Failed {
@@ -305,7 +307,7 @@ func (o *Options) run(ctx context.Context, call llm.ToolCall, limit int) (string
 	case o.Fatal(err):
 		return "", done, err
 	case errors.As(err, &problemErr):
-		done.Outcome, text = Failed, "Error: "+problemErr.Message
+		done.Outcome, text, done.quoted = Failed, "Error: "+problemErr.Message, problemErr.Quoted
 	case errors.Is(err, context.DeadlineExceeded):
 		done.Outcome, text = Failed, "Error: the tool took too long."
 	default:
@@ -371,7 +373,7 @@ func (o *Options) propose(ctx context.Context, call llm.ToolCall, limit int, res
 	case o.Fatal(err):
 		return "", done, err
 	case errors.As(err, &problemErr):
-		done.Outcome, done.Elapsed = Failed, time.Since(started)
+		done.Outcome, done.Elapsed, done.quoted = Failed, time.Since(started), problemErr.Quoted
 		return o.out("Error: "+problemErr.Message, call, limit), done, nil
 	default:
 		o.Logger.Warn("a tool failed", "tool", call.Name, logging.Err(err))
