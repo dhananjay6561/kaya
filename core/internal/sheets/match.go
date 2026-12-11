@@ -80,7 +80,9 @@ func score(cell, want string) int {
 		return 0
 	case c == w:
 		return exact
-	case bare(c) == bare(w):
+	case bare(c) == bare(w) && (bare(c) == c || bare(w) == w):
+		// The same name with a legal ending on one side only: Acme and Acme Pvt Ltd, never Acme
+		// Inc and Acme Corp.
 		return unlegal
 	case containsWords(c, w):
 		return words
@@ -108,9 +110,10 @@ type Match struct {
 type Found struct {
 	// Best are the rows that matched best; one is the row meant, more are for DJ to choose.
 	Best []Match
-	// Weak is true when the best is only a typo or a part of a longer name, so the row must be
-	// shown to DJ by what it holds before anything is written to it.
+	// Weak is true when the best is only a typo or a part of a longer name. Sure is true when the
+	// one best row holds what was looked for, legal endings aside: only then may it be written.
 	Weak bool
+	Sure bool
 }
 
 // Find looks for the rows whose cell in column in matches value, or, with no column, whose cell
@@ -148,5 +151,6 @@ func (t Table) Find(in *Column, value string) Found {
 		}
 	}
 	out.Weak = top <= words
+	out.Sure = len(out.Best) == 1 && top >= unlegal
 	return out
 }

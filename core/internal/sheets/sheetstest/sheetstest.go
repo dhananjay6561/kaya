@@ -33,14 +33,17 @@ type Book struct {
 	Created  []string
 	FindName string
 	Err      error
+	// Results, when set, gives what a formula written to a cell works out to, row by row from
+	// that cell, as a sheet would show it.
+	Results func(formula string) [][]string
 }
 
 // Str is a cell of text.
-func Str(s string) google.Cell { return google.Cell{Shown: s, Text: &s} }
+func Str(s string) google.Cell { return google.Cell{Shown: s, Text: &s, Entered: true} }
 
 // Num is a cell holding a number in a format.
 func Num(n float64, shown, format, pattern string) google.Cell {
-	return google.Cell{Shown: shown, Number: &n, Format: format, Pattern: pattern}
+	return google.Cell{Shown: shown, Number: &n, Format: format, Pattern: pattern, Entered: true}
 }
 
 // Drop is a cell of the tracker's status dropdown.
@@ -136,17 +139,35 @@ func (f *Book) set(t *Tab, row, col int, entered map[string]any) {
 	switch {
 	case entered["stringValue"] != nil:
 		s := entered["stringValue"].(string)
-		c.Text, c.Shown = &s, s
+		c.Text, c.Shown, c.Entered = &s, s, true
 	case entered["numberValue"] != nil:
 		n := entered["numberValue"].(float64)
-		c.Number, c.Shown = &n, strconv.FormatFloat(n, 'f', -1, 64)
+		c.Number, c.Shown, c.Entered = &n, strconv.FormatFloat(n, 'f', -1, 64), true
 	case entered["boolValue"] != nil:
 		b := entered["boolValue"].(bool)
-		c.Bool, c.Shown = &b, strings.ToUpper(strconv.FormatBool(b))
+		c.Bool, c.Shown, c.Entered = &b, strings.ToUpper(strconv.FormatBool(b)), true
 	case entered["formulaValue"] != nil:
 		c.Formula, c.Shown = entered["formulaValue"].(string), "(formula)"
 	}
 	t.Grid[row][col] = c
+	if c.Formula != "" && f.Results != nil {
+		for r, values := range f.Results(c.Formula) {
+			for k, v := range values {
+				for len(t.Grid) <= row+r {
+					t.Grid = append(t.Grid, nil)
+				}
+				for len(t.Grid[row+r]) <= col+k {
+					t.Grid[row+r] = append(t.Grid[row+r], google.Cell{})
+				}
+				shown := v
+				spilled := google.Cell{Shown: v, Text: &shown, Computed: r > 0 || k > 0}
+				if r == 0 && k == 0 {
+					spilled.Formula = c.Formula
+				}
+				t.Grid[row+r][col+k] = spilled
+			}
+		}
+	}
 }
 
 // Batch implements the tools.SheetBook method.

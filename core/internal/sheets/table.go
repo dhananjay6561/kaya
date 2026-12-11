@@ -7,6 +7,7 @@ package sheets
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -26,6 +27,10 @@ const (
 	Dropdown = "dropdown"
 	Formula  = "formula"
 	Blank    = "empty"
+	// Ranged is a dropdown whose choices are cells elsewhere, and Custom a checkbox with its own
+	// ticked and unticked values: Kaya reads both and writes neither.
+	Ranged = "dropdown from other cells"
+	Custom = "checkbox with its own values"
 )
 
 // Column is one column of a table.
@@ -33,6 +38,8 @@ type Column struct {
 	Index  int
 	Name   string
 	Letter string
+	// Header is the header cell as it shows, before any name was made up for it.
+	Header string
 	Kind   string
 	// Options are a dropdown's choices.
 	Options []string
@@ -42,8 +49,16 @@ type Column struct {
 	Filled     int
 }
 
-// Writable says whether a value may be written to the column: never to a column of formulas.
-func (c Column) Writable() bool { return c.Kind != Formula }
+// Writable says whether a value may be written to the column at all.
+func (c Column) Writable() bool { return c.Kind != Formula && c.Kind != Ranged && c.Kind != Custom }
+
+// Label is the column as a question names it: its name and its letter.
+func (c Column) Label() string {
+	if strings.HasSuffix(c.Name, "("+c.Letter+")") {
+		return c.Name
+	}
+	return c.Name + " (" + c.Letter + ")"
+}
 
 // Row is one row of a table, by its index on the tab from 0.
 type Row struct {
@@ -68,10 +83,12 @@ type Table struct {
 	Header  int
 	Columns []Column
 	Rows    []Row
-	// Next is the index of the first row after the table's last row with anything in it: where a
-	// new row goes. More says the tab has rows past what was read.
-	Next int
-	More bool
+	// Next is the index of the row after the table's last entry: where a new row goes. Totals is
+	// the index of a totals row closing the table, or -1. More says the entries may go on past
+	// what was read.
+	Next   int
+	Totals int
+	More   bool
 }
 
 // ErrNoTable is a tab with no header row a table can be read from.
@@ -84,10 +101,26 @@ func text(c google.Cell) bool {
 	return c.Text != nil && strings.TrimSpace(*c.Text) != "" && c.Formula == ""
 }
 
+// aggregateRe is a formula that sums up a run of cells of one column, as a totals row's do.
+var aggregateRe = regexp.MustCompile(`(?i)^=\s*(SUM|SUBTOTAL|AVERAGE|COUNT|COUNTA|MIN|MAX)\s*\((?:\s*\d+\s*,)?\s*\$?([A-Z]+)\$?\d+\s*:\s*\$?([A-Z]+)\$?\d+\s*\)\s*$`)
+
+// totals says whether row r closes the table: one of its cells sums up the column it is in.
+func totals(r Row, cols []Column) bool {
+	for _, c := range cols {
+		m := aggregateRe.FindStringSubmatch(r.Cell(c.Index).Formula)
+		if m != nil && strings.EqualFold(m[2], c.Letter) && strings.EqualFold(m[3], c.Letter) {
+			return true
+		}
+	}
+	return false
+}
+
 // Detect reads grid, the top left of a tab, as a table: the header is the first of the top rows
-// with two or more cells of text, and the table's columns run to its last named one.
+// with two or more cells of text, and the table's columns run to its last named one. A row is an
+// entry when someone typed a value in it: formulas copied down and unticked checkboxes do not
+// make one. A row that sums up a column ends the table. more says the tab has rows below grid.
 func Detect(tab google.Tab, grid [][]google.Cell, more bool) (Table, error) {
-	t := Table{Tab: tab, Header: -1, More: more}
+	t := Table{Tab: tab, Header: -1, Totals: -1}
 	for i := 0; i < len(grid) && i < headerScan; i++ {
 		named := 0
 		for _, c := range grid[i] {
@@ -112,31 +145,34 @@ func Detect(tab google.Tab, grid [][]google.Cell, more bool) (Table, error) {
 	}
 	seen := map[string]int{}
 	for i := 0; i <= last; i++ {
-		name := strings.Join(strings.Fields(header[i].Shown), " ")
+		shown := strings.Join(strings.Fields(header[i].Shown), " ")
+		name := shown
 		if name == "" {
 			name = "Column " + google.ColumnName(i)
 		}
-		if n := seen[strings.ToLower(name)]; n > 0 {
+		if seen[fold(name)] > 0 {
 			name = fmt.Sprintf("%s (%s)", name, google.ColumnName(i))
 		}
-		seen[strings.ToLower(name)]++
-		t.Columns = append(t.Columns, Column{Index: i, Name: name, Letter: google.ColumnName(i)})
+		seen[fold(name)]++
+		t.Columns = append(t.Columns, Column{Index: i, Name: name, Letter: google.ColumnName(i), Header: shown})
 	}
 	t.Next = t.Header + 1
 	for i := t.Header + 1; i < len(grid); i++ {
 		r := Row{Index: i, Cells: grid[i]}
-		filled := false
+		if totals(r, t.Columns) {
+			t.Totals = i
+			break
+		}
 		for _, col := range t.Columns {
-			if !r.Cell(col.Index).Empty() {
-				filled = true
+			if r.Cell(col.Index).Typed() {
+				t.Rows = append(t.Rows, r)
+				t.Next = i + 1
 				break
 			}
 		}
-		if filled {
-			t.Rows = append(t.Rows, r)
-			t.Next = i + 1
-		}
 	}
+	// The entries go on past what was read only when the tab does and they reach its last rows.
+	t.More = more && t.Totals < 0 && t.Next >= len(grid)-5
 	for i := range t.Columns {
 		t.Columns[i] = profile(t.Columns[i], t.Rows, grid, t.Header)
 	}
@@ -145,24 +181,30 @@ func Detect(tab google.Tab, grid [][]google.Cell, more bool) (Table, error) {
 
 // profile works out what a column holds from its cells: a dropdown or checkbox by the cells'
 // validation (the empty ones below the table too, where a new row will go), formulas when most
-// filled cells are, then the number format most of its numbers have, else text.
+// filled cells are formulas or show values no one typed, then the number format most of its
+// numbers have, else text.
 func profile(c Column, rows []Row, grid [][]google.Cell, header int) Column {
 	options := map[string][]string{}
 	formats := map[string]int{}
 	patterns := map[string]string{}
 	formulas, numbers, checkboxes := 0, 0, 0
-	look := func(cell google.Cell) {
+	ranged, custom := false, false
+	for i := header + 1; i < len(grid); i++ {
+		if c.Index >= len(grid[i]) {
+			continue
+		}
+		cell := grid[i][c.Index]
 		if len(cell.Options) > 0 {
 			options[strings.Join(cell.Options, "\x00")] = cell.Options
 		}
+		ranged = ranged || cell.Ranged
+		custom = custom || cell.Custom
 		if cell.Checkbox {
 			checkboxes++
 		}
 	}
-	for i := header + 1; i < len(grid); i++ {
-		if c.Index < len(grid[i]) {
-			look(grid[i][c.Index])
-		}
+	if c.Index < len(grid[header]) && grid[header][c.Index].Formula != "" {
+		formulas++
 	}
 	for _, r := range rows {
 		cell := r.Cell(c.Index)
@@ -170,7 +212,7 @@ func profile(c Column, rows []Row, grid [][]google.Cell, header int) Column {
 			continue
 		}
 		c.Filled++
-		if cell.Formula != "" {
+		if cell.Formula != "" || cell.Computed {
 			formulas++
 		}
 		if cell.Number != nil {
@@ -182,8 +224,12 @@ func profile(c Column, rows []Row, grid [][]google.Cell, header int) Column {
 		}
 	}
 	switch {
-	case c.Filled > 0 && formulas*2 > c.Filled:
+	case c.Filled > 0 && formulas*2 > c.Filled, c.Filled == 0 && formulas > 0:
 		c.Kind = Formula
+	case ranged:
+		c.Kind = Ranged
+	case custom:
+		c.Kind = Custom
 	case len(options) > 0:
 		c.Kind = Dropdown
 		best := 0
@@ -214,23 +260,28 @@ func profile(c Column, rows []Row, grid [][]google.Cell, header int) Column {
 	return c
 }
 
-// Column finds a column by its name, letter case and spacing aside; false when there is none or
-// more than one could be meant.
+// Column finds a column by its name, letter case, spacing and marks aside, or by whole words of
+// its name. It is false when there is none, or when more than one could be meant: two headers
+// that read alike are never told apart by guessing.
 func (t Table) Column(name string) (Column, bool) {
 	want := fold(name)
+	if want == "" {
+		return Column{}, false
+	}
+	var whole, part []Column
 	for _, c := range t.Columns {
-		if fold(c.Name) == want {
-			return c, true
+		switch {
+		case fold(c.Name) == want, c.Header != "" && fold(c.Header) == want:
+			whole = append(whole, c)
+		case containsWords(fold(c.Name), want):
+			part = append(part, c)
 		}
 	}
-	var found []Column
-	for _, c := range t.Columns {
-		if strings.Contains(fold(c.Name), want) && want != "" {
-			found = append(found, c)
-		}
+	if len(whole) == 1 {
+		return whole[0], true
 	}
-	if len(found) == 1 {
-		return found[0], true
+	if len(whole) == 0 && len(part) == 1 {
+		return part[0], true
 	}
 	return Column{}, false
 }
@@ -240,6 +291,15 @@ func (t Table) Names() []string {
 	out := make([]string, len(t.Columns))
 	for i, c := range t.Columns {
 		out[i] = c.Name
+	}
+	return out
+}
+
+// Headers are the header cells as they show, in order, to tell later whether the columns moved.
+func (t Table) Headers() []string {
+	out := make([]string, len(t.Columns))
+	for i, c := range t.Columns {
+		out[i] = c.Header
 	}
 	return out
 }
