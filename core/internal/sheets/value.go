@@ -87,15 +87,19 @@ func Prepare(c Column, raw string) (Typed, error) {
 	case Date, DateTime, Time:
 		return moment(c, raw)
 	case Number, Currency, Percent:
-		n, _, err := number(raw)
+		n, percent, err := number(raw)
 		if err != nil {
 			return Typed{}, err
+		}
+		if percent && c.Kind != Percent {
+			return Typed{}, problemf("%s is not a percent column; give the number without %%", c.Name)
 		}
 		if c.Kind == Percent {
 			// A percent column takes percentage points, with or without the sign: 12.5 is 12.5%.
 			n /= 100
 		}
-		return Typed{Value: google.Number(n), Shown: raw}, nil
+		// The column's own format goes with the value, so a new row reads like the rest.
+		return Typed{Value: google.Number(n), FormatType: c.FormatType, FormatPattern: c.Pattern, Shown: raw}, nil
 	}
 	return Typed{Value: google.String(raw), Shown: raw}, nil
 }

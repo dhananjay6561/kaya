@@ -8,10 +8,10 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/google"
 )
 
-func str(s string) google.Cell { return google.Cell{Shown: s, Text: &s} }
+func str(s string) google.Cell { return google.Cell{Shown: s, Text: &s, Entered: true} }
 
 func num(n float64, shown, format, pattern string) google.Cell {
-	return google.Cell{Shown: shown, Number: &n, Format: format, Pattern: pattern}
+	return google.Cell{Shown: shown, Number: &n, Format: format, Pattern: pattern, Entered: true}
 }
 
 func drop(s string, options ...string) google.Cell {
@@ -162,5 +162,107 @@ func TestSerialMatchesTheSheetsCalendar(t *testing.T) {
 	got, _ := Prepare(c, "2025-12-08")
 	if got.Value.Number != 45999 {
 		t.Fatalf("8 Dec 2025 is 45999 in a sheet, got %v", got.Value.Number)
+	}
+}
+
+func TestColumnsThatReadAlikeAreNeverGuessed(t *testing.T) {
+	grid := [][]google.Cell{
+		{str("Amount (₹)"), str("Amount ($)"), str("Last updated"), str("Date"), str("Date")},
+		{num(1, "1", "", ""), num(2, "2", "", ""), str("x"), str("y"), str("z")},
+	}
+	tb, err := Detect(google.Tab{}, grid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tb.Column("Amount"); ok {
+		t.Error("two Amount columns, one was picked")
+	}
+	if _, ok := tb.Column("Amount ($)"); ok {
+		t.Error("Amount ($) and Amount (₹) read alike; one was picked")
+	}
+	if c, ok := tb.Column("updated"); !ok || c.Letter != "C" {
+		t.Errorf("a whole word of a name: %+v %v", c, ok)
+	}
+	if _, ok := tb.Column("Date"); ok {
+		t.Error("two Date columns, one was picked")
+	}
+	if c, ok := tb.Column("Date (E)"); !ok || c.Letter != "E" || c.Label() != "Date (E)" {
+		t.Errorf("the second Date by its made-up name: %+v %v", c, ok)
+	}
+	if _, ok := tb.Column("dat"); ok {
+		t.Error("part of a word matched a column")
+	}
+}
+
+func TestRowsAreEntriesOnlyWhenSomeoneTypedThem(t *testing.T) {
+	no := false
+	yes := true
+	unticked := google.Cell{Shown: "FALSE", Bool: &no, Checkbox: true, Entered: true}
+	ticked := google.Cell{Shown: "TRUE", Bool: &yes, Checkbox: true, Entered: true}
+	copied := google.Cell{Shown: "", Formula: `=IF(A2="","",TODAY()-B2)`}
+	spilled := google.Cell{Shown: "3", Number: new(float64), Computed: true}
+	grid := [][]google.Cell{{str("Task"), str("Done"), str("Age")}, {str("Pay rent"), ticked, spilled}, {str("Gym"), unticked, spilled}}
+	for range 30 {
+		grid = append(grid, []google.Cell{{}, unticked, copied})
+	}
+	tb, err := Detect(google.Tab{}, grid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tb.Rows) != 2 || tb.Next != 3 {
+		t.Fatalf("rows %d, next %d; empty rows with a checkbox or a formula are no entries", len(tb.Rows), tb.Next)
+	}
+	if c, _ := tb.Column("Age"); c.Kind != Formula || c.Writable() {
+		t.Errorf("a column spilled from an array formula must not be written: %+v", c)
+	}
+	if counts := tb.Counts(tb.Columns[1]); len(counts) != 2 || counts[0].Rows != 1 {
+		t.Errorf("counts %+v", counts)
+	}
+}
+
+func TestATotalsRowClosesTheTable(t *testing.T) {
+	grid := [][]google.Cell{
+		{str("Item"), str("Amount")},
+		{str("Rent"), num(200, "200", "", "")},
+		{str("Food"), num(100, "100", "", "")},
+		{str("Total"), formula("=SUM(B2:B3)", "300", 300)},
+		{str("note below"), num(5, "5", "", "")},
+	}
+	tb, err := Detect(google.Tab{}, grid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tb.Rows) != 2 || tb.Totals != 3 || tb.Next != 3 {
+		t.Fatalf("rows %d totals %d next %d", len(tb.Rows), tb.Totals, tb.Next)
+	}
+	if card := tb.Card("Budget"); !strings.Contains(card, "Amount over 2 rows: total 300") || !strings.Contains(card, "then a totals row (row 4)") {
+		t.Errorf("card:\n%s", card)
+	}
+}
+
+func TestOnlyASureMatchMayBeWritten(t *testing.T) {
+	grid := [][]google.Cell{{str("Name"), str("City")}, {str("Rakesh Kumar"), str("Delhi")}, {str("Acme Corp"), str("Pune")}, {str("Acme Pvt Ltd"), str("Goa")}}
+	tb, _ := Detect(google.Tab{}, grid, false)
+	name, _ := tb.Column("Name")
+	for value, sure := range map[string]bool{"Ramesh Kumar": false, "Acme Inc": false, "acme pvt. ltd.": true, "Rakesh Kumar": true, "Acme": false} {
+		if got := tb.Find(&name, value); got.Sure != sure {
+			t.Errorf("%q: sure %v, want %v (%+v)", value, got.Sure, sure, got.Best)
+		}
+	}
+	if got := tb.Find(&name, "Acme Inc"); len(got.Best) != 0 {
+		t.Errorf("Acme Inc matched another company: %+v", got.Best)
+	}
+}
+
+func TestNumbersKeepTheirColumnsFormat(t *testing.T) {
+	tb := table(t)
+	ctc, _ := tb.Column("CTC")
+	got, err := Prepare(ctc, "1800000")
+	if err != nil || got.FormatType != "CURRENCY" {
+		t.Fatalf("a new amount carries its column's format: %+v %v", got, err)
+	}
+	var p *Problem
+	if _, err := Prepare(ctc, "50%"); !errors.As(err, &p) {
+		t.Fatalf("a percent in an amount column was taken: %v", err)
 	}
 }

@@ -28,6 +28,10 @@ func what(c Column) string {
 		return "number, give digits"
 	case Formula:
 		return "worked out by a formula, cannot be written"
+	case Ranged:
+		return "dropdown whose choices are cells elsewhere, can be read but not written"
+	case Custom:
+		return "checkbox with its own ticked and unticked values, can be read but not written"
 	case Blank:
 		return "empty so far"
 	}
@@ -55,8 +59,11 @@ func (t Table) Card(book string) string {
 	if len(t.Rows) > 0 {
 		fmt.Fprintf(&b, " (rows %d to %d)", t.Rows[0].Number(), t.Rows[len(t.Rows)-1].Number())
 	}
+	if t.Totals >= 0 {
+		fmt.Fprintf(&b, ", then a totals row (row %d), left out of the counts and totals here", t.Totals+1)
+	}
 	if t.More {
-		b.WriteString(", and more below what was read")
+		b.WriteString(", and more below what was read, so counts and totals cover only the rows read")
 	}
 	b.WriteString(".\nColumns:\n")
 	for _, c := range t.Columns {
@@ -91,6 +98,9 @@ func (t Table) Card(book string) string {
 		parts := make([]string, 0, len(counts))
 		for _, n := range counts[:min(len(counts), 12)] {
 			parts = append(parts, fmt.Sprintf("%s %d", n.Value, n.Rows))
+		}
+		if len(counts) > 12 {
+			parts = append(parts, fmt.Sprintf("and %d more values", len(counts)-12))
 		}
 		fmt.Fprintf(&b, "Rows by %s: %s\n", c.Name, strings.Join(parts, ", "))
 	}
