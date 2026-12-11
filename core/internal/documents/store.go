@@ -95,11 +95,21 @@ func clipName(name string) string {
 	return name
 }
 
-// unembedded are documents with text and no pieces yet, oldest first.
+// unembedded are documents with text and no pieces yet, oldest first, never one of a message
+// that was deleted.
 func (st *Store) unembedded(ctx context.Context, limit int) ([]int64, error) {
 	return collect(ctx, st.DB, `SELECT d.id FROM documents d
 		WHERE d.state = 'done' AND btrim(d.text) <> '' AND NOT EXISTS (SELECT 1 FROM document_chunks c WHERE c.document_id = d.id)
+		  AND (d.source = 'mail' OR EXISTS (SELECT 1 FROM messages m WHERE m.id = d.message_id AND m.deleted_at IS NULL))
 		ORDER BY d.id LIMIT $1`, []any{limit}, pgx.RowTo[int64])
+}
+
+// forgetDeleted deletes the documents of chat messages that were deleted or are gone, and their
+// pieces with them, as the search index lets go of the chunks of deleted messages.
+func (st *Store) forgetDeleted(ctx context.Context) error {
+	_, err := st.DB.Exec(ctx, `DELETE FROM documents d WHERE d.source = 'chat'
+		AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = d.message_id AND m.deleted_at IS NULL)`)
+	return err
 }
 
 // Embed cuts one document into pieces and stores each with its vector. The pieces are masked
