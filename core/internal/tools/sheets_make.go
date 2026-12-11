@@ -28,7 +28,7 @@ func gridRange(tab int64, rowFrom, rowTo, colFrom, colTo int) map[string]any {
 // styleRequests make a table at rows header..end (end not in it) of cols columns look like one:
 // a bold, coloured, frozen header, alternate bands when there are none yet, a filter, and
 // columns sized to what they hold.
-func styleRequests(tab int64, header, end, cols int, banded bool) []any {
+func styleRequests(tab int64, header, end, cols int, banded, filtered bool) []any {
 	end = max(end, header+2)
 	out := []any{
 		map[string]any{"repeatCell": map[string]any{
@@ -37,14 +37,18 @@ func styleRequests(tab int64, header, end, cols int, banded bool) []any {
 				"backgroundColor": headerColour, "textFormat": map[string]any{"bold": true, "foregroundColor": white},
 				"verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP",
 			}},
-			"fields": "userEnteredFormat(backgroundColor,textFormat,verticalAlignment,wrapStrategy)",
+			"fields": "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.foregroundColor," +
+				"userEnteredFormat.verticalAlignment,userEnteredFormat.wrapStrategy",
 		}},
 		map[string]any{"updateSheetProperties": map[string]any{
 			"properties": map[string]any{"sheetId": tab, "gridProperties": map[string]any{"frozenRowCount": header + 1}},
 			"fields":     "gridProperties.frozenRowCount",
 		}},
-		map[string]any{"setBasicFilter": map[string]any{"filter": map[string]any{"range": gridRange(tab, header, end, 0, cols)}}},
 		map[string]any{"autoResizeDimensions": map[string]any{"dimensions": map[string]any{"sheetId": tab, "dimension": "COLUMNS", "startIndex": 0, "endIndex": cols}}},
+	}
+	if !filtered {
+		// A filter set already keeps what DJ chose in it; one is added only where there is none.
+		out = append(out, map[string]any{"setBasicFilter": map[string]any{"filter": map[string]any{"range": gridRange(tab, header, end, 0, cols)}}})
 	}
 	if !banded {
 		out = append(out, map[string]any{"addBanding": map[string]any{"bandedRange": map[string]any{
@@ -113,7 +117,7 @@ func SheetCreate(accounts GoogleLister, ownJID func(ctx context.Context) (string
 					"kind": {"type": "string", "enum": ["text", "number", "amount", "percent", "date", "datetime", "time", "checkbox", "dropdown"]},
 					"options": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 60}}},
 					"required": ["name", "kind"], "additionalProperties": false}},
-				"rows": {"type": "array", "maxItems": 200, "items": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 1000}}},
+				"rows": {"type": "array", "maxItems": 20, "items": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 300}}},
 				"account": {"type": "string"}
 			},
 			"required": ["title", "columns"],
@@ -153,6 +157,9 @@ func SheetCreate(accounts GoogleLister, ownJID func(ctx context.Context) (string
 				nc := newColumn{Name: name, Kind: c.Kind}
 				if c.Kind == "dropdown" {
 					for _, o := range c.Options {
+						if strings.HasPrefix(strings.TrimSpace(o), "=") {
+							return actions.Proposal{}, agent.Problemf("a dropdown option cannot start with =")
+						}
 						if o = text.Clip(unformatted(plain(o)), 60); o != "" {
 							nc.Options = append(nc.Options, o)
 						}
@@ -206,16 +213,14 @@ func SheetCreate(accounts GoogleLister, ownJID func(ctx context.Context) (string
 			}
 			if len(p.Rows) > 0 {
 				fmt.Fprintf(&b, "\nand %d rows to start with", len(p.Rows))
-				for _, row := range p.Rows[:min(len(p.Rows), 3)] {
+				for _, row := range p.Rows {
 					parts := make([]string, len(row))
 					for i, c := range row {
 						parts[i] = asked(c.New)
 					}
 					b.WriteString("\n  " + strings.Join(parts, " | "))
 				}
-				if len(p.Rows) > 3 {
-					fmt.Fprintf(&b, "\n  … and %d more", len(p.Rows)-3)
-				}
+
 			}
 			return sheetProposal(ctx, ownJID, SheetCreateKind, b.String(), p)
 		},
@@ -279,7 +284,7 @@ func SheetCreateExecutor(book SheetBook, send Teller) actions.Executor {
 				}
 			}
 		}
-		requests = append(requests, styleRequests(first.ID, 0, end, cols, first.Banded)...)
+		requests = append(requests, styleRequests(first.ID, 0, end, cols, first.Banded, first.Filter)...)
 		if _, err := book.Batch(ctx, p.Email, file.ID, requests); err != nil {
 			return sheetDone(err, p.Email, "laid out")
 		}
@@ -312,9 +317,8 @@ func sheetLinked(ctx context.Context, send Teller, key, id string) string {
 
 type sheetStylePayload struct {
 	sheetPlace
-	Header int `json:"header"`
-	End    int `json:"end"`
-	Width  int `json:"width"`
+	End   int `json:"end"`
+	Width int `json:"width"`
 }
 
 // SheetStyle makes a tab's table look like one, after DJ's yes.
@@ -342,7 +346,7 @@ func SheetStyle(book SheetBook, accounts GoogleLister, ownJID func(ctx context.C
 			if err != nil {
 				return actions.Proposal{}, err
 			}
-			p := sheetStylePayload{sheetPlace: placeOf(o), Header: o.table.Header, End: o.table.Next, Width: len(o.table.Columns)}
+			p := sheetStylePayload{sheetPlace: placeOf(o), End: o.table.Next, Width: len(o.table.Columns)}
 			summary := fmt.Sprintf("Style the table in your Google Sheet \"%s\", tab \"%s\" (rows %d to %d, columns %s to %s): bold coloured "+
 				"header kept in view, alternate row bands, a filter, columns sized to fit. No value changes.",
 				asked(o.file.Name), asked(o.table.Tab.Title), o.table.Header+1, max(o.table.Next, o.table.Header+1), o.table.Columns[0].Letter, o.table.Columns[len(o.table.Columns)-1].Letter)
@@ -351,28 +355,22 @@ func SheetStyle(book SheetBook, accounts GoogleLister, ownJID func(ctx context.C
 	}
 }
 
-// SheetStyleExecutor styles the table of a confirmed action.
+// SheetStyleExecutor styles the table of a confirmed action, only while its columns are as DJ was
+// shown them.
 func SheetStyleExecutor(book SheetBook) actions.Executor {
 	return func(ctx context.Context, a actions.Action) (string, error) {
 		var p sheetStylePayload
 		if err := json.Unmarshal(a.Payload, &p); err != nil {
 			return "", err
 		}
-		b, err := book.Book(ctx, p.Email, p.ID)
+		current, err := settle(ctx, book, &p.sheetPlace)
+		if errors.Is(err, errMoved) {
+			return movedAnswer(p.sheetPlace), nil
+		}
 		if err != nil {
 			return sheetDone(err, p.Email, "styled")
 		}
-		banded := false
-		found := false
-		for _, t := range b.Tabs {
-			if t.ID == p.TabID {
-				banded, found = t.Banded, true
-			}
-		}
-		if !found {
-			return "The tab \"" + p.Tab + "\" is not in \"" + p.Book + "\" any more, so I changed nothing.", nil
-		}
-		if _, err := book.Batch(ctx, p.Email, p.ID, styleRequests(p.TabID, p.Header, p.End, p.Width, banded)); err != nil {
+		if _, err := book.Batch(ctx, p.Email, p.ID, styleRequests(p.TabID, p.Header, p.End, p.Width, current.Banded, current.Filter)); err != nil {
 			return sheetDone(err, p.Email, "styled")
 		}
 		return fmt.Sprintf("Styled the table in \"%s\", tab \"%s\".", p.Book, p.Tab), nil
@@ -396,8 +394,13 @@ func chartRequest(title, kind string, src int64, from, to, domain int, series []
 		spec["pieChart"] = map[string]any{"legendPosition": "RIGHT_LEGEND", "domain": source(domain), "series": source(series[0])}
 	} else {
 		var ss []any
+		axis := "LEFT_AXIS"
+		if kind == "BAR" {
+			// A bar chart's values run along the bottom.
+			axis = "BOTTOM_AXIS"
+		}
 		for _, s := range series {
-			ss = append(ss, map[string]any{"series": source(s), "targetAxis": "LEFT_AXIS"})
+			ss = append(ss, map[string]any{"series": source(s), "targetAxis": axis})
 		}
 		spec["basicChart"] = map[string]any{
 			"chartType": kind, "legendPosition": "BOTTOM_LEGEND", "headerCount": 1,
@@ -430,7 +433,6 @@ type sheetChartPayload struct {
 	sheetPlace
 	Title  string `json:"title"`
 	Kind   string `json:"kind"`
-	Header int    `json:"header"`
 	End    int    `json:"end"`
 	Domain int    `json:"domain"`
 	Series []int  `json:"series"`
@@ -494,7 +496,10 @@ func SheetChart(book SheetBook, accounts GoogleLister, ownJID func(ctx context.C
 				return actions.Proposal{}, agent.Problemf("the table has no rows to chart")
 			}
 			title := text.Clip(unformatted(plain(args.Title)), 100)
-			p := sheetChartPayload{sheetPlace: placeOf(o), Title: title, Kind: kind, Header: o.table.Header, End: o.table.Next, Domain: x.Index, Series: series}
+			if hasChart(o.book, title) {
+				return actions.Proposal{}, agent.Problemf("the spreadsheet has a chart called %q already; give this one another title", title)
+			}
+			p := sheetChartPayload{sheetPlace: placeOf(o), Title: title, Kind: kind, End: o.table.Next, Domain: x.Index, Series: series}
 			summary := fmt.Sprintf("Add a %s chart \"%s\" to your Google Sheet \"%s\", on a tab of its own: %s by %s, rows %d to %d of tab \"%s\".",
 				args.Kind, title, asked(o.file.Name), strings.Join(names, ", "), x.Name, o.table.Header+2, o.table.Next, asked(o.table.Tab.Title))
 			return sheetProposal(ctx, ownJID, SheetChartKind, summary, p)
@@ -508,6 +513,11 @@ func SheetChartExecutor(book SheetBook) actions.Executor {
 		var p sheetChartPayload
 		if err := json.Unmarshal(a.Payload, &p); err != nil {
 			return "", err
+		}
+		if _, err := settle(ctx, book, &p.sheetPlace); errors.Is(err, errMoved) {
+			return movedAnswer(p.sheetPlace), nil
+		} else if err != nil {
+			return sheetDone(err, p.Email, "added")
 		}
 		b, err := book.Book(ctx, p.Email, p.ID)
 		if err != nil {
@@ -525,31 +535,36 @@ func SheetChartExecutor(book SheetBook) actions.Executor {
 
 type sheetSummaryPayload struct {
 	sheetPlace
-	Title  string `json:"title"`
-	By     int    `json:"by"`
-	ByName string `json:"by_name"`
-	Sum    int    `json:"sum"`
-	Label  string `json:"label"`
-	First  int    `json:"first"`
-	Chart  string `json:"chart,omitempty"`
+	Title   string `json:"title"`
+	Formula string `json:"formula"`
+	ByName  string `json:"by_name"`
+	Label   string `json:"label"`
+	Chart   string `json:"chart,omitempty"`
 }
 
-// summaryTitle is the tab a summary goes on.
-func summaryTitle(by string) string { return text.Clip("Summary by "+by, 90) }
+// summaryTitle is the tab a summary goes on: of which tab, by which column.
+func summaryTitle(tab, by string) string { return text.Clip("Summary of "+tab+" by "+by, 90) }
 
-// summaryFormulas are the two formulas of a summary: the values of column by below the header,
-// each once and sorted, and next to each how many rows hold it or the total of column sum in
-// them. They read whole columns, so rows added later are counted too.
-func summaryFormulas(tab string, first, by, sum int) (string, string) {
-	quoted := "'" + strings.ReplaceAll(tab, "'", "''") + "'!"
-	col := func(c int) string {
-		return quoted + google.ColumnName(c) + fmt.Sprint(first+1) + ":" + google.ColumnName(c)
+// queryLabel is a column name as a QUERY label can hold it.
+func queryLabel(s string) string { return strings.NewReplacer("'", "", "\"", "", "\n", " ").Replace(s) }
+
+// summaryFormula is the one formula of a summary: a QUERY over the table, from its header row to
+// the row above any totals row (or to the end of its columns), grouping the rows by column by and
+// giving how many hold each value, or the total of column sum in them, most first. QUERY groups
+// values exactly as written, and reads whole columns, so rows added later are counted too.
+func summaryFormula(tab string, header, totals, lastCol, by, sum int, label string) string {
+	end := google.ColumnName(lastCol)
+	if totals >= 0 {
+		end += fmt.Sprint(totals)
 	}
-	keys := fmt.Sprintf("=SORT(UNIQUE(FILTER(%s, %s<>\"\")))", col(by), col(by))
-	if sum < 0 {
-		return keys, fmt.Sprintf("=ARRAYFORMULA(IF(A2:A=\"\",, COUNTIF(%s, A2:A)))", col(by))
+	source := "'" + strings.ReplaceAll(tab, "'", "''") + "'!A" + fmt.Sprint(header+1) + ":" + end
+	key := google.ColumnName(by)
+	measure := "count(" + key + ")"
+	if sum >= 0 {
+		measure = "sum(" + google.ColumnName(sum) + ")"
 	}
-	return keys, fmt.Sprintf("=ARRAYFORMULA(IF(A2:A=\"\",, SUMIF(%s, A2:A, %s)))", col(by), col(sum))
+	return fmt.Sprintf(`=QUERY(%s, "select %s, %s where %s is not null group by %s order by %s desc label %s '%s'", 1)`,
+		source, key, measure, key, key, measure, measure, queryLabel(label))
 }
 
 // SheetSummary adds a live summary of a table, counts or totals per value, on a tab of its own,
@@ -559,9 +574,9 @@ func SheetSummary(book SheetBook, accounts GoogleLister, ownJID func(ctx context
 		Name:    SheetSummaryKind,
 		Outward: true,
 		Description: "Add a summary of a table to the owner's Google Sheet, on a tab of its own: each value of column by " +
-			"once, with how many rows hold it, or with the total of the number column sum in those rows. It is made of " +
-			"formulas, so it stays right as the table changes. chart adds a chart of it (pie, column or bar). Done only " +
-			"after their yes. Use it for questions like how many per status, or spend per category, as a chart or table.",
+			"once, with how many rows hold it, or with the total of the number column sum in those rows. It is a formula, " +
+			"so it stays right as the table changes. chart adds a chart of it (pie, column or bar). Done only after their " +
+			"yes. Use it for questions like how many per status, or spend per category, as a chart or a table.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -586,24 +601,34 @@ func SheetSummary(book SheetBook, accounts GoogleLister, ownJID func(ctx context
 			}
 			by, ok := o.table.Column(args.By)
 			if !ok {
-				return actions.Proposal{}, agent.Problemf("%q is not a column of it; its columns are %s", args.By, strings.Join(o.table.Names(), ", "))
+				return actions.Proposal{}, agent.Problemf("%q is not one column of it; its columns are %s", args.By, strings.Join(o.table.Names(), ", "))
 			}
-			p := sheetSummaryPayload{sheetPlace: placeOf(o), By: by.Index, ByName: by.Name, Sum: -1, Label: "Rows", First: o.table.Header + 1, Chart: chartKinds[args.Chart]}
+			sumCol, label := -1, "Rows"
 			what := "how many rows hold each " + by.Name
 			if strings.TrimSpace(args.Sum) != "" {
 				sum, ok := o.table.Column(args.Sum)
 				if !ok {
-					return actions.Proposal{}, agent.Problemf("%q is not a column of it; its columns are %s", args.Sum, strings.Join(o.table.Names(), ", "))
+					return actions.Proposal{}, agent.Problemf("%q is not one column of it; its columns are %s", args.Sum, strings.Join(o.table.Names(), ", "))
 				}
 				if sum.Kind != sheets.Number && sum.Kind != sheets.Currency && sum.Kind != sheets.Percent && sum.Kind != sheets.Formula {
 					return actions.Proposal{}, agent.Problemf("%s does not hold numbers, so it cannot be totalled", sum.Name)
 				}
-				p.Sum, p.Label = sum.Index, "Total "+sum.Name
+				sumCol, label = sum.Index, "Total "+sum.Name
 				what = "the total of " + sum.Name + " for each " + by.Name
 			}
-			p.Title = summaryTitle(by.Name)
-			summary := fmt.Sprintf("Add a summary to your Google Sheet \"%s\", on a tab \"%s\": %s in tab \"%s\", kept up to date by formulas",
-				asked(o.file.Name), p.Title, what, asked(o.table.Tab.Title))
+			title := summaryTitle(o.table.Tab.Title, by.Name)
+			for _, t := range o.book.Tabs {
+				if strings.EqualFold(t.Title, title) {
+					return actions.Proposal{}, agent.Problemf("the spreadsheet has a tab %q already; ask them whether they want it replaced or kept", title)
+				}
+			}
+			last := o.table.Columns[len(o.table.Columns)-1].Index
+			p := sheetSummaryPayload{
+				sheetPlace: placeOf(o), Title: title, ByName: by.Name, Label: label, Chart: chartKinds[args.Chart],
+				Formula: summaryFormula(o.table.Tab.Title, o.table.Header, o.table.Totals, last, by.Index, sumCol, label),
+			}
+			summary := fmt.Sprintf("Add a summary to your Google Sheet \"%s\", on a new tab \"%s\": %s in tab \"%s\", kept up to date by a formula",
+				asked(o.file.Name), title, what, asked(o.table.Tab.Title))
 			if p.Chart != "" {
 				summary += ", with a " + args.Chart + " chart of it"
 			}
@@ -612,34 +637,38 @@ func SheetSummary(book SheetBook, accounts GoogleLister, ownJID func(ctx context
 	}
 }
 
-// SheetSummaryExecutor writes the summary of a confirmed action on its own tab, made anew if it
-// is there already, reads back what it worked out and charts it once if asked.
+// SheetSummaryExecutor writes the summary of a confirmed action on its own new tab, reads back
+// what it worked out and charts it once if asked. A tab of that name is used again only when it
+// holds this very summary, from a yes run before.
 func SheetSummaryExecutor(book SheetBook) actions.Executor {
 	return func(ctx context.Context, a actions.Action) (string, error) {
 		var p sheetSummaryPayload
 		if err := json.Unmarshal(a.Payload, &p); err != nil {
 			return "", err
 		}
+		if _, err := settle(ctx, book, &p.sheetPlace); errors.Is(err, errMoved) {
+			return movedAnswer(p.sheetPlace), nil
+		} else if err != nil {
+			return sheetDone(err, p.Email, "added")
+		}
 		b, err := book.Book(ctx, p.Email, p.ID)
 		if err != nil {
 			return sheetDone(err, p.Email, "added")
 		}
-		var source, target *google.Tab
-		for i := range b.Tabs {
-			switch {
-			case b.Tabs[i].ID == p.TabID:
-				source = &b.Tabs[i]
-			case strings.EqualFold(b.Tabs[i].Title, p.Title):
-				target = &b.Tabs[i]
+		var tabID int64 = -1
+		for _, t := range b.Tabs {
+			if strings.EqualFold(t.Title, p.Title) {
+				top, err := book.Cells(ctx, p.Email, p.ID, t.Title, 1, 1)
+				if err != nil {
+					return sheetDone(err, p.Email, "added")
+				}
+				if cellAt(top, 0, 0).Formula != p.Formula {
+					return "\"" + p.Book + "\" has a tab \"" + p.Title + "\" of its own now, so I left it and added nothing. Ask me again.", nil
+				}
+				tabID = t.ID
 			}
 		}
-		if source == nil {
-			return "The tab \"" + p.Tab + "\" is not in \"" + p.Book + "\" any more, so I added nothing.", nil
-		}
-		var tabID int64
-		if target != nil {
-			tabID = target.ID
-		} else {
+		if tabID < 0 {
 			replies, err := book.Batch(ctx, p.Email, p.ID, []any{map[string]any{"addSheet": map[string]any{"properties": map[string]any{"title": p.Title}}}})
 			if err != nil {
 				return sheetDone(err, p.Email, "added")
@@ -655,39 +684,35 @@ func SheetSummaryExecutor(book SheetBook) actions.Executor {
 				return sheetDone(errors.New("google did not say which tab it added"), p.Email, "added")
 			}
 			tabID = reply.AddSheet.Properties.ID
-		}
-		keys, values := summaryFormulas(source.Title, p.First, p.By, p.Sum)
-		requests := []any{
-			map[string]any{"updateCells": map[string]any{"range": gridRange(tabID, 0, 1000, 0, 2), "fields": "userEnteredValue"}},
-			google.UpdateRequest(google.CellWrite{Tab: tabID, Row: 0, Col: 0, Value: google.String(p.ByName)}),
-			google.UpdateRequest(google.CellWrite{Tab: tabID, Row: 0, Col: 1, Value: google.String(p.Label)}),
-			google.UpdateRequest(google.CellWrite{Tab: tabID, Row: 1, Col: 0, Value: google.Formula(keys)}),
-			google.UpdateRequest(google.CellWrite{Tab: tabID, Row: 1, Col: 1, Value: google.Formula(values)}),
-		}
-		requests = append(requests, styleRequests(tabID, 0, 2, 2, target != nil && target.Banded)[:2]...)
-		if _, err := book.Batch(ctx, p.Email, p.ID, requests); err != nil {
-			return sheetDone(err, p.Email, "added")
+			requests := []any{google.UpdateRequest(google.CellWrite{Tab: tabID, Row: 0, Col: 0, Value: google.Formula(p.Formula)})}
+			requests = append(requests, styleRequests(tabID, 0, 2, 2, false, false)[:2]...)
+			if _, err := book.Batch(ctx, p.Email, p.ID, requests); err != nil {
+				return sheetDone(err, p.Email, "added")
+			}
 		}
 		grid, err := book.Cells(ctx, p.Email, p.ID, p.Title, 200, 2)
 		if err != nil {
 			return "Added the summary on tab \"" + p.Title + "\" of \"" + p.Book + "\", but I could not read it back to check.", nil
 		}
+		if cellAt(grid, 0, 0).Error {
+			return "The summary on tab \"" + p.Title + "\" shows an error; look at it.", errors.New("the summary formula failed")
+		}
 		var lines []string
 		n := 0
 		for r := 1; r < len(grid); r++ {
 			k, v := strings.TrimSpace(cellAt(grid, r, 0).Shown), strings.TrimSpace(cellAt(grid, r, 1).Shown)
-			if k == "" {
+			if k == "" && v == "" {
 				break
-			}
-			if cellAt(grid, r, 1).Error || cellAt(grid, r, 0).Error {
-				return "The summary on tab \"" + p.Title + "\" shows an error; look at it.", errors.New("a summary formula failed")
 			}
 			n++
 			if len(lines) < 12 {
-				lines = append(lines, k+" "+v)
+				lines = append(lines, cmpOr(k, "(empty)")+" "+v)
 			}
 		}
-		out := fmt.Sprintf("Added the summary on tab \"%s\" of \"%s\": %s.", p.Title, p.Book, cmpOr(strings.Join(lines, ", "), "nothing to count yet"))
+		if n > 12 {
+			lines = append(lines, fmt.Sprintf("and %d more", n-12))
+		}
+		out := fmt.Sprintf("Added the summary on tab \"%s\" of \"%s\" and read it back: %s.", p.Title, p.Book, cmpOr(strings.Join(lines, ", "), "nothing to count yet"))
 		if p.Chart != "" && n > 0 {
 			chartTitle := p.Label + " by " + p.ByName
 			fresh, err := book.Book(ctx, p.Email, p.ID)
@@ -695,7 +720,7 @@ func SheetSummaryExecutor(book SheetBook) actions.Executor {
 				_, err = book.Batch(ctx, p.Email, p.ID, []any{chartRequest(chartTitle, p.Chart, tabID, 0, n+1, 0, []int{1}, tabID, 3)})
 			}
 			if err != nil {
-				return out + " The chart could not be added.", err
+				return out + " The chart could not be added, though the summary is there.", err
 			}
 			out += " Charted it beside the summary."
 		}
