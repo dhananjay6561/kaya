@@ -688,11 +688,11 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   first 50 pages), or, when that is thinner than 40 characters a page, by OCR of its first 10 pages,
   each drawn at 300 dots an inch (less for a page over 3,600 pixels a side, and never more than that
   either way, each page sized by `pdfinfo` alone, whose last lines are its own and not the PDF's
-  metadata); a photo by OCR, refused over 25 million pixels, decoded by Go and passed to tesseract
+  metadata); a photo by OCR, refused over 16 million pixels (8 million for CMYK), decoded by Go and passed to tesseract
   only as its first frame in a grayscale PNG made here; a Word file by its `word/document.xml`, at
   most 20 MB of it, read token by token with its nesting counted (at most 256 deep); text as it is. OCR is tesseract with English and Hindi. Each tool runs with
   only `PATH`, `OMP_THREAD_LIMIT=1` and a temp folder in its environment, its output capped at 8 MB
-  and killed at the file's deadline (120 s); a file over 25 MB is refused unread, one file is read at
+  and killed at the file's deadline (120 s, at most 150, under core's three-minute wait); a file over 25 MB is refused unread, one file is read at
   a time and another is answered `busy` at once, and the text is cut at 100,000 characters. Core's
   documents worker, under its own advisory lock, every 15 seconds while not paused, embeds what was
   read and not yet (cut into pieces of about 1,200 characters, masked as chat chunks are, a piece the
@@ -705,7 +705,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   (20, at most 30) an hour, because that queue is first in, first out and a voice note DJ is waiting
   on must never stand behind old files. A file that expired or failed at the gateway, is over 25 MB,
   is of a kind the service does not read, or timed out or could not be saved three times is kept as
-  failed with a code; the service being busy or away counts against no file. A deleted message's
+  failed with a code. The service being busy counts against no file; when it is away the worker
+  checks its `/health`, waits and reports it while it is down, and counts the failure against the
+  file only while it is up. A deleted message's
   document and its pieces are deleted, and never embedded. `find_documents` fuses, as search does, the pieces nearest the
   question in meaning with those, and the names and captions, that have any of its words (DJ's words
   are not the file's: "mera admit card"); `read_document` gives the pieces that bear on what is
