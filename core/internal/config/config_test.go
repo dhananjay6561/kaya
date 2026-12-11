@@ -68,6 +68,8 @@ func TestDefaults(t *testing.T) {
 		SendsPerHour:             20,
 		TranscribeModel:          "whisper-large-v3-turbo",
 		MediaDir:                 "/base/data/media",
+		DocumentsPerHour:         20,
+		DocumentsHistoryDays:     365,
 		Transcribe:               Transcribe{BaseURL: "https://api.groq.com/openai/v1", APIKey: "test-key-not-real"},
 	}
 	if cfg != want {
@@ -80,12 +82,12 @@ func TestReadsEveryValue(t *testing.T) {
 		"LOG_LEVEL", "debug", "CORE_PORT", "8080", "LISTEN_HOST", "0.0.0.0", "DATA_DIR", "/srv/kaya",
 		"TIMEZONE", "Asia/Kolkata", "GROQ_MODEL_HEAVY", "heavy", "GROQ_MODEL_ROUTINE", "routine",
 		"GROQ_CONTEXT_TOKENS", "12000", "TAGGING_TOKENS_PER_DAY", "50000", "CHAT_LEARNING_TOKENS_PER_DAY", "20000", "ALERTS_PER_HOUR", "4", "SENDS_PER_HOUR", "3", "MEDIA_DIR", "/media",
-		"WEB_SEARCH_URL", "http://searxng:8080",
+		"WEB_SEARCH_URL", "http://searxng:8080", "EXTRACT_URL", "http://extract:3002/", "DOCUMENTS_PER_HOUR", "0", "DOCUMENTS_HISTORY_DAYS", "30",
 	))
 	if cfg.LogLevel != "debug" || cfg.Port != 8080 || cfg.ListenHost != "0.0.0.0" || cfg.DataDir != "/srv/kaya" ||
 		cfg.TimeZone != "Asia/Kolkata" || cfg.LLM.Groq.HeavyModel != "heavy" ||
 		cfg.LLM.Groq.RoutineModel != "routine" || cfg.LLM.Groq.ContextTokens != 12000 || cfg.TaggingTokensPerDay != 50000 || cfg.ChatLearningTokensPerDay != 20000 || cfg.AlertsPerHour != 4 || cfg.SendsPerHour != 3 || cfg.MediaDir != "/media" ||
-		cfg.WebSearchURL != "http://searxng:8080" {
+		cfg.WebSearchURL != "http://searxng:8080" || cfg.ExtractURL != "http://extract:3002" || cfg.DocumentsPerHour != 0 || cfg.DocumentsHistoryDays != 30 {
 		t.Fatalf("not every value was read: %+v", cfg)
 	}
 }
@@ -142,9 +144,12 @@ func TestRejectsInvalidValuesWithAReason(t *testing.T) {
 	got := problems(t, env(valid,
 		"CORE_PORT", "70000", "DATABASE_URL", "http://localhost/kaya", "LOG_LEVEL", "loud",
 		"TIMEZONE", "India/Delhi", "GROQ_CONTEXT_TOKENS", "100", "TAGGING_TOKENS_PER_DAY", "100", "CHAT_LEARNING_TOKENS_PER_DAY", "100", "ALERTS_PER_HOUR", "-1",
-		"WEB_SEARCH_URL", "searxng:8080",
+		"WEB_SEARCH_URL", "searxng:8080", "EXTRACT_URL", "ftp://extract", "DOCUMENTS_PER_HOUR", "61", "DOCUMENTS_HISTORY_DAYS", "-1",
 	))
 	for _, want := range []string{
+		"EXTRACT_URL: must be an http:// or https:// URL, or empty to turn reading documents off",
+		"DOCUMENTS_PER_HOUR: must be a whole number from 0 (off) to 60",
+		"DOCUMENTS_HISTORY_DAYS: must be a whole number from 0 (only new files) to 3650",
 		"CORE_PORT: must be between 1 and 65535",
 		"DATABASE_URL: must be a postgres:// URL",
 		"TIMEZONE: must be an IANA time zone such as Asia/Kolkata",

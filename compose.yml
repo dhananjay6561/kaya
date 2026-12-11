@@ -128,6 +128,45 @@ services:
       retries: 3
       start_period: 30s
 
+  extract:
+    build:
+      context: .
+      dockerfile: services/extract/Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+    restart: unless-stopped
+    stop_grace_period: 15s
+    user: "65532:65532"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Files from other people are read here, so the service has no internet and no database: it is
+    # on a network only core shares, and keeps each file in /tmp only while it reads it.
+    networks:
+      - files
+    mem_limit: ${EXTRACT_MEMORY:-1g}
+    pids_limit: 64
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      EXTRACT_PORT: 3002
+      LISTEN_HOST: 0.0.0.0
+      EXTRACT_NAMES: extract
+      EXTRACT_LANGUAGES: ${EXTRACT_LANGUAGES:-}
+      EXTRACT_MAX_MB: ${EXTRACT_MAX_MB:-}
+      EXTRACT_MAX_PAGES: ${EXTRACT_MAX_PAGES:-}
+      EXTRACT_OCR_PAGES: ${EXTRACT_OCR_PAGES:-}
+      EXTRACT_TIMEOUT_SECONDS: ${EXTRACT_TIMEOUT_SECONDS:-}
+    tmpfs:
+      - /tmp:size=512m,uid=65532,gid=65532,mode=0700
+    healthcheck:
+      test: ["CMD", "/extract", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   core:
     <<: *service
     build:
@@ -178,13 +217,23 @@ services:
       MEDIA_DIR: /media
       GROQ_MODEL_TRANSCRIBE: ${GROQ_MODEL_TRANSCRIBE:-whisper-large-v3-turbo}
       WEB_SEARCH_URL: ${WEB_SEARCH_URL-http://searxng:8080}
+      EXTRACT_URL: ${EXTRACT_URL-http://extract:3002}
+      DOCUMENTS_PER_HOUR: ${DOCUMENTS_PER_HOUR:-}
+      DOCUMENTS_HISTORY_DAYS: ${DOCUMENTS_HISTORY_DAYS:-}
       LISTEN_HOST: 0.0.0.0
     volumes:
       - ${DATA_DIR:-./data}/core:/data
       - ${DATA_DIR:-./data}/gateway/media:/media:ro
+    networks:
+      - default
+      - files
     healthcheck:
       test: ["CMD", "/core", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+networks:
+  files:
+    internal: true
