@@ -332,6 +332,12 @@ BEGIN
   ASSERT NOT has_table_privilege('kaya_gateway', 'jobs', 'SELECT'), 'the gateway cannot read jobs';
   ASSERT has_table_privilege('kaya_core', 'transcripts', 'SELECT, INSERT, UPDATE')
     AND NOT has_table_privilege('kaya_core', 'transcripts', 'DELETE'), 'core keeps transcripts';
+  ASSERT has_table_privilege('kaya_core', 'documents', 'SELECT, INSERT, UPDATE, DELETE')
+    AND has_table_privilege('kaya_core', 'document_chunks', 'SELECT, INSERT, UPDATE, DELETE'), 'core owns the documents';
+  ASSERT has_table_privilege('kaya_core', 'document_reading', 'SELECT')
+    AND NOT has_table_privilege('kaya_core', 'document_reading', 'UPDATE'), 'core cannot move where reading photos started';
+  ASSERT NOT has_table_privilege('kaya_gateway', 'documents', 'SELECT')
+    AND NOT has_table_privilege('kaya_gateway', 'document_chunks', 'SELECT'), 'the gateway cannot read documents';
   ASSERT has_column_privilege('kaya_core', 'media_requests', 'message_id', 'INSERT')
     AND NOT has_table_privilege('kaya_core', 'media_requests', 'DELETE')
     AND NOT has_table_privilege('kaya_core', 'media_keys', 'SELECT'), 'core asks for files but never sees their keys';
@@ -653,6 +659,26 @@ BEGIN
   DELETE FROM chunks;
   PERFORM 1 FROM message_chunks WHERE message_id = 900200;
   ASSERT NOT FOUND, 'removing a chunk frees its messages to be indexed again';
+  INSERT INTO documents (source, message_id, state, kind, method, pages, pages_read, truncated, text)
+    VALUES ('chat', 900400, 'done', 'pdf', 'text_layer', 1, 1, false, 'Venue: Hall 3');
+  INSERT INTO documents (source, message_id, state, error) VALUES ('chat', 900401, 'failed', 'file_expired');
+  INSERT INTO documents (source, mail_account, mail_id, part, name, state, kind, method, pages, pages_read, truncated)
+    VALUES ('mail', 'me@example.com', '18c2f0a1b2', 0, 'admit.pdf', 'done', 'image', 'ocr', 1, 1, false);
+  PERFORM pg_temp.expect_error($q$INSERT INTO documents (source, message_id, state, error) VALUES ('chat', 900400, 'failed', 'x')$q$, '23505');
+  PERFORM pg_temp.expect_error($q$INSERT INTO documents (source, mail_account, mail_id, part, state, error) VALUES ('mail', 'me@example.com', '18c2f0a1b2', 0, 'failed', 'x')$q$, '23505');
+  PERFORM pg_temp.expect_error($q$INSERT INTO documents (source, state, error) VALUES ('chat', 'failed', 'x')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO documents (source, message_id, mail_id, state, error) VALUES ('mail', 900402, 'abcdef', 'failed', 'x')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO documents (source, message_id, state) VALUES ('chat', 900403, 'failed')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO documents (source, message_id, state, text) VALUES ('chat', 900404, 'done', 'no kind')$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO documents (source, mail_account, mail_id, part, state, error) VALUES ('mail', 'me@example.com', 'not/an/id', 0, 'failed', 'x')$q$, '23514');
+  INSERT INTO document_chunks (document_id, seq, text, model, embedding)
+    SELECT id, 0, 'Venue: Hall 3', 'm', array_fill(0.1, ARRAY[1024])::halfvec(1024) FROM documents WHERE message_id = 900400;
+  PERFORM pg_temp.expect_error($q$INSERT INTO document_chunks (document_id, seq, text, model, skipped) SELECT id, 0, 'again', 'm', 'x' FROM documents WHERE message_id = 900400$q$, '23505');
+  PERFORM pg_temp.expect_error($q$INSERT INTO document_chunks (document_id, seq, text, model) SELECT id, 1, 'no vector', 'm' FROM documents WHERE message_id = 900400$q$, '23514');
+  PERFORM pg_temp.expect_error($q$INSERT INTO document_chunks (document_id, seq, text, model, skipped) SELECT id, 1, '', 'm', 'x' FROM documents WHERE message_id = 900400$q$, '23514');
+  DELETE FROM documents WHERE message_id = 900400;
+  PERFORM 1 FROM document_chunks;
+  ASSERT NOT FOUND, 'a document''s pieces go with it';
 END
 $$;
 
