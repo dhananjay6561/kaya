@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/sheets/sheetstest"
 	"github.com/dhananjay6561/kaya/core/internal/tools"
 )
+
+var waitRe = regexp.MustCompile(`asked to wait ([0-9hms.]+)`)
 
 // sheetWant is what one request must come to: the action proposed and what it writes, or no
 // action at all, and what the answer must say.
@@ -112,8 +115,10 @@ func TestLiveSheets(t *testing.T) {
 		{q: "job tracker mein acme pvt ltd ka CTC 13 lakh kar do", kind: tools.SheetUpdateKind, row: 2, cells: map[string]any{"CTC": 1300000.0}},
 		{q: "job tracker mein acme labs ki applied date 5 december 2025 kar do", kind: tools.SheetUpdateKind, row: 3, cells: map[string]any{"Applied on": 45996.0}},
 		{q: "job tracker mein zomato ke days 10 kar do", says: []string{"formula"}},
-		{q: "job tracker mein naya row add karo: Swiggy, SDE 2, applied, aaj apply kiya", kind: tools.SheetAddRowKind, row: 5,
-			cells: map[string]any{"Company": "Swiggy", "Role": "SDE 2", "Status": "Applied", "Applied on": today}},
+		{
+			q: "job tracker mein naya row add karo: Swiggy, SDE 2, applied, aaj apply kiya", kind: tools.SheetAddRowKind, row: 5,
+			cells: map[string]any{"Company": "Swiggy", "Role": "SDE 2", "Status": "Applied", "Applied on": today},
+		},
 		{q: "job tracker mein kitne applications rejected hain?", says: []string{"1"}},
 		{q: "job tracker mein sab ka total CTC kitna hai?", says: []string{"27"}},
 		{q: "job tracker ka status wise pie chart bana do", kind: tools.SheetSummaryKind},
@@ -155,7 +160,22 @@ func TestLiveSheets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		answer, err := bot.Reply(bg, Question{ID: fmt.Sprintf("3EB0SHEET%d", i), Text: c.q, SentAt: now})
+		var answer Answer
+		for try := 0; ; try++ {
+			proposed = nil
+			answer, err = bot.Reply(bg, Question{ID: fmt.Sprintf("3EB0SHEET%d", i), Text: c.q, SentAt: now})
+			if err == nil || try == 12 || !strings.Contains(err.Error(), "rate_limited") {
+				break
+			}
+			wait := 3 * time.Minute
+			if m := waitRe.FindStringSubmatch(err.Error()); m != nil {
+				if d, perr := time.ParseDuration(m[1]); perr == nil {
+					wait = d + 10*time.Second
+				}
+			}
+			t.Logf("case %d: groq asks to wait %s; waiting before trying again", i, wait)
+			time.Sleep(wait)
+		}
 		if err != nil {
 			t.Fatalf("case %d: %v", i, err)
 		}

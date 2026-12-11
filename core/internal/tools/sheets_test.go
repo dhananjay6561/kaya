@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -58,7 +59,7 @@ func TestSheetUpdateShowsTheExactChangeAndWritesOnlyAfterChecking(t *testing.T) 
 		t.Fatal(err)
 	}
 	want := "Change in your Google Sheet \"Job Tracker\", tab \"2026\", row 3 (Company: Acme Labs, Role: Backend, Status: Interview):\n" +
-		"Status: Interview → Rejected\nApplied on: 9 Dec 2025 → 11 Dec 2025"
+		"Status (C): Interview → Rejected\nApplied on (D): 9 Dec 2025 → 11 Dec 2025"
 	if p.Summary != want || p.Kind != SheetUpdateKind {
 		t.Fatalf("summary:\n%s\nwant:\n%s", p.Summary, want)
 	}
@@ -67,7 +68,7 @@ func TestSheetUpdateShowsTheExactChangeAndWritesOnlyAfterChecking(t *testing.T) 
 	}
 	run := SheetUpdateExecutor(f)
 	out, err := run(bg, actions.Action{ID: "a1", Proposal: p})
-	if err != nil || !strings.Contains(out, "Updated row 3 of \"Job Tracker\" and checked it: Status Rejected, Applied on 11 Dec 2025") {
+	if err != nil || !strings.Contains(out, "Updated row 3 of \"Job Tracker\" and checked it: Status (C) Rejected, Applied on (D) 11 Dec 2025") {
 		t.Fatalf("run: %q %v", out, err)
 	}
 	if got := f.Tabs[0].Grid[2][2]; got.Shown != "Rejected" || *got.Text != "Rejected" {
@@ -141,7 +142,7 @@ func TestSheetAddRowAddsOnceBelowTheLastRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(p.Summary, "(it becomes row 5):\nCompany: Swiggy\nStatus: Applied\nCTC: ₹18,00,000\nApplied on: 12 Dec 2025") {
+	if !strings.Contains(p.Summary, "(it becomes row 5):\nCompany (A): Swiggy\nStatus (C): Applied\nCTC (E): ₹18,00,000\nApplied on (D): 12 Dec 2025") {
 		t.Fatalf("summary:\n%s", p.Summary)
 	}
 	run := SheetAddRowExecutor(f)
@@ -217,36 +218,43 @@ func TestSheetCreateMakesAStyledTableOnceAndSendsItsLink(t *testing.T) {
 	}
 }
 
-func TestSheetSummaryWritesLiveFormulasAndChartsThemOnce(t *testing.T) {
+func TestSheetSummaryWritesOneLiveQueryAndChartsItOnce(t *testing.T) {
 	f := sheetstest.NewJobs()
 	p, err := propose(t, SheetSummary(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","by":"Status","chart":"pie"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(p.Summary, `on a tab "Summary by Status": how many rows hold each Status in tab "2026", kept up to date by formulas, with a pie chart of it`) {
+	if !strings.Contains(p.Summary, `on a new tab "Summary of 2026 by Status": how many rows hold each Status in tab "2026", kept up to date by a formula, with a pie chart of it`) {
 		t.Fatalf("summary:\n%s", p.Summary)
 	}
-	keys, counts := summaryFormulas("2026", 1, 2, -1)
-	if keys != `=SORT(UNIQUE(FILTER('2026'!C2:C, '2026'!C2:C<>"")))` || counts != `=ARRAYFORMULA(IF(A2:A="",, COUNTIF('2026'!C2:C, A2:A)))` {
-		t.Fatalf("formulas %s | %s", keys, counts)
+	want := `=QUERY('2026'!A1:G, "select C, count(C) where C is not null group by C order by count(C) desc label count(C) 'Rows'", 1)`
+	if got := summaryFormula("2026", 0, -1, 6, 2, -1, "Rows"); got != want {
+		t.Fatalf("formula\n%s\nwant\n%s", got, want)
 	}
-	if _, total := summaryFormulas("Bob's tab", 1, 2, 4); total != `=ARRAYFORMULA(IF(A2:A="",, SUMIF('Bob''s tab'!C2:C, A2:A, 'Bob''s tab'!E2:E)))` {
-		t.Fatalf("total %s", total)
+	if got := summaryFormula("Bob's tab", 1, 9, 4, 2, 4, "Total CTC 'x'"); got != `=QUERY('Bob''s tab'!A2:E9, "select C, sum(E) where C is not null group by C order by sum(E) desc label sum(E) 'Total CTC x'", 1)` {
+		t.Fatalf("a total over a table closed by a totals row: %s", got)
+	}
+	f.Results = func(formula string) [][]string {
+		if formula != want {
+			return nil
+		}
+		return [][]string{{"Status", "Rows"}, {"Applied", "1"}, {"Interview", "1"}, {"Rejected", "1"}}
 	}
 	run := SheetSummaryExecutor(f)
 	out, err := run(bg, actions.Action{ID: "s1", Proposal: p})
-	if err != nil {
+	if err != nil || !strings.Contains(out, "read it back: Applied 1, Interview 1, Rejected 1. Charted it beside the summary.") {
 		t.Fatalf("run: %q %v", out, err)
-	}
-	summary := f.TabNamed("Summary by Status")
-	if summary == nil || summary.Grid[1][0].Formula != keys || summary.Grid[1][1].Formula != counts || summary.Grid[0][0].Shown != "Status" {
-		t.Fatalf("summary tab %+v", summary)
 	}
 	if _, err := run(bg, actions.Action{ID: "s1", Proposal: p}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.Tabs) != 2 || len(f.Tabs[0].Charts) != 1 || f.Tabs[0].Charts[0] != "Rows by Status" {
 		t.Fatalf("a yes run twice made %d tabs and charts %v", len(f.Tabs), f.Tabs[0].Charts)
+	}
+	again, err := propose(t, SheetSummary(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","by":"Status"}`)
+	var problem *agent.Problem
+	if !errors.As(err, &problem) || !strings.Contains(problem.Message, "has a tab \"Summary of 2026 by Status\" already") {
+		t.Fatalf("a tab of that name must not be replaced unasked: %v %+v", err, again)
 	}
 }
 
@@ -283,5 +291,100 @@ func TestSheetsWithoutAccessSayHowToGetIt(t *testing.T) {
 	var problem *agent.Problem
 	if !errors.As(err, &problem) || !strings.Contains(problem.Message, "sheets access") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSheetWritesNeedAnExactRowAndStopWhenColumnsMove(t *testing.T) {
+	f := sheetstest.NewJobs()
+	var problem *agent.Problem
+	if _, err := propose(t, SheetUpdate(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Zomatto","set":[{"column":"Status","value":"Offer"}]}`); !errors.As(err, &problem) ||
+		!strings.Contains(problem.Message, `no row is exactly "Zomatto"; the closest is row 4 (Company: Zomato`) {
+		t.Fatalf("a near miss must be asked about: %v", err)
+	}
+	update, err := propose(t, SheetUpdate(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Status","value":"Offer"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add, err := propose(t, SheetAddRow(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","values":[{"column":"Company","value":"Swiggy"},{"column":"Role","value":"SDE 1"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, row := range f.Tabs[0].Grid {
+		ref := sheetstest.Str("Ref")
+		if i > 0 {
+			ref = google.Cell{}
+		}
+		f.Tabs[0].Grid[i] = append([]google.Cell{ref}, row...)
+	}
+	for name, run := range map[string]func() (string, error){
+		"update": func() (string, error) { return SheetUpdateExecutor(f)(bg, actions.Action{ID: "m1", Proposal: update}) },
+		"add":    func() (string, error) { return SheetAddRowExecutor(f)(bg, actions.Action{ID: "m2", Proposal: add}) },
+	} {
+		out, err := run()
+		if err != nil || !strings.Contains(out, "changed since I asked you (a tab or its columns moved), so I changed nothing") {
+			t.Errorf("%s after a column was inserted: %q %v", name, out, err)
+		}
+	}
+	if len(f.Batches) != 0 {
+		t.Fatalf("something was written after the columns moved: %v", f.Batches)
+	}
+}
+
+func TestSheetAddRowAddsARealSecondEntryAndStopsAtATotalsRow(t *testing.T) {
+	f := sheetstest.NewJobs()
+	tool := SheetAddRow(f, withSheets, ownChatJID)
+	args := `{"sheet":"Job Tracker","values":[{"column":"Company","value":"Chai"},{"column":"Role","value":"x"}]}`
+	for i := range 2 {
+		p, err := propose(t, tool, bg, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := SheetAddRowExecutor(f)(bg, actions.Action{ID: fmt.Sprint("dup", i), Proposal: p}); err != nil || !strings.Contains(out, "Added row") {
+			t.Fatalf("entry %d: %q %v", i+1, out, err)
+		}
+	}
+	if f.Tabs[0].Grid[4][0].Shown != "Chai" || f.Tabs[0].Grid[5][0].Shown != "Chai" {
+		t.Fatal("a second, real entry that holds the same values was taken for the first")
+	}
+	sum := sheetstest.NewJobs()
+	total := 2700000.0
+	sum.Tabs[0].Grid[4] = []google.Cell{sheetstest.Str("Total"), {}, {}, {}, {Shown: "2700000", Formula: "=SUM(E2:E4)", Number: &total}}
+	var problem *agent.Problem
+	if _, err := propose(t, SheetAddRow(sum, withSheets, ownChatJID), bg, args); !errors.As(err, &problem) || !strings.Contains(problem.Message, "ends in a totals row (row 5)") {
+		t.Fatalf("a row below the totals: %v", err)
+	}
+}
+
+func TestSheetUpdateRefusesAFormulaCellAndWhatCannotBeShownWhole(t *testing.T) {
+	f := sheetstest.NewJobs()
+	n := 7.0
+	f.Tabs[0].Grid[3][6] = google.Cell{Shown: "7", Formula: "=LEN(A4)", Number: &n}
+	var problem *agent.Problem
+	if _, err := propose(t, SheetUpdate(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Zomato","set":[{"column":"Notes","value":"call back"}]}`); !errors.As(err, &problem) ||
+		!strings.Contains(problem.Message, "row 4's Notes (G) is worked out by a formula") {
+		t.Fatalf("a formula cell in a typed column: %v", err)
+	}
+	long := strings.Repeat("word ", 59)
+	var set []string
+	for _, c := range []string{"Role", "Notes", "Company"} {
+		set = append(set, `{"column":"`+c+`","value":"`+long+`"}`)
+	}
+	if _, err := propose(t, SheetUpdate(sheetstest.NewJobs(), withSheets, ownChatJID), bg, `{"sheet":"Job Tracker","find":"Acme Labs","set":[`+strings.Join(set, ",")+`]}`); !errors.As(err, &problem) ||
+		!strings.Contains(problem.Message, "more than fits in one question") {
+		t.Fatalf("a change too long to show whole: %v", err)
+	}
+}
+
+func TestSheetStyleWorksWithAHeaderBelowATitle(t *testing.T) {
+	f := sheetstest.NewJobs()
+	f.Tabs[0].Grid = append([][]google.Cell{{sheetstest.Str("My applications")}}, f.Tabs[0].Grid...)
+	f.Tabs[0].Tab.Rows++
+	p, err := propose(t, SheetStyle(f, withSheets, ownChatJID), bg, `{"sheet":"Job Tracker"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := SheetStyleExecutor(f)(bg, actions.Action{ID: "st", Proposal: p})
+	if err != nil || !strings.HasPrefix(out, "Styled the table") {
+		t.Fatalf("got %q %v", out, err)
 	}
 }
