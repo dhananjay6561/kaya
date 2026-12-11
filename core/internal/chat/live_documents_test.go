@@ -170,7 +170,7 @@ func TestLiveDocuments(t *testing.T) {
 	}
 	time.Sleep(20 * time.Second)
 	b := ask("aur exam mein kya kya le jaana hai?")
-	if lower := strings.ToLower(b.Text); !strings.Contains(lower, "photo") && !strings.Contains(lower, "id") {
-		t.Errorf("the answer must say what to carry: %q", b.Text)
+	if lower := strings.ToLower(b.Text); !strings.Contains(lower, "pan") || !strings.Contains(lower, "black") {
+		t.Errorf("the answer must say what to carry from the card itself (its PAN and black pen), not in general: %q", b.Text)
 	}
 }

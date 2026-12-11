@@ -91,8 +91,10 @@ func FindDocuments(book DocumentBook, zone *time.Location) agent.Tool {
 		Name: "find_documents",
 		Description: "Find files the owner received or sent, by what they are: documents and photos from their WhatsApp " +
 			"chats (PDFs, Word files, scans and photos of papers) and mail attachments already read. For questions such " +
-			"as what their admit card, ticket, offer letter, bill or agreement says. Lists the best matches: an id for " +
-			"read_document, what the file is, who sent it where and when, and a few words from it.",
+			"as what their admit card, ticket, offer letter, bill or agreement says. A question about their own exam, " +
+			"trip, booking, job, fees or bills is answered from their files first, never from general knowledge: look " +
+			"here before answering one. Lists the best matches: an id for read_document, what the file is, who sent it " +
+			"where and when, and a few words from it.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
