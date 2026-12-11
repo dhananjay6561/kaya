@@ -221,9 +221,17 @@ type Cell struct {
 	// SCIENTIFIC) and Pattern its pattern.
 	Format  string
 	Pattern string
-	// Options are the choices of a dropdown on it; Checkbox marks a checkbox.
+	// Options are the choices of a dropdown on it; Checkbox marks a checkbox. Ranged marks a
+	// dropdown whose choices come from cells elsewhere, and Custom a checkbox with its own ticked
+	// and unticked values: neither is written by Kaya.
 	Options  []string
 	Checkbox bool
+	Ranged   bool
+	Custom   bool
+	// Entered is true when someone typed the cell's value (not a formula); Computed when it shows
+	// a value no one typed there, such as one spilled from an ARRAYFORMULA above it.
+	Entered  bool
+	Computed bool
 }
 
 // Empty says the cell holds nothing.
@@ -231,10 +239,27 @@ func (c Cell) Empty() bool {
 	return c.Formula == "" && c.Number == nil && c.Bool == nil && (c.Text == nil || *c.Text == "") && !c.Error
 }
 
+// Typed says someone typed a value into the cell that counts as an entry: not a formula, not
+// empty text, and not an unticked checkbox, which every row of a tracker can have.
+func (c Cell) Typed() bool {
+	switch {
+	case !c.Entered || c.Formula != "":
+		return false
+	case c.Bool != nil:
+		return *c.Bool
+	case c.Text != nil:
+		return *c.Text != ""
+	}
+	return c.Number != nil
+}
+
 type cellJSON struct {
 	Shown   string `json:"formattedValue"`
-	Entered struct {
-		Formula *string `json:"formulaValue"`
+	Entered *struct {
+		Formula *string  `json:"formulaValue"`
+		Number  *float64 `json:"numberValue"`
+		Bool    *bool    `json:"boolValue"`
+		Text    *string  `json:"stringValue"`
 	} `json:"userEnteredValue"`
 	Value struct {
 		Number *float64        `json:"numberValue"`
@@ -290,7 +315,7 @@ func (s *Sheets) Cells(ctx context.Context, email, id, tab string, rows, cols in
 	}
 	err := s.api().call(ctx, email, http.MethodGet, s.sheets()+"/"+id, url.Values{
 		"ranges": {TabRange(tab, rows, cols)}, "includeGridData": {"true"},
-		"fields": {"sheets(data(startRow,rowData(values(formattedValue,userEnteredValue(formulaValue),effectiveValue,dataValidation(condition(type,values(userEnteredValue))),effectiveFormat(numberFormat)))))"},
+		"fields": {"sheets(data(startRow,rowData(values(formattedValue,userEnteredValue,effectiveValue,dataValidation(condition(type,values(userEnteredValue))),effectiveFormat(numberFormat)))))"},
 	}, nil, &j)
 	if err != nil {
 		return nil, err
@@ -306,8 +331,13 @@ func (s *Sheets) Cells(ctx context.Context, email, id, tab string, rows, cols in
 				Shown: v.Shown, Number: v.Value.Number, Bool: v.Value.Bool, Text: v.Value.Text,
 				Error: len(v.Value.Error) > 0, Format: v.Format.Number.Type, Pattern: v.Format.Number.Pattern,
 			}
-			if v.Entered.Formula != nil {
+			switch {
+			case v.Entered == nil:
+				c.Computed = !c.Empty()
+			case v.Entered.Formula != nil:
 				c.Formula = *v.Entered.Formula
+			default:
+				c.Entered = v.Entered.Number != nil || v.Entered.Bool != nil || v.Entered.Text != nil
 			}
 			if v.Validation != nil {
 				switch v.Validation.Condition.Type {
@@ -315,8 +345,11 @@ func (s *Sheets) Cells(ctx context.Context, email, id, tab string, rows, cols in
 					for _, o := range v.Validation.Condition.Values {
 						c.Options = append(c.Options, o.Entered)
 					}
+				case "ONE_OF_RANGE":
+					c.Ranged = true
 				case "BOOLEAN":
 					c.Checkbox = true
+					c.Custom = len(v.Validation.Condition.Values) > 0
 				}
 			}
 			row = append(row, c)
