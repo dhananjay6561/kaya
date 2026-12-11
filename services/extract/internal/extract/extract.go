@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	_ "image/jpeg" // photos
 	"image/png"
@@ -53,7 +54,7 @@ type Options struct {
 	OCRPages int
 	// MaxChars is the most text one file gives (100,000).
 	MaxChars int
-	// MaxPixels is the largest photo read (25 million). A scanned page is drawn for OCR at 300
+	// MaxPixels is the largest photo read (16 million; half that for CMYK). A scanned page is drawn for OCR at 300
 	// dots an inch, less for a page so big its longer side would pass PageSide pixels (3600), and
 	// never more than PageSide either way, whatever size the PDF says its pages are.
 	MaxPixels int
@@ -98,7 +99,7 @@ func New(o Options) (*Extractor, error) {
 		o.MaxChars = 100_000
 	}
 	if o.MaxPixels == 0 {
-		o.MaxPixels = 25_000_000
+		o.MaxPixels = 16_000_000
 	}
 	if o.PageSide == 0 {
 		o.PageSide = 3600
@@ -268,6 +269,9 @@ func (x *Extractor) photo(ctx context.Context, path string) (Result, error) {
 		return Result{}, ErrUnreadable
 	case cfg.Width > x.o.MaxPixels/cfg.Height:
 		return Result{}, ErrTooLarge
+	case cfg.ColorModel == color.CMYKModel && cfg.Width > x.o.MaxPixels/2/cfg.Height:
+		// A CMYK JPEG takes about twice the memory per pixel to decode.
+		return Result{}, ErrTooLarge
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return Result{}, err
@@ -367,7 +371,7 @@ func (x *Extractor) word(ctx context.Context, path string) (Result, error) {
 				b.WriteByte('\n')
 			}
 		case xml.EndElement:
-			depth--
+			depth = max(depth-1, 0)
 			switch t.Name.Local {
 			case "t":
 				inText = false
