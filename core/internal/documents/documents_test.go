@@ -276,19 +276,31 @@ func TestWorkerReadsStoredFilesAndAsksForOneMissingFileAtATime(t *testing.T) {
 	}
 }
 
-func TestWorkerKeepsToItsHourAndGivesUpOnFilesThatNeverCome(t *testing.T) {
+func TestWorkerAsksForNothingWhileAFileIsQueuedAndKeepsToItsHour(t *testing.T) {
 	r := newRig(t)
 	a := r.file(r.chat, "document", "application/pdf", "a.pdf", "", time.Minute)
 	b := r.file(r.chat, "document", "application/pdf", "b.pdf", "", time.Hour)
 	w := r.worker(1)
 	r.step(w)
-	r.now = r.now.Add(25 * time.Minute)
+	r.now = r.now.Add(3 * time.Hour)
 	r.step(w)
-	if state, _, code := r.document(a); state != "failed" || code != "file_late" {
-		t.Fatalf("a file that never came: %q %q", state, code)
+	if got := r.requested(); len(got) != 1 || got[0] != a {
+		t.Fatalf("asked for %v while %d was still queued", got, a)
+	}
+	again := r.worker(5)
+	r.step(again)
+	if got := r.requested(); len(got) != 1 {
+		t.Fatalf("a new worker, as after a restart, asked for %v with a file still queued", got)
 	}
 	r.exec(`DELETE FROM media_requests`)
+	r.exec(`UPDATE media SET state = 'failed' WHERE message_id = $1`, a)
+	r.now = r.now.Add(-3 * time.Hour)
+	w.asked = nil
+	w.asked = append(w.asked, r.now)
 	r.step(w)
+	if _, _, code := r.document(a); code != "file_failed" {
+		t.Fatalf("a file the gateway could not get: %q", code)
+	}
 	if got := r.requested(); len(got) != 0 {
 		t.Fatalf("asked for %v past the hour's one file", got)
 	}
@@ -302,6 +314,36 @@ func TestWorkerKeepsToItsHourAndGivesUpOnFilesThatNeverCome(t *testing.T) {
 	r.step(none)
 	if got := r.requested(); len(got) != 0 {
 		t.Fatalf("a worker with no hour asked for %v", got)
+	}
+}
+
+func TestWorkerLetsGoOfDeletedMessagesAndReadsOnlyNewOnesWithNoHistory(t *testing.T) {
+	r := newRig(t)
+	old := r.file(r.chat, "document", "application/pdf", "old.pdf", "", 2*time.Hour)
+	r.arrive(old, "old")
+	r.reader.texts["old"] = "An old notice"
+	r.exec(`UPDATE document_reading SET started_after = (SELECT max(id) FROM messages)`)
+	w := r.worker(20)
+	w.o.HistoryDays = 0
+	r.step(w)
+	if state, _, _ := r.document(old); state != "" {
+		t.Fatalf("with no history an old document was read: %s", state)
+	}
+	fresh := r.file(r.chat, "document", "application/pdf", "new.pdf", "", 2*time.Hour)
+	r.arrive(fresh, "new")
+	r.reader.texts["new"] = "A new notice that came after reading began"
+	r.step(w)
+	if state, _, _ := r.document(fresh); state != "done" {
+		t.Fatalf("a document stored after reading began, though dated earlier: %q", state)
+	}
+	r.exec(`UPDATE messages SET deleted_at = now() WHERE id = $1`, fresh)
+	r.step(w)
+	var left int
+	if err := r.admin.QueryRow(bg, `SELECT count(*) FROM documents d JOIN document_chunks c ON c.document_id = d.id`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("pieces of a deleted message's document left: %d %v", left, err)
+	}
+	if state, _, _ := r.document(fresh); state != "" {
+		t.Fatalf("a deleted message's document was kept: %s", state)
 	}
 }
 
@@ -336,20 +378,29 @@ func TestWorkerSkipsWhatItMustNotRead(t *testing.T) {
 	}
 }
 
-func TestWorkerRetriesABusyReaderThenGivesUp(t *testing.T) {
+func TestWorkerWaitsOutABusyReaderAndGivesUpOnAFileThatTimesOut(t *testing.T) {
 	r := newRig(t)
 	id := r.file(r.chat, "document", "application/pdf", "a.pdf", "", time.Minute)
 	r.arrive(id, "a")
-	r.reader.err = &Error{Code: "busy", Retry: true}
 	w := r.worker(20)
+	for _, code := range []string{"busy", "unavailable"} {
+		r.reader.err = &Error{Code: code, Retry: true}
+		for range 5 {
+			r.step(w)
+		}
+		if state, _, _ := r.document(id); state != "" {
+			t.Fatalf("a reader that was %s failed the file: %s", code, state)
+		}
+	}
+	r.reader.err = &Error{Code: "timeout", Retry: true}
 	r.step(w)
 	r.step(w)
 	if state, _, _ := r.document(id); state != "" {
-		t.Fatalf("gave up after two tries: %s", state)
+		t.Fatalf("gave up after two timeouts: %s", state)
 	}
 	r.step(w)
-	if state, _, code := r.document(id); state != "failed" || code != "busy" {
-		t.Fatalf("after three tries: %q %q", state, code)
+	if state, _, code := r.document(id); state != "failed" || code != "timeout" {
+		t.Fatalf("after three timeouts: %q %q", state, code)
 	}
 	other := r.file(r.chat, "document", "application/pdf", "b.pdf", "", time.Minute)
 	r.arrive(other, "b")
@@ -357,6 +408,26 @@ func TestWorkerRetriesABusyReaderThenGivesUp(t *testing.T) {
 	r.step(w)
 	if _, _, code := r.document(other); code != "unsupported" {
 		t.Fatalf("a file the reader cannot read is given up on at once: %q", code)
+	}
+}
+
+type flakyEmbeddings struct{ *embeddings.Stub }
+
+func (flakyEmbeddings) Embed(context.Context, []string, embeddings.Kind) (embeddings.Result, error) {
+	return embeddings.Result{}, &embeddings.Error{Provider: "stub", Code: embeddings.Auth}
+}
+
+func TestAFailingEmbeddingServiceHoldsUpOnlyEmbedding(t *testing.T) {
+	r := newRig(t)
+	id := r.file(r.chat, "document", "application/pdf", "a.pdf", "", time.Minute)
+	r.arrive(id, "a")
+	r.reader.texts["a"] = "Fee receipt"
+	r.store.Embeddings = flakyEmbeddings{embeddings.NewStub()}
+	if err := r.worker(20).Step(bg); err == nil {
+		t.Fatal("the embedding failure was not reported")
+	}
+	if state, _, _ := r.document(id); state != "done" {
+		t.Fatalf("the file was not read while embedding failed: %q", state)
 	}
 }
 

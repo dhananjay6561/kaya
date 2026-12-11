@@ -26,13 +26,11 @@ type WorkerOptions struct {
 	// PerHour is the most files an hour asked of the gateway; 0 asks for none, and only files
 	// already downloaded are read.
 	PerHour int
-	// HistoryDays is how far back documents in the chats are read; photos are read only from when
-	// reading began.
+	// HistoryDays is how far back documents in the chats are read; 0 reads only those stored since
+	// reading began, as photos always are.
 	HistoryDays int
-	// MaxBytes is the largest file read (25 MB); Wait is how long a file may take to arrive before
-	// it is given up on (20 minutes).
+	// MaxBytes is the largest file read (25 MB).
 	MaxBytes int64
-	Wait     time.Duration
 	// Poll is how often new files are looked for (15 s); RetryMax bounds the wait after a failure
 	// (10 minutes).
 	Poll     time.Duration
@@ -46,9 +44,11 @@ const (
 )
 
 // Worker reads the files in the chats: documents of any chat back HistoryDays, and photos in
-// direct chats from when reading began. It asks the gateway for one file at a time and no more
-// than PerHour an hour, newest first, so a voice note DJ is waiting on is never stuck behind a
-// queue of old files. It also embeds the pieces of every document read, chat or mail.
+// direct chats from when reading began. It asks the gateway for a file only when no file of a
+// chat is waiting in the gateway's download queue, and no more than PerHour an hour, newest
+// first: that queue is first in, first out, and a voice note DJ is waiting on must never stand
+// behind old files. It also embeds the pieces of every document read, chat or mail, and lets go
+// of the documents of deleted messages.
 type Worker struct {
 	o    WorkerOptions
 	lock *store.Lock
@@ -58,13 +58,10 @@ type Worker struct {
 	done    chan struct{}
 	running bool
 
-	// waiting is the file asked of the gateway and not yet in, and since when; asked are the
-	// times files were asked for in the last hour; tries counts failed reads by message. They
-	// live only as long as the worker.
-	waiting   int64
-	waitSince time.Time
-	asked     []time.Time
-	tries     map[int64]int
+	// asked are the times files were asked for in the last hour, and tries counts the reads of a
+	// file that failed in a way that may not last. Both live only as long as the worker.
+	asked []time.Time
+	tries map[int64]int
 }
 
 // NewWorker checks the options and returns a stopped worker.
@@ -74,9 +71,6 @@ func NewWorker(o WorkerOptions) (*Worker, error) {
 	}
 	if o.MaxBytes == 0 {
 		o.MaxBytes = 25 << 20
-	}
-	if o.Wait == 0 {
-		o.Wait = 20 * time.Minute
 	}
 	if o.Poll == 0 {
 		o.Poll = 15 * time.Second
@@ -159,10 +153,18 @@ func (w *Worker) run(ctx context.Context) {
 	}
 }
 
-// Step embeds what was read and is not yet, then reads the next files from the chats.
+// Step lets go of the documents of deleted messages, reads the next files from the chats, then
+// embeds what was read and is not yet, so an embedding service that fails holds up only
+// embedding.
 func (w *Worker) Step(ctx context.Context) error {
 	st, err := w.o.Pause.State(ctx)
 	if err != nil || st.Paused {
+		return err
+	}
+	if err := w.o.Store.forgetDeleted(ctx); err != nil {
+		return err
+	}
+	if err := w.files(ctx); err != nil {
 		return err
 	}
 	ids, err := w.o.Store.unembedded(ctx, 10)
@@ -174,7 +176,7 @@ func (w *Worker) Step(ctx context.Context) error {
 			return err
 		}
 	}
-	return w.files(ctx)
+	return nil
 }
 
 type file struct {
@@ -186,7 +188,8 @@ type file struct {
 }
 
 // filesSQL are the files to read, the stored ones first and then the newest: documents of a kind
-// the extract service reads, back $1 days, and photos in direct chats since reading began.
+// the extract service reads, back $1 days or stored since reading began, and photos in direct
+// chats stored since reading began.
 const filesSQL = `
 SELECT m.id, md.state, md.sha256, md.size_bytes, coalesce(md.file_name, '')
 FROM messages m
@@ -194,7 +197,7 @@ JOIN media md ON md.message_id = m.id
 JOIN chats ch ON ch.id = m.chat_id
 WHERE m.deleted_at IS NULL AND m.kind IN ('document', 'image')
   AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.message_id = m.id)
-  AND (m.kind = 'document' AND m.sent_at > now() - make_interval(days => $1)
+  AND (m.kind = 'document' AND (m.sent_at > now() - make_interval(days => $1) OR m.id > (SELECT started_after FROM document_reading))
          AND (lower(coalesce(md.mime_type, '')) IN ('application/pdf', 'text/plain',
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
               OR lower(coalesce(md.mime_type, '')) LIKE 'image/%'
@@ -220,15 +223,15 @@ func (w *Worker) files(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	asking := true
+	asked := false
 	for _, f := range found {
 		if f.state == "remote" && (f.size == nil || *f.size <= w.o.MaxBytes) {
-			if !asking {
-				continue
-			}
-			var err error
-			if asking, err = w.ask(ctx, f); err != nil {
-				return err
+			// Only the newest file still with WhatsApp is asked for in a step.
+			if !asked {
+				asked = true
+				if err := w.ask(ctx, f); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -249,11 +252,7 @@ func (w *Worker) handle(ctx context.Context, f file) (bool, error) {
 		return true, w.failed(ctx, src, codeTooLarge)
 	case f.state != "stored":
 		return true, w.failed(ctx, src, "file_"+f.state)
-	}
-	if w.waiting == f.id {
-		w.waiting = 0
-	}
-	if f.sha == nil {
+	case f.sha == nil:
 		return true, w.failed(ctx, src, "no_file")
 	}
 	file, size, err := files.OpenStored(w.o.MediaDir, *f.sha)
@@ -271,45 +270,50 @@ func (w *Worker) handle(ctx context.Context, f file) (bool, error) {
 	case err == nil:
 	case ctx.Err() != nil:
 		return false, ctx.Err()
-	case errors.As(err, &failed) && failed.Retry:
-		if w.tries[f.id]++; w.tries[f.id] >= maxTries {
-			return true, w.failed(ctx, src, failed.Code)
-		}
+	case errors.As(err, &failed) && failed.Retry && failed.Code != codeTimeout:
+		// The reader is busy or away for every file alike: wait for it, and count nothing
+		// against this one.
 		return false, nil
+	case errors.As(err, &failed) && failed.Retry:
+		return w.again(ctx, src, failed.Code, nil)
 	case errors.As(err, &failed):
 		return true, w.failed(ctx, src, failed.Code)
 	default:
-		if w.tries[f.id]++; w.tries[f.id] >= maxTries {
-			return true, w.failed(ctx, src, "unreadable")
-		}
-		return false, err
+		return w.again(ctx, src, "unreadable", err)
+	}
+	if _, err := w.o.Store.Save(ctx, src, t, ""); err != nil {
+		return w.again(ctx, src, "unsaved", err)
 	}
 	delete(w.tries, f.id)
-	if _, err := w.o.Store.Save(ctx, src, t, ""); err != nil {
-		return false, err
-	}
 	w.o.Logger.Info("a document was read", "message", f.id, "kind", t.Kind, "method", t.Method, "pages", t.Pages,
 		"chars", len([]rune(t.Text)), "ms", time.Since(started).Milliseconds())
 	return true, nil
 }
 
-const codeTooLarge = "too_large"
-
-// ask asks the gateway for a file that is still with WhatsApp, unless one asked for is not in yet
-// or the hour's files are used up. A file that does not come within Wait is given up on. more is
-// true when the next file may be asked for in the same step.
-func (w *Worker) ask(ctx context.Context, f file) (more bool, err error) {
-	now := w.o.Now()
-	if w.waiting != 0 {
-		if w.waiting == f.id && now.Sub(w.waitSince) > w.o.Wait {
-			w.waiting = 0
-			return true, w.failed(ctx, Source{MessageID: f.id, Name: f.name}, "file_late")
-		}
-		if now.Sub(w.waitSince) <= w.o.Wait {
-			return false, nil
-		}
-		w.waiting = 0
+// again counts a failed read of a file. After maxTries it gives the file up with code, so one
+// file can never hold up the rest; before that the rest wait, and err is passed on.
+func (w *Worker) again(ctx context.Context, src Source, code string, err error) (bool, error) {
+	if w.tries[src.MessageID]++; w.tries[src.MessageID] >= maxTries {
+		return true, w.failed(ctx, src, code)
 	}
+	return false, err
+}
+
+const (
+	codeTooLarge = "too_large"
+	codeTimeout  = "timeout"
+)
+
+// ask asks the gateway for a file that is still with WhatsApp, unless a file of a chat is still in
+// the gateway's queue or the hour's files are used up. Looking at the queue itself, not at what
+// this worker remembers asking, keeps it to one file waiting there across restarts too.
+func (w *Worker) ask(ctx context.Context, f file) error {
+	var queued bool
+	if err := w.o.Store.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media_requests r JOIN messages m ON m.id = r.message_id
+		WHERE m.kind IN ('document', 'image'))`).Scan(&queued); err != nil || queued {
+		return err
+	}
+	now := w.o.Now()
 	kept := w.asked[:0]
 	for _, at := range w.asked {
 		if now.Sub(at) < time.Hour {
@@ -318,14 +322,13 @@ func (w *Worker) ask(ctx context.Context, f file) (more bool, err error) {
 	}
 	w.asked = kept
 	if len(w.asked) >= w.o.PerHour {
-		return false, nil
+		return nil
 	}
 	if _, err := w.o.Store.DB.Exec(ctx, `INSERT INTO media_requests (message_id) VALUES ($1) ON CONFLICT DO NOTHING`, f.id); err != nil {
-		return false, err
+		return err
 	}
 	w.asked = append(w.asked, now)
-	w.waiting, w.waitSince = f.id, now
-	return false, nil
+	return nil
 }
 
 func (w *Worker) failed(ctx context.Context, src Source, code string) error {
