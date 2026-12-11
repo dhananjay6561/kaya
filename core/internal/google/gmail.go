@@ -345,8 +345,10 @@ func attachments(p mailPart, out *[]attached, depth int) {
 		return
 	}
 	if p.Filename != "" {
-		*out = append(*out, attached{MailFile: MailFile{Part: len(*out), Name: p.Filename, MIME: p.MimeType, Size: p.Body.Size},
-			id: p.Body.AttachmentID, data: p.Body.Data})
+		*out = append(*out, attached{
+			MailFile: MailFile{Part: len(*out), Name: p.Filename, MIME: p.MimeType, Size: p.Body.Size},
+			id:       p.Body.AttachmentID, data: p.Body.Data,
+		})
 		return
 	}
 	for _, child := range p.Parts {
