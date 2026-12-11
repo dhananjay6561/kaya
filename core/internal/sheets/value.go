@@ -10,12 +10,26 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/google"
 )
 
-// Problem is a value its column does not take, said so the model can fix it.
-type Problem struct{ Message string }
+// Problem is a value its column does not take, said so the model can fix it. Message is Kaya's
+// own words; Quoted is what of the sheet it must show, such as the column's name and choices.
+type Problem struct {
+	Message string
+	Quoted  string
+}
 
 func (p *Problem) Error() string { return p.Message }
 
 func problemf(format string, a ...any) error { return &Problem{Message: fmt.Sprintf(format, a...)} }
+
+// columnProblem is a problem with a value for column c, showing c's name, and its choices if it
+// has them, as quoted sheet text.
+func columnProblem(c Column, format string, a ...any) error {
+	quoted := "Column: " + c.Label()
+	if len(c.Options) > 0 {
+		quoted += "\nIts choices: " + strings.Join(c.Options, ", ")
+	}
+	return &Problem{Message: fmt.Sprintf(format, a...), Quoted: quoted}
+}
 
 // Typed is a value made ready for its column: what is written, with its number format, and how it
 // reads to DJ.
@@ -65,10 +79,25 @@ func number(s string) (float64, bool, error) {
 // the cell. Dropdowns take only one of their choices, matched by letter case and spacing aside
 // and then by a unique start of three letters or more; checkboxes true or false; dates YYYY-MM-DD; numbers digits.
 // Anything else is a Problem that names what the column takes, and nothing is written.
-func Prepare(c Column, raw string) (Typed, error) {
+func Prepare(c Column, raw string) (Typed, error) { return PrepareFor(c, raw, google.Cell{}) }
+
+// PrepareFor is Prepare for a value going into cell, which keeps a number format of its own: the
+// column's format goes with a number only into a cell that has none, such as one of a new row.
+func PrepareFor(c Column, raw string, cell google.Cell) (Typed, error) {
+	t, err := prepare(c, raw)
+	if err == nil && cell.Format != "" && t.FormatType != "" {
+		t.FormatType, t.FormatPattern = "", ""
+	}
+	return t, err
+}
+
+func prepare(c Column, raw string) (Typed, error) {
 	raw = strings.TrimSpace(raw)
 	if !c.Writable() {
-		return Typed{}, problemf("%s is worked out by a formula, so it cannot be written; change the columns it is worked out from", c.Name)
+		if c.Kind == Formula {
+			return Typed{}, columnProblem(c, "that column is worked out by a formula, so it cannot be written; change the columns it is worked out from")
+		}
+		return Typed{}, columnProblem(c, "that column is a %s, which Kaya can read but not write; tell them to change it themselves", c.Kind)
 	}
 	if raw == "" {
 		return Typed{Shown: "(empty)"}, nil
@@ -83,7 +112,7 @@ func Prepare(c Column, raw string) (Typed, error) {
 		case "false":
 			return Typed{Value: google.Bool(false), Shown: "not ticked"}, nil
 		}
-		return Typed{}, problemf("%s is a checkbox: give true to tick it or false to untick it", c.Name)
+		return Typed{}, columnProblem(c, "that column is a checkbox: give true to tick it or false to untick it")
 	case Date, DateTime, Time:
 		return moment(c, raw)
 	case Number, Currency, Percent:
@@ -92,7 +121,7 @@ func Prepare(c Column, raw string) (Typed, error) {
 			return Typed{}, err
 		}
 		if percent && c.Kind != Percent {
-			return Typed{}, problemf("%s is not a percent column; give the number without %%", c.Name)
+			return Typed{}, columnProblem(c, "that is not a percent column; give the number without %%")
 		}
 		if c.Kind == Percent {
 			// A percent column takes percentage points, with or without the sign: 12.5 is 12.5%.
@@ -118,8 +147,7 @@ func choice(c Column, raw string) (Typed, error) {
 	if len(starts) == 1 {
 		return Typed{Value: google.String(starts[0]), Shown: starts[0]}, nil
 	}
-	return Typed{}, problemf("%q is not one of the choices of %s: %s. Use one of them exactly, or ask them which",
-		raw, c.Name, strings.Join(c.Options, ", "))
+	return Typed{}, columnProblem(c, "%q is not one of the column's choices, shown below. Use one of them exactly, or ask them which", raw)
 }
 
 func moment(c Column, raw string) (Typed, error) {
@@ -137,7 +165,7 @@ func moment(c Column, raw string) (Typed, error) {
 		}
 	}
 	if err != nil {
-		return Typed{}, problemf("%s takes %s; %q is not one", c.Name, what, raw)
+		return Typed{}, columnProblem(c, "that column takes %s; %q is not one", what, raw)
 	}
 	var n float64
 	if c.Kind == Time {

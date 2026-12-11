@@ -89,6 +89,9 @@ type Table struct {
 	Next   int
 	Totals int
 	More   bool
+	// Below is the row at Next as it is, where a new row goes: its cells can hold formulas or
+	// formats already.
+	Below Row
 }
 
 // ErrNoTable is a tab with no header row a table can be read from.
@@ -101,15 +104,25 @@ func text(c google.Cell) bool {
 	return c.Text != nil && strings.TrimSpace(*c.Text) != "" && c.Formula == ""
 }
 
-// aggregateRe is a formula that sums up a run of cells of one column, as a totals row's do.
-var aggregateRe = regexp.MustCompile(`(?i)^=\s*(SUM|SUBTOTAL|AVERAGE|COUNT|COUNTA|MIN|MAX)\s*\((?:\s*\d+\s*,)?\s*\$?([A-Z]+)\$?\d+\s*:\s*\$?([A-Z]+)\$?\d+\s*\)\s*$`)
+var (
+	// aggregateRe is a function that sums up cells, and rangeRe a run of cells of one column,
+	// closed (B2:B9) or open (B2:B).
+	aggregateRe = regexp.MustCompile(`(?i)\b(SUM|SUMIF|SUMIFS|SUBTOTAL|AVERAGE|AVERAGEIF|COUNT|COUNTA|COUNTIF|COUNTIFS|MIN|MAX|AGGREGATE)\s*\(`)
+	rangeRe     = regexp.MustCompile(`(?i)\$?\b([A-Z]{1,3})\$?\d*\s*:\s*\$?([A-Z]{1,3})\$?\d*\b`)
+)
 
-// totals says whether row r closes the table: one of its cells sums up the column it is in.
+// totals says whether row r sums up the table: one of its cells is a formula that adds up, counts
+// or averages a run of the column it is in, however it is wrapped.
 func totals(r Row, cols []Column) bool {
 	for _, c := range cols {
-		m := aggregateRe.FindStringSubmatch(r.Cell(c.Index).Formula)
-		if m != nil && strings.EqualFold(m[2], c.Letter) && strings.EqualFold(m[3], c.Letter) {
-			return true
+		f := r.Cell(c.Index).Formula
+		if f == "" || !aggregateRe.MatchString(f) {
+			continue
+		}
+		for _, m := range rangeRe.FindAllStringSubmatch(f, -1) {
+			if strings.EqualFold(m[1], c.Letter) && strings.EqualFold(m[2], c.Letter) {
+				return true
+			}
 		}
 	}
 	return false
@@ -118,8 +131,10 @@ func totals(r Row, cols []Column) bool {
 // Detect reads grid, the top left of a tab, as a table: the header is the first of the top rows
 // with two or more cells of text, and the table's columns run to its last named one. A row is an
 // entry when someone typed a value in it: formulas copied down and unticked checkboxes do not
-// make one. A row that sums up a column ends the table. more says the tab has rows below grid.
-func Detect(tab google.Tab, grid [][]google.Cell, more bool) (Table, error) {
+// make one. A row that sums up a column ends the table, unless it comes before any entry, as a
+// totals row kept above the rows does. asked is how many rows were read: the tab has more when
+// it is taller.
+func Detect(tab google.Tab, grid [][]google.Cell, asked int) (Table, error) {
 	t := Table{Tab: tab, Header: -1, Totals: -1}
 	for i := 0; i < len(grid) && i < headerScan; i++ {
 		named := 0
@@ -160,6 +175,10 @@ func Detect(tab google.Tab, grid [][]google.Cell, more bool) (Table, error) {
 	for i := t.Header + 1; i < len(grid); i++ {
 		r := Row{Index: i, Cells: grid[i]}
 		if totals(r, t.Columns) {
+			if len(t.Rows) == 0 {
+				t.Next = i + 1
+				continue
+			}
 			t.Totals = i
 			break
 		}
@@ -171,8 +190,13 @@ func Detect(tab google.Tab, grid [][]google.Cell, more bool) (Table, error) {
 			}
 		}
 	}
-	// The entries go on past what was read only when the tab does and they reach its last rows.
-	t.More = more && t.Totals < 0 && t.Next >= len(grid)-5
+	t.Below = Row{Index: t.Next}
+	if t.Next < len(grid) {
+		t.Below.Cells = grid[t.Next]
+	}
+	// The entries go on past what was read only when the tab does and they reach the last rows
+	// asked for; Google leaves trailing empty rows out, so what came back is no measure.
+	t.More = tab.Rows > asked && t.Totals < 0 && t.Next >= asked-5
 	for i := range t.Columns {
 		t.Columns[i] = profile(t.Columns[i], t.Rows, grid, t.Header)
 	}

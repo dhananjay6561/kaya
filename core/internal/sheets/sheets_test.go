@@ -46,7 +46,7 @@ func tracker() [][]google.Cell {
 
 func table(t *testing.T) Table {
 	t.Helper()
-	tb, err := Detect(google.Tab{ID: 7, Title: "2026"}, tracker(), false)
+	tb, err := Detect(google.Tab{ID: 7, Title: "2026"}, tracker(), 2000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestDetectFindsTheHeaderAndWhatEachColumnHolds(t *testing.T) {
 			t.Errorf("%q missing from:\n%s", want, card)
 		}
 	}
-	if _, err := Detect(google.Tab{}, [][]google.Cell{{num(1, "1", "", "")}, {str("only one")}}, false); !errors.Is(err, ErrNoTable) {
+	if _, err := Detect(google.Tab{}, [][]google.Cell{{num(1, "1", "", "")}, {str("only one")}}, 2000); !errors.Is(err, ErrNoTable) {
 		t.Errorf("a tab with no header: %v", err)
 	}
 }
@@ -170,7 +170,7 @@ func TestColumnsThatReadAlikeAreNeverGuessed(t *testing.T) {
 		{str("Amount (₹)"), str("Amount ($)"), str("Last updated"), str("Date"), str("Date")},
 		{num(1, "1", "", ""), num(2, "2", "", ""), str("x"), str("y"), str("z")},
 	}
-	tb, err := Detect(google.Tab{}, grid, false)
+	tb, err := Detect(google.Tab{}, grid, 2000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestRowsAreEntriesOnlyWhenSomeoneTypedThem(t *testing.T) {
 	for range 30 {
 		grid = append(grid, []google.Cell{{}, unticked, copied})
 	}
-	tb, err := Detect(google.Tab{}, grid, false)
+	tb, err := Detect(google.Tab{}, grid, 2000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestATotalsRowClosesTheTable(t *testing.T) {
 		{str("Total"), formula("=SUM(B2:B3)", "300", 300)},
 		{str("note below"), num(5, "5", "", "")},
 	}
-	tb, err := Detect(google.Tab{}, grid, false)
+	tb, err := Detect(google.Tab{}, grid, 2000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestATotalsRowClosesTheTable(t *testing.T) {
 
 func TestOnlyASureMatchMayBeWritten(t *testing.T) {
 	grid := [][]google.Cell{{str("Name"), str("City")}, {str("Rakesh Kumar"), str("Delhi")}, {str("Acme Corp"), str("Pune")}, {str("Acme Pvt Ltd"), str("Goa")}}
-	tb, _ := Detect(google.Tab{}, grid, false)
+	tb, _ := Detect(google.Tab{}, grid, 2000)
 	name, _ := tb.Column("Name")
 	for value, sure := range map[string]bool{"Ramesh Kumar": false, "Acme Inc": false, "acme pvt. ltd.": true, "Rakesh Kumar": true, "Acme": false} {
 		if got := tb.Find(&name, value); got.Sure != sure {
@@ -264,5 +264,56 @@ func TestNumbersKeepTheirColumnsFormat(t *testing.T) {
 	var p *Problem
 	if _, err := Prepare(ctc, "50%"); !errors.As(err, &p) {
 		t.Fatalf("a percent in an amount column was taken: %v", err)
+	}
+}
+
+func TestTotalsRowsAreFoundAboveAndBelowHoweverWritten(t *testing.T) {
+	head := []google.Cell{str("Item"), str("Amount")}
+	rent, food := []google.Cell{str("Rent"), num(200, "200", "", "")}, []google.Cell{str("Food"), num(100, "100", "", "")}
+	for name, c := range map[string]struct {
+		grid         [][]google.Cell
+		rows, totals int
+		total        string
+	}{
+		"open total above":   {grid: [][]google.Cell{head, {str("Total"), formula("=SUM(B3:B)", "300", 300)}, rent, food}, rows: 2, totals: -1, total: "total 300"},
+		"closed total above": {grid: [][]google.Cell{head, {str("Total"), formula("=SUM(B3:B10)", "300", 300)}, rent, food}, rows: 2, totals: -1, total: "total 300"},
+		"wrapped below":      {grid: [][]google.Cell{head, rent, food, {str("Total"), formula("=ROUND(SUM(B2:B3),2)", "300", 300)}}, rows: 2, totals: 3, total: "total 300"},
+		"sumif below":        {grid: [][]google.Cell{head, rent, food, {str("Rent only"), formula(`=SUMIF(A2:A3,"Rent",B2:B3)`, "200", 200)}}, rows: 2, totals: 3, total: "total 300"},
+	} {
+		tb, err := Detect(google.Tab{}, c.grid, 2000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tb.Rows) != c.rows || tb.Totals != c.totals || !strings.Contains(tb.Card("x"), c.total) {
+			t.Errorf("%s: rows %d totals %d, card:\n%s", name, len(tb.Rows), tb.Totals, tb.Card("x"))
+		}
+	}
+}
+
+func TestMoreGoesByTheRowsAskedForNotThoseGoogleSent(t *testing.T) {
+	grid := [][]google.Cell{{str("A"), str("B")}, {str("x"), str("y")}}
+	tb, _ := Detect(google.Tab{Rows: 5000}, grid, 2000)
+	if tb.More {
+		t.Error("a tall tab with two rows of entries was said to have more")
+	}
+	for range 2000 {
+		grid = append(grid, []google.Cell{str("x"), str("y")})
+	}
+	tb, _ = Detect(google.Tab{Rows: 5000}, grid[:2000], 2000)
+	if !tb.More {
+		t.Error("entries that reach the last row asked for must be said to go on")
+	}
+}
+
+func TestAnUpdateKeepsTheCellsOwnFormat(t *testing.T) {
+	tb := table(t)
+	ctc, _ := tb.Column("CTC")
+	own := num(5, "$5", "CURRENCY", "$#,##0")
+	got, err := PrepareFor(ctc, "500", own)
+	if err != nil || got.FormatType != "" {
+		t.Fatalf("a cell with a format of its own keeps it: %+v %v", got, err)
+	}
+	if got, _ := PrepareFor(ctc, "500", google.Cell{}); got.FormatType != "CURRENCY" {
+		t.Fatalf("a cell with no format takes the column's: %+v", got)
 	}
 }
