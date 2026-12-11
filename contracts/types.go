@@ -155,6 +155,47 @@ type ReplyTo struct {
 	SenderJID string `json:"sender_jid"`
 }
 
+// What the extract service makes of a file.
+const (
+	ExtractPDF   = "pdf"
+	ExtractImage = "image"
+	ExtractDOCX  = "docx"
+	ExtractText  = "text"
+
+	ExtractTextLayer = "text_layer"
+	ExtractOCR       = "ocr"
+	ExtractWord      = "docx"
+	ExtractPlain     = "plain"
+
+	ExtractUnsupported = "unsupported"
+	ExtractUnreadable  = "unreadable"
+	ExtractTooLarge    = "too_large"
+	ExtractBusy        = "busy"
+	ExtractTimeout     = "timeout"
+)
+
+// ExtractResult is the extract service's answer about one file: its text, or an Error code and
+// nothing else. Pages and PagesRead are pointers so a result with text always carries them, even
+// as 0.
+type ExtractResult struct {
+	Version   int     `json:"version"`
+	Kind      string  `json:"kind,omitempty"`
+	Method    string  `json:"method,omitempty"`
+	Pages     *int    `json:"pages,omitempty"`
+	PagesRead *int    `json:"pages_read,omitempty"`
+	Text      *string `json:"text,omitempty"`
+	Truncated *bool   `json:"truncated,omitempty"`
+	Error     string  `json:"error,omitempty"`
+}
+
+// NewExtractText is a result that carries text.
+func NewExtractText(kind, method string, pages, read int, text string, truncated bool) ExtractResult {
+	return ExtractResult{Version: Version, Kind: kind, Method: method, Pages: &pages, PagesRead: &read, Text: &text, Truncated: &truncated}
+}
+
+// NewExtractError is a result that says why there is no text.
+func NewExtractError(code string) ExtractResult { return ExtractResult{Version: Version, Error: code} }
+
 // NewEvent wraps data in an envelope with a fresh id and the current UTC time.
 func NewEvent(t EventType, data any) (Event, error) {
 	raw, err := json.Marshal(data)

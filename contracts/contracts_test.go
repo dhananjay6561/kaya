@@ -279,3 +279,47 @@ func TestNewSendRequestRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+func TestValidExtractResultSamplesRoundTripThroughGoTypes(t *testing.T) {
+	v := validator(t)
+	for name, raw := range loadSamples(t, "extract-result", "valid") {
+		t.Run(name, func(t *testing.T) {
+			r, err := v.DecodeExtractResult(raw)
+			if err != nil {
+				t.Fatalf("valid sample rejected: %v", err)
+			}
+			out, err := v.EncodeExtractResult(r)
+			if err != nil {
+				t.Fatalf("re-encode rejected: %v", err)
+			}
+			sameJSON(t, raw, out)
+		})
+	}
+}
+
+func TestInvalidExtractResultSamplesAreRejected(t *testing.T) {
+	v := validator(t)
+	for name, raw := range loadSamples(t, "extract-result", "invalid") {
+		t.Run(name, func(t *testing.T) {
+			if _, err := v.DecodeExtractResult(raw); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("invalid sample accepted: %v", err)
+			}
+		})
+	}
+}
+
+func TestExtractResultBuildersFitTheSchema(t *testing.T) {
+	v := validator(t)
+	for _, r := range []ExtractResult{
+		NewExtractText(ExtractPDF, ExtractTextLayer, 0, 0, "", false),
+		NewExtractText(ExtractImage, ExtractOCR, 1, 1, "Hall ticket", true),
+		NewExtractError(ExtractTimeout),
+	} {
+		if _, err := v.EncodeExtractResult(r); err != nil {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+	if _, err := v.EncodeExtractResult(ExtractResult{Version: Version, Kind: ExtractPDF}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a result with a kind and no text was encoded: %v", err)
+	}
+}

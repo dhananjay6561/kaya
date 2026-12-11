@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kaya.invalid/contracts/v1/extract-result.schema.json",
+  "title": "ExtractResult",
+  "description": "What the extract service answers core about one file: the text in it, or why there is none. The service reads the file it is sent and nothing else, has no network beyond core, and keeps nothing (see 'How services talk' in docs/ARCHITECTURE.md).",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "description": "What the file turned out to be, by its first bytes, never by its name",
+      "enum": ["pdf", "image", "docx", "text"]
+    },
+    "method": {
+      "description": "How the text was read: the PDF's own text layer, OCR of pages or a photo, the Word file's XML, or the file as plain text",
+      "enum": ["text_layer", "ocr", "docx", "plain"]
+    },
+    "pages": {
+      "description": "Pages in the file (1 for a photo or a text file)",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "pages_read": {
+      "description": "Pages whose text is in text; fewer than pages when the file was longer than the service reads",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 100000
+    },
+    "truncated": {
+      "description": "True when text stops before the end of what was read",
+      "type": "boolean"
+    },
+    "error": {
+      "description": "Why no text came out: unsupported (not a kind the service reads), unreadable (damaged or locked), too_large, busy, timeout",
+      "enum": ["unsupported", "unreadable", "too_large", "busy", "timeout"]
+    }
+  },
+  "required": ["version"],
+  "oneOf": [
+    {
+      "required": ["kind", "method", "pages", "pages_read", "text", "truncated"],
+      "not": {"required": ["error"]}
+    },
+    {
+      "required": ["error"],
+      "not": {
+        "anyOf": [
+          {"required": ["kind"]},
+          {"required": ["method"]},
+          {"required": ["pages"]},
+          {"required": ["pages_read"]},
+          {"required": ["text"]},
+          {"required": ["truncated"]}
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false
+}
