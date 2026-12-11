@@ -66,7 +66,10 @@ type opened struct {
 func spreadsheet(ctx context.Context, book SheetBook, acc google.Account, name string) (google.SpreadsheetFile, error) {
 	name = strings.TrimSpace(name)
 	if google.ValidSpreadsheetID(name) {
-		return google.SpreadsheetFile{ID: name}, nil
+		// A long name can look like an id: it is taken as one only when a spreadsheet has it.
+		if _, err := book.Book(ctx, acc.Email, name); err == nil {
+			return google.SpreadsheetFile{ID: name}, nil
+		}
 	}
 	if name == "" {
 		return google.SpreadsheetFile{}, agent.Problemf("say which spreadsheet; sheets_find lists them")
@@ -166,7 +169,7 @@ func open(ctx context.Context, book SheetBook, accounts GoogleLister, account, s
 	if err != nil {
 		return opened{}, sheetFailure(err, acc.Email)
 	}
-	table, err := sheets.Detect(t, grid, t.Rows > maxSheetRows)
+	table, err := sheets.Detect(t, grid, t.Rows > rows)
 	if errors.Is(err, sheets.ErrNoTable) {
 		return opened{}, agent.Problemf("tab %q of %q has no header row (a row of column names near the top), so it cannot be read as a table", shown(t.Title, 40), shown(b.Title, 60))
 	}
@@ -239,8 +242,8 @@ func SheetRead(book SheetBook, accounts GoogleLister) agent.Tool {
 		Name: "sheet_read",
 		Description: "Read a tab of one of the owner's Google Sheets as a table: its columns and what each holds, counts of " +
 			"each dropdown choice and totals of number columns (worked out by code), and its rows, or only the rows whose " +
-			"cells match find. sheet is the spreadsheet's id from sheets_find or its name; tab is the tab's name, or leave it " +
-			"for the first tab.",
+			"cells match find. sheet is the spreadsheet as they named it (\"job tracker\") or its id; tab is the tab's " +
+			"name, or leave it for the first tab. Use it, never a question to them, to learn a sheet's tabs and columns.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {

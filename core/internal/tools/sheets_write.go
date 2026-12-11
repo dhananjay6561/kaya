@@ -45,17 +45,63 @@ type sheetPlace struct {
 	TabID int64  `json:"tab_id"`
 	Rows  int    `json:"rows"`
 	Cols  int    `json:"cols"`
+	// Header and Headers are the header row and its cells as DJ was shown them: an action runs
+	// only while they still read the same, so a column moved in between can never take a value
+	// meant for another.
+	Header  int      `json:"header"`
+	Headers []string `json:"headers"`
 }
 
 func placeOf(o opened) sheetPlace {
 	return sheetPlace{
 		Email: o.email, ID: o.file.ID, Book: o.file.Name, Tab: o.table.Tab.Title, TabID: o.table.Tab.ID,
-		Rows: o.table.Tab.Rows, Cols: min(max(o.table.Tab.Cols, 1), maxSheetCols),
+		Rows: o.table.Tab.Rows, Cols: min(max(o.table.Tab.Cols, 1), maxSheetCols), Header: o.table.Header, Headers: o.table.Headers(),
 	}
 }
 
-// asked is how a value reads in the question DJ answers.
-func asked(s string) string { return text.Clip(unformatted(plain(s)), 120) }
+// errMoved is a tab whose columns or layout changed since DJ was asked.
+var errMoved = errors.New("the sheet changed since they were asked")
+
+// settle finds the place's tab again by its id, for its name now, and checks its header still
+// reads as DJ was shown it.
+func settle(ctx context.Context, book SheetBook, p *sheetPlace) (google.Tab, error) {
+	b, err := book.Book(ctx, p.Email, p.ID)
+	if err != nil {
+		return google.Tab{}, err
+	}
+	var current google.Tab
+	for _, t := range b.Tabs {
+		if t.ID == p.TabID {
+			current = t
+		}
+	}
+	if current.Title == "" {
+		return google.Tab{}, errMoved
+	}
+	p.Tab, p.Rows = current.Title, current.Rows
+	grid, err := book.Cells(ctx, p.Email, p.ID, p.Tab, p.Header+1, p.Cols)
+	if err != nil {
+		return google.Tab{}, err
+	}
+	for i, want := range p.Headers {
+		if strings.Join(strings.Fields(cellAt(grid, p.Header, i).Shown), " ") != want {
+			return google.Tab{}, errMoved
+		}
+	}
+	return current, nil
+}
+
+// movedAnswer is what DJ is told when the sheet changed under an action.
+func movedAnswer(p sheetPlace) string {
+	return "\"" + p.Book + "\" changed since I asked you (a tab or its columns moved), so I changed nothing. Ask me again and I'll look at it afresh."
+}
+
+// asked is how a value reads in the question DJ answers: whole, as it is written, up to the most
+// a value may be.
+func asked(s string) string { return text.Clip(unformatted(plain(s)), maxSheetValue) }
+
+// maxSheetValue is the longest value written: all of it fits in the question DJ answers.
+const maxSheetValue = 300
 
 type sheetValueArg struct {
 	Column string `json:"column"`
@@ -91,6 +137,12 @@ func cellsFor(ctx context.Context, t sheets.Table, row sheets.Row, values []shee
 		if seen[c.Index] {
 			return nil, agent.Problemf("%s is set twice; give it once", c.Name)
 		}
+		if target := row.Cell(c.Index); target.Formula != "" || target.Computed {
+			return nil, agent.Problemf("row %d's %s is worked out by a formula, so it cannot be written", row.Number(), c.Label())
+		}
+		if len([]rune(strings.TrimSpace(v.Value))) > maxSheetValue {
+			return nil, agent.Problemf("the value for %s is longer than %d characters; keep it shorter", c.Name, maxSheetValue)
+		}
 		seen[c.Index] = true
 		typed, err := sheets.Prepare(c, v.Value)
 		var p *sheets.Problem
@@ -104,7 +156,7 @@ func cellsFor(ctx context.Context, t sheets.Table, row sheets.Row, values []shee
 			return nil, err
 		}
 		out = append(out, sheetCell{
-			Col: c.Index, Name: c.Name, Value: typed.Value, FormatType: typed.FormatType, FormatPattern: typed.FormatPattern,
+			Col: c.Index, Name: c.Label(), Value: typed.Value, FormatType: typed.FormatType, FormatPattern: typed.FormatPattern,
 			Old: strings.TrimSpace(row.Cell(c.Index).Shown), New: typed.Shown,
 		})
 	}
@@ -150,7 +202,9 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 			"shown to them and made only if they reply yes, so call it straight away when they ask to update, mark or " +
 			"change something in a sheet. The row is found by what one of its cells holds (find, in column, such as the " +
 			"company's name); give each value in the form its column takes, as sheet_read shows. When more than one row " +
-			"could be meant, it says so: then ask them which.",
+			"could be meant, it says so: then ask them which." +
+			" sheet is the spreadsheet as they named it (\"job tracker\") or its id: the tool finds it, the row and the " +
+			"columns from their words. Never ask them for an id, a tab or a column's exact header first.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -159,7 +213,7 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 				"find": {"type": "string", "maxLength": 200, "description": "What the row holds, such as the company's name."},
 				"column": {"type": "string", "maxLength": 100, "description": "The column find is in, by its header."},
 				"set": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {
-					"column": {"type": "string", "maxLength": 100}, "value": {"type": "string", "maxLength": 2000}},
+					"column": {"type": "string", "maxLength": 100}, "value": {"type": "string", "maxLength": 300}},
 					"required": ["column", "value"], "additionalProperties": false}},
 				"account": {"type": "string"}
 			},
@@ -183,6 +237,9 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 			o, err := open(ctx, book, accounts, args.Account, args.Sheet, args.Tab)
 			if err != nil {
 				return actions.Proposal{}, err
+			}
+			if o.table.More {
+				return actions.Proposal{}, agent.Problemf("that tab has more rows than Kaya reads (%d), so the row meant may be one not read; tell them", maxSheetRows)
 			}
 			row, err := oneRow(o.table, args.Column, args.Find)
 			if err != nil {
@@ -224,6 +281,10 @@ func oneRow(t sheets.Table, column, find string) (sheets.Row, error) {
 	switch {
 	case len(found.Best) == 0:
 		return sheets.Row{}, agent.Problemf("no row holds %q; read the sheet with sheet_read to see its rows, or ask them", text.Clip(plain(find), 80))
+	case len(found.Best) == 1 && !found.Sure:
+		m := found.Best[0]
+		return sheets.Row{}, agent.Problemf("no row is exactly %q; the closest is row %d (%s). Ask them whether that is the one, and if so use its exact name",
+			text.Clip(plain(find), 80), m.Row.Number(), rowName(t, m.Row))
 	case len(found.Best) > 1:
 		lines := make([]string, 0, len(found.Best))
 		for _, m := range found.Best[:min(len(found.Best), 6)] {
@@ -235,6 +296,9 @@ func oneRow(t sheets.Table, column, find string) (sheets.Row, error) {
 }
 
 func sheetProposal(ctx context.Context, ownJID func(ctx context.Context) (string, error), kind, summary string, payload any) (actions.Proposal, error) {
+	if len([]rune(summary)) > maxSummary {
+		return actions.Proposal{}, agent.Problemf("that is more than fits in one question to them; do it in smaller parts, a few cells or rows at a time")
+	}
 	jid, err := ownJID(ctx)
 	if err != nil {
 		return actions.Proposal{}, err
@@ -246,7 +310,7 @@ func sheetProposal(ctx context.Context, ownJID func(ctx context.Context) (string
 	if err != nil {
 		return actions.Proposal{}, err
 	}
-	return actions.Proposal{Kind: kind, TargetJID: jid, Summary: text.Clip(summary, maxSummary), Payload: raw}, nil
+	return actions.Proposal{Kind: kind, TargetJID: jid, Summary: summary, Payload: raw}, nil
 }
 
 // sheetDone turns a failure of a confirmed sheet action into what DJ is told.
@@ -319,6 +383,11 @@ func SheetUpdateExecutor(book SheetBook) actions.Executor {
 		if err := json.Unmarshal(a.Payload, &p); err != nil {
 			return "", err
 		}
+		if _, err := settle(ctx, book, &p.sheetPlace); errors.Is(err, errMoved) {
+			return movedAnswer(p.sheetPlace), nil
+		} else if err != nil {
+			return sheetDone(err, p.Email, "changed")
+		}
 		grid, err := readRows(ctx, book, p.sheetPlace, p.Row)
 		if err != nil {
 			return sheetDone(err, p.Email, "changed")
@@ -360,9 +429,8 @@ func readBack(ctx context.Context, book SheetBook, p sheetPlace, row int, cells 
 
 type sheetAddPayload struct {
 	sheetPlace
-	Header int         `json:"header"`
-	Next   int         `json:"next"`
-	Cells  []sheetCell `json:"cells"`
+	Next  int         `json:"next"`
+	Cells []sheetCell `json:"cells"`
 }
 
 // SheetAddRow adds a row below a table's last one, after DJ's yes.
@@ -372,14 +440,15 @@ func SheetAddRow(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 		Outward: true,
 		Description: "Add a row to a table in the owner's Google Sheet, below its last row. It adds nothing by itself: the " +
 			"row is shown to them and added only if they reply yes, so call it straight away when they ask to add or note " +
-			"something in a sheet. Give each value in the form its column takes, as sheet_read shows.",
+			"something in a sheet. Give each value in the form its column takes, as sheet_read shows. sheet is the " +
+			"spreadsheet as they named it (\"job tracker\") or its id; never ask them for an id or exact headers first.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"sheet": {"type": "string", "maxLength": 200},
 				"tab": {"type": "string", "maxLength": 100},
 				"values": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"type": "object", "properties": {
-					"column": {"type": "string", "maxLength": 100}, "value": {"type": "string", "maxLength": 2000}},
+					"column": {"type": "string", "maxLength": 100}, "value": {"type": "string", "maxLength": 300}},
 					"required": ["column", "value"], "additionalProperties": false}},
 				"account": {"type": "string"}
 			},
@@ -405,6 +474,9 @@ func SheetAddRow(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 			if o.table.More {
 				return actions.Proposal{}, agent.Problemf("that tab has more rows than Kaya reads (%d), so its last row is not known; tell them", maxSheetRows)
 			}
+			if o.table.Totals >= 0 {
+				return actions.Proposal{}, agent.Problemf("the table ends in a totals row (row %d); a row added below it would be left out of the totals. Tell them to add it above the totals row themselves, or to move the totals", o.table.Totals+1)
+			}
 			cells, err := cellsFor(ctx, o.table, sheets.Row{Index: o.table.Next}, args.Values)
 			if err != nil {
 				return actions.Proposal{}, err
@@ -418,7 +490,7 @@ func SheetAddRow(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 			if len(filled) == 0 {
 				return actions.Proposal{}, agent.Problemf("the row would be empty; give at least one value")
 			}
-			p := sheetAddPayload{sheetPlace: placeOf(o), Header: o.table.Header, Next: o.table.Next, Cells: filled}
+			p := sheetAddPayload{sheetPlace: placeOf(o), Next: o.table.Next, Cells: filled}
 			var b strings.Builder
 			fmt.Fprintf(&b, "Add a row to your Google Sheet \"%s\", tab \"%s\" (it becomes row %d):", asked(o.file.Name), asked(o.table.Tab.Title), o.table.Next+1)
 			for _, c := range filled {
@@ -437,30 +509,26 @@ func SheetAddRowExecutor(book SheetBook) actions.Executor {
 		if err := json.Unmarshal(a.Payload, &p); err != nil {
 			return "", err
 		}
-		b, err := book.Book(ctx, p.Email, p.ID)
+		current, err := settle(ctx, book, &p.sheetPlace)
+		if errors.Is(err, errMoved) {
+			return movedAnswer(p.sheetPlace), nil
+		}
 		if err != nil {
 			return sheetDone(err, p.Email, "added")
 		}
-		var current google.Tab
-		for _, t := range b.Tabs {
-			if t.ID == p.TabID {
-				current = t
-			}
-		}
-		if current.Title == "" {
-			return "The tab \"" + p.Tab + "\" is not in \"" + p.Book + "\" any more, so I added nothing.", nil
-		}
-		p.Tab, p.Rows = current.Title, current.Rows
-		grid, err := book.Cells(ctx, p.Email, p.ID, p.Tab, min(max(current.Rows, 1), maxSheetRows), p.Cols)
+		rows := min(max(current.Rows, 1), maxSheetRows)
+		grid, err := book.Cells(ctx, p.Email, p.ID, p.Tab, rows, p.Cols)
 		if err != nil {
 			return sheetDone(err, p.Email, "added")
 		}
-		table, err := sheets.Detect(current, grid, current.Rows > maxSheetRows)
-		if err != nil || table.Header != p.Header {
-			return "The table in \"" + p.Book + "\" is laid out differently since I asked you, so I added nothing. Ask me again.", nil
+		table, err := sheets.Detect(current, grid, current.Rows > rows)
+		if err != nil || table.Header != p.Header || table.More || table.Totals >= 0 {
+			return movedAnswer(p.sheetPlace), nil
 		}
+		// Only a row added since DJ was asked can be this one, run before: an earlier row that
+		// holds the same values is another entry.
 		for _, r := range table.Rows {
-			if r.Index < p.Next-1 {
+			if r.Index < p.Next {
 				continue
 			}
 			same := true
