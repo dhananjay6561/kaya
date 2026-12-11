@@ -99,8 +99,9 @@ type Config struct {
 	WebSearchURL string
 	// ExtractURL is the extract service documents are read through; "" turns reading documents off.
 	ExtractURL string
-	// DocumentsPerHour is the most files a hour the documents worker asks the gateway for, so it
-	// never crowds out a voice note DJ is waiting on; 0 stops it reading files from chats.
+	// DocumentsPerHour is the most files an hour the documents worker asks the gateway for, at most
+	// half the gateway's own default, so it never crowds out a voice note DJ is waiting on; 0 stops
+	// it asking for files.
 	DocumentsPerHour int
 	// DocumentsHistoryDays is how far back documents already in the chats are read (365).
 	DocumentsHistoryDays int
@@ -269,8 +270,8 @@ func Load(getenv func(string) string, baseDir string) (Config, error) {
 	if raw := strings.TrimSpace(getenv("DOCUMENTS_PER_HOUR")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		switch {
-		case err != nil || n < 0 || n > 60:
-			fail("DOCUMENTS_PER_HOUR", "must be a whole number from 0 (off) to 60")
+		case err != nil || n < 0 || n > 30:
+			fail("DOCUMENTS_PER_HOUR", "must be a whole number from 0 (off) to 30")
 		default:
 			cfg.DocumentsPerHour = n
 		}

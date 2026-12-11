@@ -144,11 +144,11 @@ func TestRejectsInvalidValuesWithAReason(t *testing.T) {
 	got := problems(t, env(valid,
 		"CORE_PORT", "70000", "DATABASE_URL", "http://localhost/kaya", "LOG_LEVEL", "loud",
 		"TIMEZONE", "India/Delhi", "GROQ_CONTEXT_TOKENS", "100", "TAGGING_TOKENS_PER_DAY", "100", "CHAT_LEARNING_TOKENS_PER_DAY", "100", "ALERTS_PER_HOUR", "-1",
-		"WEB_SEARCH_URL", "searxng:8080", "EXTRACT_URL", "ftp://extract", "DOCUMENTS_PER_HOUR", "61", "DOCUMENTS_HISTORY_DAYS", "-1",
+		"WEB_SEARCH_URL", "searxng:8080", "EXTRACT_URL", "ftp://extract", "DOCUMENTS_PER_HOUR", "31", "DOCUMENTS_HISTORY_DAYS", "-1",
 	))
 	for _, want := range []string{
 		"EXTRACT_URL: must be an http:// or https:// URL, or empty to turn reading documents off",
-		"DOCUMENTS_PER_HOUR: must be a whole number from 0 (off) to 60",
+		"DOCUMENTS_PER_HOUR: must be a whole number from 0 (off) to 30",
 		"DOCUMENTS_HISTORY_DAYS: must be a whole number from 0 (only new files) to 3650",
 		"CORE_PORT: must be between 1 and 65535",
 		"DATABASE_URL: must be a postgres:// URL",
