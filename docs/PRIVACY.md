@@ -30,7 +30,10 @@ Google Cloud project (see [GOOGLE.md](GOOGLE.md)), on Google's own screen.
   is unread or one you sent, its subject, its first words and its text; a link anywhere in it is
   shown to the model by its site only, never whole, since a link in a mail can be a password
   reset; an attached file is named, and opened only when you ask about it, to read its text on your
-  computer as with the files in your chats. Your Drive, in the narrowest form
+  computer as with the files in your chats. Your spreadsheets (all of them, read and write:
+  your choice for a personal assistant), found by name through the names of your Drive files:
+  Kaya reads a sheet when you ask about it, and changes one only after your yes, which shows the
+  exact change; nothing it writes from someone else's words can run as a formula. Your Drive, in the narrowest form
   Google has: Kaya can add a file and can see, list and share only the files it added itself,
   never anything else in your Drive. A file goes there only when you sent it to your own chat
   and said yes to the upload, and it is private to you until you say yes to opening it to its

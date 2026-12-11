@@ -85,7 +85,9 @@ Only what the Google tools built so far need, all on one Google screen:
 | See the list of your calendars | To read every calendar you keep shown, not only your main one |
 | View your email messages and settings | To find and read a mail when you ask. Kaya reads who a mail is from and to, where it asks for answers to go, Google's check of the sender, its subject and its text; a file attached to it only when you ask about that file, read on your own machine |
 | Send email on your behalf | To send a mail after your yes, which shows you all of it and who it really goes to. This permission can only send: it cannot read, change or delete anything. It is asked for only when sending for you is on (`SENDS_PER_HOUR`) |
-| See, edit, create and delete only the specific Google Drive files you use with this app | To put a file you sent Kaya into your Drive after your yes, and to share one of those files by link after another yes. Kaya cannot see, open or change any other file in your Drive |
+| See, edit, create and delete only the specific Google Drive files you use with this app | To put a file you sent Kaya into your Drive after your yes, and to share one of those files by link after another yes, and to make a new spreadsheet after your yes. Kaya cannot open or change any other file in your Drive with this one |
+| See, edit, create and delete all your Google Sheets spreadsheets | To read any of your sheets when you ask, and to change one only after your yes, which shows you the exact change: a row's cells before and after, a row to add, a summary or chart to add. Values someone else wrote go in as plain text, never as a formula |
+| See information about your Google Drive files | To find a spreadsheet by its name. It shows file names and dates, never what is in a file |
 
 If you connected before a tool existed, Kaya
 asks you to connect once more when you first use it. With calendar access Google shows a "Google

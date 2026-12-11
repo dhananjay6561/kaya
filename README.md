@@ -57,7 +57,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 - **Tells you what needs you.** Alerts, tasks and summaries from your chats.
 - **Searches the web and reads links.** It answers from live pages and gives you the link.
 - **Understands voice notes and documents.** Voice notes become text, and Kaya answers from the PDFs and photos of papers you get, read on your machine.
-- **Works with your Google Calendar, Gmail and Drive.** Ask what is on, what came in, to answer a mail, or to save a file you sent, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
+- **Works with your Google Calendar, Gmail, Drive and Sheets.** Ask what is on, what came in, to answer a mail, to save a file, or to update a tracker and chart it, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
 
 ## Safety and privacy principles
 
@@ -526,6 +526,7 @@ kaya/
 │                       tagging (tags and tasks), summary, agent (tool registry and loop), tools,
 │                       alerts, actions (confirm-before-act), jobs (reminders, scheduler),
 │                       voice (transcription), web (SearXNG client), documents (reading files),
+                       sheets (a tab read as a table, rows matched, values typed),
 │                       google (OAuth login, sealed tokens)
 ├── gateway/            Go WhatsApp gateway (its own Go module)
 │   ├── cmd/gateway/    main package: serve, pair, media, healthcheck
@@ -785,7 +786,7 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 | 5. Voice notes | Transcription, spoken commands (built) | 🟨 |
 | 6. Sending as you | Messages to contacts and groups after confirmation, with rate limits (built); auto-reply in chosen chats | 🟨 |
 | 7. Web | Web search through SearXNG, reading pages from links or results, research answers comparing two sites (built); maps and directions | 🟨 |
-| 8. Google | Connecting an account by asking, Calendar, Gmail, Drive, reading documents (built); Sheets | 🟨 |
+| 8. Google | Connecting an account by asking, Calendar, Gmail, Drive, reading documents, Sheets with charts and summaries (built) | 🟨 |
 | 8T. Tasks | Work run over days: goals and deadlines, loops closed across channels, an action ledger, decision prompts, autonomy, weekly recap | ⬜ |
 | 9. Documents | PPT and PDF from a topic or chat, uploaded to Drive | ⬜ |
 | 10. Scheduler | Persistent jobs, plain-language schedules, reminders (built); morning brief | 🟨 |
