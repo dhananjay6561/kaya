@@ -102,7 +102,7 @@ func spreadsheet(ctx context.Context, book SheetBook, acc google.Account, name s
 	for i, f := range found {
 		names[i] = fmt.Sprintf("%s (id %s)", shown(f.Name, 60), f.ID)
 	}
-	return google.SpreadsheetFile{}, agent.Problemf("more than one spreadsheet could be meant: %s. Ask them which", strings.Join(names, "; "))
+	return google.SpreadsheetFile{}, agent.Quotingf(strings.Join(names, "\n"), "more than one spreadsheet could be meant; they are below. Ask them which")
 }
 
 // tab settles on a tab by its name, or the first one shown when none is named.
@@ -142,7 +142,7 @@ func tab(b google.Book, name string) (google.Tab, error) {
 	for i, t := range b.Tabs {
 		titles[i] = shown(t.Title, 40)
 	}
-	return google.Tab{}, agent.Problemf("%q is not one tab of it; its tabs are %s", name, strings.Join(titles, ", "))
+	return google.Tab{}, agent.Quotingf(strings.Join(titles, "\n"), "%q is not one tab of it; its tabs are below", name)
 }
 
 // open reads a tab of a spreadsheet as a table.
@@ -169,14 +169,20 @@ func open(ctx context.Context, book SheetBook, accounts GoogleLister, account, s
 	if err != nil {
 		return opened{}, sheetFailure(err, acc.Email)
 	}
-	table, err := sheets.Detect(t, grid, t.Rows > rows)
+	table, err := sheets.Detect(t, grid, rows)
 	if errors.Is(err, sheets.ErrNoTable) {
-		return opened{}, agent.Problemf("tab %q of %q has no header row (a row of column names near the top), so it cannot be read as a table", shown(t.Title, 40), shown(b.Title, 60))
+		return opened{}, agent.Quotingf("Tab: "+shown(t.Title, 40)+"\nSpreadsheet: "+shown(b.Title, 60), "that tab has no header row (a row of column names near the top), so it cannot be read as a table")
 	}
 	if err != nil {
 		return opened{}, err
 	}
 	return opened{email: acc.Email, file: file, book: b, table: table}, nil
+}
+
+// notColumn is the problem of a column name that is not one column of the table: the table's
+// columns, which anyone who can edit the sheet named, are shown fenced.
+func notColumn(name string, t sheets.Table) error {
+	return agent.Quotingf(strings.Join(t.Names(), "\n"), "%q is not one column of it; its columns are below. Ask them which they mean if none fits", name)
 }
 
 // clipShown is a cell's text as the model gets it.
@@ -290,7 +296,7 @@ func SheetRead(book SheetBook, accounts GoogleLister) agent.Tool {
 				if args.Column != "" {
 					c, ok := o.table.Column(args.Column)
 					if !ok {
-						return "", agent.Problemf("%q is not a column of it; its columns are %s", args.Column, strings.Join(o.table.Names(), ", "))
+						return "", notColumn(args.Column, o.table)
 					}
 					in = &c
 				}

@@ -117,7 +117,7 @@ func grounded(ctx context.Context, c sheets.Column, value string) error {
 		return nil
 	}
 	if word := agent.NotOwnerWord(ctx, value); word != "" {
-		return agent.Problemf("%q is not a word they wrote, so it cannot go in the sheet; use only their own words for %s", word, c.Name)
+		return agent.Quotingf("Column: "+c.Label(), "%q is not a word they wrote, so it cannot go in the sheet; use only their own words for that column", word)
 	}
 	return nil
 }
@@ -132,22 +132,22 @@ func cellsFor(ctx context.Context, t sheets.Table, row sheets.Row, values []shee
 	for _, v := range values {
 		c, ok := t.Column(v.Column)
 		if !ok {
-			return nil, agent.Problemf("%q is not a column of it; its columns are %s", v.Column, strings.Join(t.Names(), ", "))
+			return nil, notColumn(v.Column, t)
 		}
 		if seen[c.Index] {
-			return nil, agent.Problemf("%s is set twice; give it once", c.Name)
+			return nil, agent.Quotingf("Column: "+c.Label(), "a column is set twice; give it once")
 		}
 		if target := row.Cell(c.Index); target.Formula != "" || target.Computed {
-			return nil, agent.Problemf("row %d's %s is worked out by a formula, so it cannot be written", row.Number(), c.Label())
+			return nil, agent.Quotingf("Column: "+c.Label(), "row %d's cell in that column is worked out by a formula, so it cannot be written", row.Number())
 		}
 		if len([]rune(strings.TrimSpace(v.Value))) > maxSheetValue {
-			return nil, agent.Problemf("the value for %s is longer than %d characters; keep it shorter", c.Name, maxSheetValue)
+			return nil, agent.Quotingf("Column: "+c.Label(), "the value for that column is longer than %d characters; keep it shorter", maxSheetValue)
 		}
 		seen[c.Index] = true
-		typed, err := sheets.Prepare(c, v.Value)
+		typed, err := sheets.PrepareFor(c, v.Value, row.Cell(c.Index))
 		var p *sheets.Problem
 		if errors.As(err, &p) {
-			return nil, agent.Problemf("%s", p.Message)
+			return nil, agent.Quotingf(p.Quoted, "%s", p.Message)
 		}
 		if err != nil {
 			return nil, err
@@ -241,10 +241,11 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 			if o.table.More {
 				return actions.Proposal{}, agent.Problemf("that tab has more rows than Kaya reads (%d), so the row meant may be one not read; tell them", maxSheetRows)
 			}
-			row, err := oneRow(o.table, args.Column, args.Find)
+			match, err := oneRow(o.table, args.Column, args.Find)
 			if err != nil {
 				return actions.Proposal{}, err
 			}
+			row := match.Row
 			cells, err := cellsFor(ctx, o.table, row, args.Set)
 			if err != nil {
 				return actions.Proposal{}, err
@@ -258,7 +259,11 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 			}
 			p := sheetUpdatePayload{sheetPlace: placeOf(o), Row: row.Index, Before: snapshot(o.table, row), Cells: cells}
 			var b strings.Builder
-			fmt.Fprintf(&b, "Change in your Google Sheet \"%s\", tab \"%s\", row %d (%s):", asked(o.file.Name), asked(o.table.Tab.Title), row.Number(), rowName(o.table, row))
+			fmt.Fprintf(&b, "Change in your Google Sheet \"%s\", tab \"%s\", row %d (%s", asked(o.file.Name), asked(o.table.Tab.Title), row.Number(), rowName(o.table, row))
+			if !strings.Contains(rowName(o.table, row), match.Column.Name+": ") {
+				fmt.Fprintf(&b, "; found by %s: %s", match.Column.Label(), asked(row.Cell(match.Column.Index).Shown))
+			}
+			b.WriteString("):")
 			for _, c := range cells {
 				fmt.Fprintf(&b, "\n%s: %s → %s", c.Name, cmpOr(asked(c.Old), "(empty)"), asked(c.New))
 			}
@@ -267,32 +272,33 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 	}
 }
 
-// oneRow is the one row find means, or a problem that lists the rows that could be meant.
-func oneRow(t sheets.Table, column, find string) (sheets.Row, error) {
+// oneRow is the one row find means, and the column it was found in, or a problem that shows the
+// rows that could be meant.
+func oneRow(t sheets.Table, column, find string) (sheets.Match, error) {
 	var in *sheets.Column
 	if strings.TrimSpace(column) != "" {
 		c, ok := t.Column(column)
 		if !ok {
-			return sheets.Row{}, agent.Problemf("%q is not a column of it; its columns are %s", column, strings.Join(t.Names(), ", "))
+			return sheets.Match{}, notColumn(column, t)
 		}
 		in = &c
 	}
 	found := t.Find(in, find)
 	switch {
 	case len(found.Best) == 0:
-		return sheets.Row{}, agent.Problemf("no row holds %q; read the sheet with sheet_read to see its rows, or ask them", text.Clip(plain(find), 80))
+		return sheets.Match{}, agent.Problemf("no row holds %q; read the sheet with sheet_read to see its rows, or ask them", text.Clip(plain(find), 80))
 	case len(found.Best) == 1 && !found.Sure:
 		m := found.Best[0]
-		return sheets.Row{}, agent.Problemf("no row is exactly %q; the closest is row %d (%s). Ask them whether that is the one, and if so use its exact name",
-			text.Clip(plain(find), 80), m.Row.Number(), rowName(t, m.Row))
+		return sheets.Match{}, agent.Quotingf(fmt.Sprintf("row %d: %s", m.Row.Number(), rowName(t, m.Row)),
+			"no row is exactly %q; the closest is the row below. Ask them whether that is the one, and if so use its exact name", text.Clip(plain(find), 80))
 	case len(found.Best) > 1:
 		lines := make([]string, 0, len(found.Best))
 		for _, m := range found.Best[:min(len(found.Best), 6)] {
 			lines = append(lines, fmt.Sprintf("row %d (%s)", m.Row.Number(), rowName(t, m.Row)))
 		}
-		return sheets.Row{}, agent.Problemf("more than one row could be meant: %s. Ask them which, naming the rows by what they hold", strings.Join(lines, "; "))
+		return sheets.Match{}, agent.Quotingf(strings.Join(lines, "\n"), "more than one row could be meant; they are below. Ask them which, naming the rows by what they hold")
 	}
-	return found.Best[0].Row, nil
+	return found.Best[0], nil
 }
 
 func sheetProposal(ctx context.Context, ownJID func(ctx context.Context) (string, error), kind, summary string, payload any) (actions.Proposal, error) {
@@ -477,7 +483,7 @@ func SheetAddRow(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 			if o.table.Totals >= 0 {
 				return actions.Proposal{}, agent.Problemf("the table ends in a totals row (row %d); a row added below it would be left out of the totals. Tell them to add it above the totals row themselves, or to move the totals", o.table.Totals+1)
 			}
-			cells, err := cellsFor(ctx, o.table, sheets.Row{Index: o.table.Next}, args.Values)
+			cells, err := cellsFor(ctx, o.table, o.table.Below, args.Values)
 			if err != nil {
 				return actions.Proposal{}, err
 			}
@@ -521,7 +527,7 @@ func SheetAddRowExecutor(book SheetBook) actions.Executor {
 		if err != nil {
 			return sheetDone(err, p.Email, "added")
 		}
-		table, err := sheets.Detect(current, grid, current.Rows > rows)
+		table, err := sheets.Detect(current, grid, rows)
 		if err != nil || table.Header != p.Header || table.More || table.Totals >= 0 {
 			return movedAnswer(p.sheetPlace), nil
 		}
