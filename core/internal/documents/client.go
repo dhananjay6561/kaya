@@ -1,0 +1,93 @@
+// Package documents keeps the text of files DJ received or sent: documents and photos in his
+// chats, and mail attachments he asks about. The extract service reads each file on this machine;
+// the text is stored, cut into pieces that are embedded, and found again by what it is about.
+package documents
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/dhananjay6561/kaya/contracts"
+)
+
+// Text is what one file gave.
+type Text struct {
+	Kind      string
+	Method    string
+	Pages     int
+	PagesRead int
+	Text      string
+	Truncated bool
+}
+
+// Error is why a file gave no text. Retry is true when the reader was busy or away, so the same
+// file may give text later; otherwise the file itself is the reason.
+type Error struct {
+	Code  string
+	Retry bool
+}
+
+func (e *Error) Error() string { return "documents: " + e.Code }
+
+// Codes a file can fail with, beyond the extract service's own.
+const (
+	Unavailable = "unavailable"
+)
+
+// Reader reads the text in a file.
+type Reader interface {
+	Read(ctx context.Context, body io.Reader, size int64) (Text, error)
+}
+
+// Client reads files through the extract service.
+type Client struct {
+	BaseURL   string
+	HTTP      *http.Client
+	Validator *contracts.Validator
+}
+
+// NewClient returns a Client for the extract service at baseURL.
+func NewClient(baseURL string, v *contracts.Validator) *Client {
+	return &Client{BaseURL: baseURL, HTTP: &http.Client{Timeout: 3 * time.Minute}, Validator: v}
+}
+
+// Read implements Reader.
+func (c *Client) Read(ctx context.Context, body io.Reader, size int64) (Text, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/extract", body)
+	if err != nil {
+		return Text{}, err
+	}
+	req.ContentLength = size
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Text{}, ctx.Err()
+		}
+		return Text{}, &Error{Code: Unavailable, Retry: true}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return Text{}, &Error{Code: Unavailable, Retry: true}
+	}
+	r, err := c.Validator.DecodeExtractResult(raw)
+	if err != nil {
+		if resp.StatusCode >= 500 {
+			return Text{}, &Error{Code: Unavailable, Retry: true}
+		}
+		return Text{}, fmt.Errorf("the extract service answered %d off the contract: %w", resp.StatusCode, err)
+	}
+	if r.Error != "" {
+		retry := r.Error == contracts.ExtractBusy || r.Error == contracts.ExtractTimeout
+		return Text{}, &Error{Code: r.Error, Retry: retry}
+	}
+	if r.Text == nil || r.Pages == nil || r.PagesRead == nil || r.Truncated == nil {
+		return Text{}, errors.New("the extract service answered text without its parts")
+	}
+	return Text{Kind: r.Kind, Method: r.Method, Pages: *r.Pages, PagesRead: *r.PagesRead, Text: *r.Text, Truncated: *r.Truncated}, nil
+}
