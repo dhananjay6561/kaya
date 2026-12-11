@@ -687,8 +687,10 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   its kind by its first bytes, never by its name: a PDF by its own text (`pdftotext -layout`, the
   first 50 pages), or, when that is thinner than 40 characters a page, by OCR of its first 10 pages,
   each drawn at 300 dots an inch (less for a page over 3,600 pixels a side, and never more than that
-  either way); a photo by OCR, refused over 50 million pixels; a Word file by its `word/document.xml`,
-  at most 20 MB of it; text as it is. OCR is tesseract with English and Hindi. Each tool runs with
+  either way, each page sized by `pdfinfo` alone, whose last lines are its own and not the PDF's
+  metadata); a photo by OCR, refused over 25 million pixels, decoded by Go and passed to tesseract
+  only as its first frame in a grayscale PNG made here; a Word file by its `word/document.xml`, at
+  most 20 MB of it, read token by token with its nesting counted (at most 256 deep); text as it is. OCR is tesseract with English and Hindi. Each tool runs with
   only `PATH`, `OMP_THREAD_LIMIT=1` and a temp folder in its environment, its output capped at 8 MB
   and killed at the file's deadline (120 s); a file over 25 MB is refused unread, one file is read at
   a time and another is answered `busy` at once, and the text is cut at 100,000 characters. Core's
@@ -696,12 +698,15 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   read and not yet (cut into pieces of about 1,200 characters, masked as chat chunks are, a piece the
   service refuses kept to be found by its words), then reads the files of the chats: documents of
   any chat back `DOCUMENTS_HISTORY_DAYS` (365) whose type or name is one the service reads, and photos
-  in direct chats stored after `document_reading.started_after`, those already downloaded first,
-  then the newest. It asks the gateway for one file at a time and for at most `DOCUMENTS_PER_HOUR`
-  (20) an hour, because the gateway's download queue is first in, first out and a voice note DJ is
-  waiting on must never queue behind old files; a file not in after 20 minutes, expired, failed, over
-  25 MB, of a kind the service does not read, or busy three times is kept as failed with a code. A
-  deleted message hides its document. `find_documents` fuses, as search does, the pieces nearest the
+  in direct chats stored after `document_reading.started_after` (documents stored after it too, so
+  0 days means only new ones), those already downloaded first, then the newest. It asks the gateway
+  for a file only when no document or photo is in the gateway's download queue (core may read which
+  messages are queued, a column grant, and nothing else of it), and for at most `DOCUMENTS_PER_HOUR`
+  (20, at most 30) an hour, because that queue is first in, first out and a voice note DJ is waiting
+  on must never stand behind old files. A file that expired or failed at the gateway, is over 25 MB,
+  is of a kind the service does not read, or timed out or could not be saved three times is kept as
+  failed with a code; the service being busy or away counts against no file. A deleted message's
+  document and its pieces are deleted, and never embedded. `find_documents` fuses, as search does, the pieces nearest the
   question in meaning with those, and the names and captions, that have any of its words (DJ's words
   are not the file's: "mera admit card"); `read_document` gives the pieces that bear on what is
   looked for, in their order with a gap marked, within 6,000 characters; `gmail_attachment` fetches a
