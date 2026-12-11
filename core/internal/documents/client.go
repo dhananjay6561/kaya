@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/dhananjay6561/kaya/contracts"
+	"github.com/dhananjay6561/kaya/kit/httpapi"
 )
 
 // Text is what one file gave.
@@ -56,6 +58,13 @@ func NewClient(baseURL string, v *contracts.Validator) *Client {
 	return &Client{BaseURL: baseURL, HTTP: &http.Client{Timeout: 3 * time.Minute}, Validator: v}
 }
 
+// Healthy says whether the extract service answers its health check.
+func (c *Client) Healthy(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return httpapi.Check(ctx, c.BaseURL+"/health") == nil
+}
+
 // Read implements Reader.
 func (c *Client) Read(ctx context.Context, body io.Reader, size int64) (Text, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/extract", body)
@@ -65,10 +74,16 @@ func (c *Client) Read(ctx context.Context, body io.Reader, size int64) (Text, er
 	req.ContentLength = size
 	req.Header.Set("Content-Type", "application/octet-stream")
 	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return Text{}, ctx.Err()
-		}
+	var netErr net.Error
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		return Text{}, ctx.Err()
+	case errors.As(err, &netErr) && netErr.Timeout():
+		// The file took longer than this client waits, which the service's own deadline should
+		// have stopped first: it counts as the file being slow, not the service being away.
+		return Text{}, &Error{Code: contracts.ExtractTimeout, Retry: true}
+	default:
 		return Text{}, &Error{Code: Unavailable, Retry: true}
 	}
 	defer func() { _ = resp.Body.Close() }()

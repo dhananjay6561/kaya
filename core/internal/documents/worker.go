@@ -270,9 +270,15 @@ func (w *Worker) handle(ctx context.Context, f file) (bool, error) {
 	case err == nil:
 	case ctx.Err() != nil:
 		return false, ctx.Err()
+	case errors.As(err, &failed) && failed.Code == Unavailable:
+		// A reader that is down is down for every file alike: wait for it, counting nothing
+		// against this one, and say so. One that is up and still failed failed on this file.
+		if checker, ok := w.o.Reader.(interface{ Healthy(context.Context) bool }); ok && !checker.Healthy(ctx) {
+			return false, errReaderAway
+		}
+		return w.again(ctx, src, failed.Code, nil)
 	case errors.As(err, &failed) && failed.Retry && failed.Code != codeTimeout:
-		// The reader is busy or away for every file alike: wait for it, and count nothing
-		// against this one.
+		// Busy reading another file: wait for it, counting nothing against this one.
 		return false, nil
 	case errors.As(err, &failed) && failed.Retry:
 		return w.again(ctx, src, failed.Code, nil)
@@ -303,6 +309,8 @@ const (
 	codeTooLarge = "too_large"
 	codeTimeout  = "timeout"
 )
+
+var errReaderAway = errors.New("the extract service is away")
 
 // ask asks the gateway for a file that is still with WhatsApp, unless a file of a chat is still in
 // the gateway's queue or the hour's files are used up. Looking at the queue itself, not at what
