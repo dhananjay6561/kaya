@@ -487,3 +487,14 @@ func (st *Store) rankParts(ctx context.Context, id int64, lookingFor string, n i
 	}
 	return rank, nil
 }
+
+// Mailed returns the document read from a mail's attachment at place part, or ErrNotFound.
+func (st *Store) Mailed(ctx context.Context, account, mailID string, part int) (int64, error) {
+	var id int64
+	err := st.DB.QueryRow(ctx, `SELECT id FROM documents WHERE mail_account = $1 AND mail_id = $2 AND part = $3 AND state = 'done'`,
+		account, mailID, part).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return id, err
+}
