@@ -151,7 +151,7 @@ WARNING: it asks for answers at another address than it came from: collect@evil.
 To: dev@example.com
 Sent: Sun 6 Dec 2026 14:02
 Subject: Verify at [link: bank-secure.example]
-Files attached (not read): invoice.pdf.exe, https___evil.example_x.pdf
+Files attached, by number (not read here): 1. invoice.pdf.exe, 2. https___evil.example_x.pdf
 Text (links shown by site only):
 Dear user,
 reset here: [link: bank-secure.example]

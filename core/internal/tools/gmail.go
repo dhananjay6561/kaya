@@ -284,10 +284,10 @@ func MailRead(book MailBook, accounts GoogleLister, zone *time.Location) agent.T
 				cmpOr(shown(m.Subject, maxMailSubject), "(no subject)"))
 			if len(m.Attachments) > 0 {
 				names := make([]string, 0, len(m.Attachments))
-				for _, f := range m.Attachments[:min(len(m.Attachments), 8)] {
-					names = append(names, text.Clip(strings.NewReplacer("/", "_", ":", "_").Replace(plain(f)), 60))
+				for i, f := range m.Attachments[:min(len(m.Attachments), 8)] {
+					names = append(names, fmt.Sprintf("%d. %s", i+1, text.Clip(strings.NewReplacer("/", "_", ":", "_").Replace(plain(f)), 60)))
 				}
-				b.WriteString("Files attached (not read): " + strings.Join(names, ", ") + "\n")
+				b.WriteString("Files attached, by number (not read here): " + strings.Join(names, ", ") + "\n")
 			}
 			b.WriteString("Text (links shown by site only):\n")
 			var lines []string
