@@ -65,8 +65,9 @@ func problems(err error) []string {
 
 // Validator checks payloads against the shared JSON Schemas.
 type Validator struct {
-	event       *jsonschema.Schema
-	sendRequest *jsonschema.Schema
+	event         *jsonschema.Schema
+	sendRequest   *jsonschema.Schema
+	extractResult *jsonschema.Schema
 }
 
 // NewValidator compiles the embedded schemas.
@@ -100,6 +101,9 @@ func NewValidator() (*Validator, error) {
 	if v.sendRequest, err = c.Compile(baseURL + "send-request.schema.json"); err != nil {
 		return nil, fmt.Errorf("compile send-request schema: %w", err)
 	}
+	if v.extractResult, err = c.Compile(baseURL + "extract-result.schema.json"); err != nil {
+		return nil, fmt.Errorf("compile extract-result schema: %w", err)
+	}
 	return v, nil
 }
 
@@ -119,6 +123,35 @@ func (v *Validator) ValidateEvent(raw []byte) error { return validate(v.event, r
 
 // ValidateSendRequest checks raw against the send-request schema.
 func (v *Validator) ValidateSendRequest(raw []byte) error { return validate(v.sendRequest, raw) }
+
+// ValidateExtractResult checks raw against the extract-result schema.
+func (v *Validator) ValidateExtractResult(raw []byte) error { return validate(v.extractResult, raw) }
+
+// EncodeExtractResult marshals r and refuses to return a payload that breaks the contract.
+func (v *Validator) EncodeExtractResult(r ExtractResult) ([]byte, error) {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := v.ValidateExtractResult(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// DecodeExtractResult validates raw and returns the typed result.
+func (v *Validator) DecodeExtractResult(raw []byte) (ExtractResult, error) {
+	if err := v.ValidateExtractResult(raw); err != nil {
+		return ExtractResult{}, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var r ExtractResult
+	if err := dec.Decode(&r); err != nil {
+		return ExtractResult{}, &ValidationError{Problems: []string{"/ does not fit the Go types"}}
+	}
+	return r, nil
+}
 
 // EncodeEvent marshals e and refuses to return a payload that breaks the contract.
 func (v *Validator) EncodeEvent(e Event) ([]byte, error) {
