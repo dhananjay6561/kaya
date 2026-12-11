@@ -239,7 +239,7 @@ func MailAttachment(mail MailFiles, accounts GoogleLister, reader documents.Read
 		}`),
 		Untrusted:    true,
 		MaxCalls:     2,
-		Timeout:      3 * time.Minute,
+		Timeout:      5 * time.Minute,
 		ResultTokens: documentTokens,
 		Guide:        documentGuide + " " + mailGuide,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -277,6 +277,8 @@ func MailAttachment(mail MailFiles, accounts GoogleLister, reader documents.Read
 }
 
 func readAttachment(ctx context.Context, mail MailFiles, reader documents.Reader, book DocumentBook, email, mailID string, part int, logger *slog.Logger) (int64, error) {
+	// The file's name is the sender's choice: it goes into no problem the model is told, since a
+	// problem is not fenced as data the way a tool's result is.
 	f, raw, err := mail.Attachment(ctx, email, mailID, part, maxAttachment)
 	var refused *google.Error
 	switch {
@@ -293,12 +295,14 @@ func readAttachment(ctx context.Context, mail MailFiles, reader documents.Reader
 	t, err := reader.Read(ctx, bytes.NewReader(raw), int64(len(raw)))
 	var failed *documents.Error
 	switch {
+	case errors.As(err, &failed) && failed.Code == "timeout":
+		return 0, agent.Problemf("that file takes too long to read (it may be a long scan); tell them")
 	case errors.As(err, &failed) && failed.Retry:
 		return 0, agent.Problemf("the file reader is busy or away just now; tell them to ask again in a minute")
 	case errors.As(err, &failed) && failed.Code == "unsupported":
-		return 0, agent.Problemf("%s is not a kind of file Kaya reads (PDFs, Word files, photos and text only); tell them", shown(f.Name, 60))
+		return 0, agent.Problemf("that file is not a kind Kaya reads (PDFs, Word files, photos and text only); tell them")
 	case errors.As(err, &failed):
-		return 0, agent.Problemf("%s could not be read: it is damaged, locked with a password or too big; tell them", shown(f.Name, 60))
+		return 0, agent.Problemf("that file could not be read: it is damaged, locked with a password or too big; tell them")
 	case err != nil:
 		return 0, err
 	}

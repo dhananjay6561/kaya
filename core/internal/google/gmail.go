@@ -365,8 +365,15 @@ func (m *Mail) Attachment(ctx context.Context, email, id string, part int, limit
 	if !ValidMailID(id) {
 		return MailFile{}, nil, &Error{Status: http.StatusNotFound, Code: "notFound"}
 	}
+	base := cmp.Or(strings.TrimRight(m.BaseURL, "/"), GmailURL)
+	client := m.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 2 * time.Minute}
+	}
+	// A small file comes inside the mail itself, so the mail is read with the same room as a file.
+	gmail := api{tokens: m.Tokens, http: client, name: "gmail", limit: attachmentLimit}
 	var j mailJSON
-	if err := m.call(ctx, email, http.MethodGet, "/users/me/messages/"+id, url.Values{
+	if err := gmail.call(ctx, email, http.MethodGet, base+"/users/me/messages/"+id, url.Values{
 		"format": {"full"}, "fields": {"id,payload"},
 	}, nil, &j); err != nil {
 		return MailFile{}, nil, err
@@ -388,13 +395,11 @@ func (m *Mail) Attachment(ctx context.Context, email, id string, part int, limit
 		var body struct {
 			Data string `json:"data"`
 		}
-		base := cmp.Or(strings.TrimRight(m.BaseURL, "/"), GmailURL)
-		client := m.HTTP
-		if client == nil {
-			client = &http.Client{Timeout: 2 * time.Minute}
+		err := gmail.call(ctx, email, http.MethodGet, base+"/users/me/messages/"+id+"/attachments/"+f.id, nil, nil, &body)
+		var refused *Error
+		if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
+			return f.MailFile, nil, ErrNoAttachment
 		}
-		err := api{tokens: m.Tokens, http: client, name: "gmail", limit: attachmentLimit}.call(ctx, email, http.MethodGet,
-			base+"/users/me/messages/"+id+"/attachments/"+f.id, nil, nil, &body)
 		if err != nil {
 			return f.MailFile, nil, err
 		}
