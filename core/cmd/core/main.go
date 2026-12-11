@@ -253,6 +253,17 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			toolset = append(toolset, tools.MailSend(mail, googleAccounts, ownJID(db)))
 			runner.Executors[tools.MailSendKind] = tools.MailSendExecutor(mail, actionStore, cfg.SendsPerHour, time.Now)
 		}
+		book := &google.Sheets{Tokens: googleAccounts}
+		toolset = append(toolset, tools.SheetsFind(book, googleAccounts, zone), tools.SheetRead(book, googleAccounts),
+			tools.SheetUpdate(book, googleAccounts, ownJID(db)), tools.SheetAddRow(book, googleAccounts, ownJID(db)),
+			tools.SheetCreate(googleAccounts, ownJID(db)), tools.SheetStyle(book, googleAccounts, ownJID(db)),
+			tools.SheetSummary(book, googleAccounts, ownJID(db)), tools.SheetChart(book, googleAccounts, ownJID(db)))
+		runner.Executors[tools.SheetUpdateKind] = tools.SheetUpdateExecutor(book)
+		runner.Executors[tools.SheetAddRowKind] = tools.SheetAddRowExecutor(book)
+		runner.Executors[tools.SheetCreateKind] = tools.SheetCreateExecutor(book, tell)
+		runner.Executors[tools.SheetStyleKind] = tools.SheetStyleExecutor(book)
+		runner.Executors[tools.SheetSummaryKind] = tools.SheetSummaryExecutor(book)
+		runner.Executors[tools.SheetChartKind] = tools.SheetChartExecutor(book)
 		drive := &google.Drive{Tokens: googleAccounts}
 		sent := &files.Sent{DB: db, MediaDir: cfg.MediaDir}
 		toolset = append(toolset, tools.DriveUpload(sent, googleAccounts, ownJID(db), zone), tools.DriveFiles(drive, googleAccounts, zone),
@@ -655,7 +666,7 @@ func googleScopes(sends bool) []string {
 	scopes := []string{
 		"openid", "email",
 		google.ScopeCalendarRead, google.ScopeCalendarWrite, google.ScopeCalendarList,
-		google.ScopeMailRead, google.ScopeDriveFile,
+		google.ScopeMailRead, google.ScopeDriveFile, google.ScopeSheets, google.ScopeDriveMeta,
 	}
 	if sends {
 		scopes = append(scopes, google.ScopeMailSend)
