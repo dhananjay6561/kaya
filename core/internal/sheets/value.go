@@ -152,5 +152,6 @@ func moment(c Column, raw string) (Typed, error) {
 		pattern = map[string]string{"DATE": "d mmm yyyy", "DATE_TIME": "d mmm yyyy h:mm am/pm", "TIME": "h:mm am/pm"}[kind]
 	}
 	return Typed{Value: google.Number(n), FormatType: kind, FormatPattern: pattern, Shown: t.Format(map[string]string{
-		DayLayout: "2 Jan 2006", WallLayout: "2 Jan 2006 3:04 PM", ClockLayout: "3:04 PM"}[layout])}, nil
+		DayLayout: "2 Jan 2006", WallLayout: "2 Jan 2006 3:04 PM", ClockLayout: "3:04 PM",
+	}[layout])}, nil
 }

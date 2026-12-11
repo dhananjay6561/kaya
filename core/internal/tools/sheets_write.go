@@ -48,8 +48,10 @@ type sheetPlace struct {
 }
 
 func placeOf(o opened) sheetPlace {
-	return sheetPlace{Email: o.email, ID: o.file.ID, Book: o.file.Name, Tab: o.table.Tab.Title, TabID: o.table.Tab.ID,
-		Rows: o.table.Tab.Rows, Cols: min(max(o.table.Tab.Cols, 1), maxSheetCols)}
+	return sheetPlace{
+		Email: o.email, ID: o.file.ID, Book: o.file.Name, Tab: o.table.Tab.Title, TabID: o.table.Tab.ID,
+		Rows: o.table.Tab.Rows, Cols: min(max(o.table.Tab.Cols, 1), maxSheetCols),
+	}
 }
 
 // asked is how a value reads in the question DJ answers.
@@ -101,8 +103,10 @@ func cellsFor(ctx context.Context, t sheets.Table, row sheets.Row, values []shee
 		if err := grounded(ctx, c, v.Value); err != nil {
 			return nil, err
 		}
-		out = append(out, sheetCell{Col: c.Index, Name: c.Name, Value: typed.Value, FormatType: typed.FormatType, FormatPattern: typed.FormatPattern,
-			Old: strings.TrimSpace(row.Cell(c.Index).Shown), New: typed.Shown})
+		out = append(out, sheetCell{
+			Col: c.Index, Name: c.Name, Value: typed.Value, FormatType: typed.FormatType, FormatPattern: typed.FormatPattern,
+			Old: strings.TrimSpace(row.Cell(c.Index).Shown), New: typed.Shown,
+		})
 	}
 	return out, nil
 }

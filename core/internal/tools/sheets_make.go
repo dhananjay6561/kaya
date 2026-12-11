@@ -33,8 +33,10 @@ func styleRequests(tab int64, header, end, cols int, banded bool) []any {
 	out := []any{
 		map[string]any{"repeatCell": map[string]any{
 			"range": gridRange(tab, header, header+1, 0, cols),
-			"cell": map[string]any{"userEnteredFormat": map[string]any{"backgroundColor": headerColour, "textFormat": map[string]any{"bold": true, "foregroundColor": white},
-				"verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP"}},
+			"cell": map[string]any{"userEnteredFormat": map[string]any{
+				"backgroundColor": headerColour, "textFormat": map[string]any{"bold": true, "foregroundColor": white},
+				"verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP",
+			}},
 			"fields": "userEnteredFormat(backgroundColor,textFormat,verticalAlignment,wrapStrategy)",
 		}},
 		map[string]any{"updateSheetProperties": map[string]any{
@@ -249,9 +251,11 @@ func SheetCreateExecutor(book SheetBook, send Teller) actions.Executor {
 			body := gridRange(first.ID, 1, 1000, i, i+1)
 			kind := newKinds[c.Kind]
 			if fmtType, pattern := columnFormat(kind); fmtType != "" {
-				requests = append(requests, map[string]any{"repeatCell": map[string]any{"range": body,
+				requests = append(requests, map[string]any{"repeatCell": map[string]any{
+					"range":  body,
 					"cell":   map[string]any{"userEnteredFormat": map[string]any{"numberFormat": map[string]any{"type": fmtType, "pattern": pattern}}},
-					"fields": "userEnteredFormat.numberFormat"}})
+					"fields": "userEnteredFormat.numberFormat",
+				}})
 			}
 			switch kind {
 			case sheets.Dropdown:
@@ -260,10 +264,12 @@ func SheetCreateExecutor(book SheetBook, send Teller) actions.Executor {
 					values[j] = map[string]any{"userEnteredValue": o}
 				}
 				requests = append(requests, map[string]any{"setDataValidation": map[string]any{"range": body, "rule": map[string]any{
-					"condition": map[string]any{"type": "ONE_OF_LIST", "values": values}, "strict": true, "showCustomUi": true}}})
+					"condition": map[string]any{"type": "ONE_OF_LIST", "values": values}, "strict": true, "showCustomUi": true,
+				}}})
 			case sheets.Checkbox:
 				requests = append(requests, map[string]any{"setDataValidation": map[string]any{"range": body, "rule": map[string]any{
-					"condition": map[string]any{"type": "BOOLEAN"}, "strict": true}}})
+					"condition": map[string]any{"type": "BOOLEAN"}, "strict": true,
+				}}})
 			}
 		}
 		for r, row := range p.Rows {
@@ -393,13 +399,17 @@ func chartRequest(title, kind string, src int64, from, to, domain int, series []
 		for _, s := range series {
 			ss = append(ss, map[string]any{"series": source(s), "targetAxis": "LEFT_AXIS"})
 		}
-		spec["basicChart"] = map[string]any{"chartType": kind, "legendPosition": "BOTTOM_LEGEND", "headerCount": 1,
-			"domains": []any{map[string]any{"domain": source(domain)}}, "series": ss}
+		spec["basicChart"] = map[string]any{
+			"chartType": kind, "legendPosition": "BOTTOM_LEGEND", "headerCount": 1,
+			"domains": []any{map[string]any{"domain": source(domain)}}, "series": ss,
+		}
 	}
 	position := map[string]any{"newSheet": true}
 	if at >= 0 {
-		position = map[string]any{"overlayPosition": map[string]any{"anchorCell": map[string]any{"sheetId": at, "rowIndex": 0, "columnIndex": anchorCol},
-			"widthPixels": 640, "heightPixels": 380}}
+		position = map[string]any{"overlayPosition": map[string]any{
+			"anchorCell":  map[string]any{"sheetId": at, "rowIndex": 0, "columnIndex": anchorCol},
+			"widthPixels": 640, "heightPixels": 380,
+		}}
 	}
 	return map[string]any{"addChart": map[string]any{"chart": map[string]any{"spec": spec, "position": position}}}
 }

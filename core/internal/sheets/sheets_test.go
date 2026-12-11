@@ -68,8 +68,10 @@ func TestDetectFindsTheHeaderAndWhatEachColumnHolds(t *testing.T) {
 		t.Errorf("options %v", c.Options)
 	}
 	card := tb.Card("Jobs")
-	for _, want := range []string{`tab "2026": header in row 2, 4 rows of entries (rows 3 to 7)`, "Status (column C): dropdown: Applied, Interview, Offer, Rejected",
-		"Days (column F): worked out by a formula, cannot be written", "Rows by Status: Applied 2, Interview 1, Rejected 1", "Applied on (column D): date, give YYYY-MM-DD"} {
+	for _, want := range []string{
+		`tab "2026": header in row 2, 4 rows of entries (rows 3 to 7)`, "Status (column C): dropdown: Applied, Interview, Offer, Rejected",
+		"Days (column F): worked out by a formula, cannot be written", "Rows by Status: Applied 2, Interview 1, Rejected 1", "Applied on (column D): date, give YYYY-MM-DD",
+	} {
 		if !strings.Contains(card, want) {
 			t.Errorf("%q missing from:\n%s", want, card)
 		}

@@ -297,7 +297,7 @@ func SheetRead(book SheetBook, accounts GoogleLister) agent.Tool {
 					rows = append(rows, m.Row)
 				}
 				if len(rows) == 0 {
-					b.WriteString(fmt.Sprintf("No row holds %q.", text.Clip(plain(args.Find), 80)))
+					fmt.Fprintf(&b, "No row holds %q.", text.Clip(plain(args.Find), 80))
 					return b.String(), nil
 				}
 				fmt.Fprintf(&b, "Rows that match %q:\n", text.Clip(plain(args.Find), 80))
