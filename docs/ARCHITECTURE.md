@@ -47,6 +47,8 @@ kaya/
 │       ├── voice/          voice notes: the Groq speech client and the transcribing worker
 │       ├── documents/      files read: the extract client, the store (pieces embedded, found by
 │       │                   meaning and words), the worker that reads the files in the chats
+│       ├── sheets/         a tab read as a table: header, column kinds, rows matched by what
+│       │                   they hold, values typed for their column; sheetstest holds one in memory
 │       ├── embeddings/     the embeddings Provider interface, Voyage, the stub
 │       ├── search/         the index (chunks and the indexer that keeps them embedded) and search:
 │       │                   meaning and words fused, filters, recall of older exchanges
@@ -683,6 +685,26 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   transcript (the worker wakes it), then hands the transcript on as the command, or a note that it
   could not be heard. Search, tagging and summaries share one rule for a readable message,
   `search.Readable`, under which a voice note with a transcript counts and reads "(voice note) …".
+- **Sheets (decision 130).** `google.Sheets` reads a spreadsheet's tabs and the cells of a tab with
+  their shown value, formula, number format and dropdown, and writes cells only as typed values
+  (`updateCells` with a string, number or bool), so text is never parsed: a value someone else
+  wrote cannot become a formula, and a date is the serial number of the day meant. Package
+  `sheets` reads a tab as a table (the header is the first of the top ten rows with two cells of
+  text; a column is a dropdown or checkbox by its validation, formulas when most cells are, else by
+  the number format most of its numbers have), describes it for the model with counts of each
+  dropdown choice and totals of number columns worked out by code, finds a row by what one of its
+  cells holds (exact, then without legal endings such as Pvt Ltd, then whole words, then one typo in
+  six letters; short of an exact match every candidate comes back, so DJ chooses), and turns a
+  value into what its column takes (a dropdown's own option, true or false, YYYY-MM-DD, digits),
+  refusing a formula column. The model never names a cell. The write tools (`sheet_update`,
+  `sheet_add_row`, `sheet_create`, `sheet_style`, `sheet_summary`, `sheet_chart`) only propose,
+  showing the exact change; after the yes the executor reads the row again and changes nothing if
+  it no longer holds what DJ was shown, writes, reads it back and reports what Google kept. A yes
+  run twice does nothing more: a row already holding the values, a sheet made under the action's
+  key, a chart with that title. Summaries are formulas Kaya builds (`SORT(UNIQUE(FILTER(...)))` and
+  `COUNTIF`/`SUMIF` over whole columns), so they stay right as rows are added. After other people's
+  text was read, every word of a text value must be one DJ wrote. A tab is read up to 2,000 rows
+  and 40 columns.
 - **Documents (decision 129).** The `extract` service reads one file per `POST /extract` and tells
   its kind by its first bytes, never by its name: a PDF by its own text (`pdftotext -layout`, the
   first 50 pages), or, when that is thinner than 40 characters a page, by OCR of its first 10 pages,
