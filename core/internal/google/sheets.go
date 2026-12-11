@@ -194,9 +194,11 @@ func (s *Sheets) Book(ctx context.Context, email, id string) (Book, error) {
 	}
 	b := Book{ID: j.ID, Title: j.Properties.Title, Locale: j.Properties.Locale, TimeZone: j.Properties.TimeZone}
 	for _, sh := range j.Sheets {
-		t := Tab{ID: sh.Properties.ID, Title: sh.Properties.Title, Index: sh.Properties.Index, Hidden: sh.Properties.Hidden,
+		t := Tab{
+			ID: sh.Properties.ID, Title: sh.Properties.Title, Index: sh.Properties.Index, Hidden: sh.Properties.Hidden,
 			Rows: sh.Properties.Grid.Rows, Cols: sh.Properties.Grid.Cols, Frozen: sh.Properties.Grid.Frozen,
-			Banded: len(sh.Banded) > 0, Filter: len(sh.Filter) > 0 && string(sh.Filter) != "null"}
+			Banded: len(sh.Banded) > 0, Filter: len(sh.Filter) > 0 && string(sh.Filter) != "null",
+		}
 		for _, c := range sh.Charts {
 			t.Charts = append(t.Charts, c.Spec.Title)
 		}
@@ -300,8 +302,10 @@ func (s *Sheets) Cells(ctx context.Context, email, id, tab string, rows, cols in
 	for _, r := range j.Sheets[0].Data[0].Rows {
 		row := make([]Cell, 0, len(r.Values))
 		for _, v := range r.Values {
-			c := Cell{Shown: v.Shown, Number: v.Value.Number, Bool: v.Value.Bool, Text: v.Value.Text,
-				Error: len(v.Value.Error) > 0, Format: v.Format.Number.Type, Pattern: v.Format.Number.Pattern}
+			c := Cell{
+				Shown: v.Shown, Number: v.Value.Number, Bool: v.Value.Bool, Text: v.Value.Text,
+				Error: len(v.Value.Error) > 0, Format: v.Format.Number.Type, Pattern: v.Format.Number.Pattern,
+			}
 			if v.Entered.Formula != nil {
 				c.Formula = *v.Entered.Formula
 			}
@@ -333,10 +337,16 @@ type Value struct {
 	Formula string
 }
 
-// String, Number, Bool and Formula make a Value.
-func String(s string) Value  { return Value{Kind: "string", Text: s} }
+// String is text, written as text even when it begins with =.
+func String(s string) Value { return Value{Kind: "string", Text: s} }
+
+// Number is a number, or a date or time as the number a sheet keeps it as.
 func Number(n float64) Value { return Value{Kind: "number", Number: n} }
-func Bool(b bool) Value      { return Value{Kind: "bool", Bool: b} }
+
+// Bool ticks or unticks a checkbox.
+func Bool(b bool) Value { return Value{Kind: "bool", Bool: b} }
+
+// Formula is a formula Kaya built itself; never one made of anyone's text.
 func Formula(f string) Value { return Value{Kind: "formula", Formula: f} }
 
 func (v Value) entered() map[string]any {

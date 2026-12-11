@@ -35,13 +35,15 @@ type Book struct {
 	Err      error
 }
 
-// Str, Num and Drop make cells.
+// Str is a cell of text.
 func Str(s string) google.Cell { return google.Cell{Shown: s, Text: &s} }
 
+// Num is a cell holding a number in a format.
 func Num(n float64, shown, format, pattern string) google.Cell {
 	return google.Cell{Shown: shown, Number: &n, Format: format, Pattern: pattern}
 }
 
+// Drop is a cell of the tracker's status dropdown.
 func Drop(s string) google.Cell {
 	c := Str(s)
 	if s == "" {
