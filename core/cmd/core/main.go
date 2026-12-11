@@ -31,6 +31,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/chat"
 	"github.com/dhananjay6561/kaya/core/internal/commands"
 	"github.com/dhananjay6561/kaya/core/internal/config"
+	"github.com/dhananjay6561/kaya/core/internal/documents"
 	"github.com/dhananjay6561/kaya/core/internal/embeddings"
 	"github.com/dhananjay6561/kaya/core/internal/facts"
 	"github.com/dhananjay6561/kaya/core/internal/files"
@@ -210,6 +211,13 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		toolset = append(toolset, tools.WebSearch(web.NewSearcher(web.SearchOptions{BaseURL: cfg.WebSearchURL}), private, zone, reading))
 	}
 	toolset = append(toolset, tools.ReadPage(pages, model, private))
+	var docStore *documents.Store
+	var docReader *documents.Client
+	if cfg.ExtractURL != "" {
+		docStore = &documents.Store{DB: db, Embeddings: embedder, Query: queryEmbedder, Logger: logger}
+		docReader = documents.NewClient(cfg.ExtractURL, validator)
+		toolset = append(toolset, tools.FindDocuments(docStore, zone), tools.ReadDocument(docStore, zone))
+	}
 	// tell sends DJ a message of its own in his chat, outside any answer.
 	tell := func(ctx context.Context, key, text string) error {
 		_, err := ch.Send(ctx, channel.OutgoingMessage{IdempotencyKey: key, Text: text}, channel.SendOptions{TTL: 10 * time.Minute})
@@ -238,6 +246,9 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		runner.Executors[tools.CalendarAddKind] = tools.CalendarAddExecutor(calendar, zone)
 		mail := &google.Mail{Tokens: googleAccounts}
 		toolset = append(toolset, tools.MailSearch(mail, googleAccounts, zone), tools.MailRead(mail, googleAccounts, zone))
+		if docReader != nil {
+			toolset = append(toolset, tools.MailAttachment(mail, googleAccounts, docReader, docStore, zone, logger))
+		}
 		if cfg.SendsPerHour > 0 {
 			toolset = append(toolset, tools.MailSend(mail, googleAccounts, ownJID(db)))
 			runner.Executors[tools.MailSendKind] = tools.MailSendExecutor(mail, actionStore, cfg.SendsPerHour, time.Now)
@@ -361,6 +372,16 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			return err
 		}
 	}
+	var docWorker *documents.Worker
+	if docReader != nil {
+		docWorker, err = documents.NewWorker(documents.WorkerOptions{
+			Store: docStore, Reader: docReader, Pause: switches, Logger: logger, MediaDir: cfg.MediaDir,
+			PerHour: cfg.DocumentsPerHour, HistoryDays: cfg.DocumentsHistoryDays,
+		})
+		if err != nil {
+			return err
+		}
+	}
 	stopCommands := commands.Start(commands.Options{
 		Channel: ch,
 		Logger:  logger,
@@ -463,6 +484,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if transcriber != nil {
 		transcriber.Start()
 		defer transcriber.Stop()
+	}
+	if docWorker != nil {
+		docWorker.Start()
+		defer docWorker.Stop()
 	}
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.Port)))
