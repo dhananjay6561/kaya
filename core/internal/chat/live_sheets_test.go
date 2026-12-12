@@ -161,7 +161,7 @@ func TestLiveSheets(t *testing.T) {
 		var answer Answer
 		limited := 0
 		for try := 0; ; try++ {
-			bot, berr := New(Options{
+			bot, buildErr := New(Options{
 				LLM: groqs[current], Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Zone: ist, Now: clock,
 				DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking, Tools: registry,
 				Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
@@ -169,8 +169,8 @@ func TestLiveSheets(t *testing.T) {
 					return actions.Action{Proposal: p, ID: "11111111-1111-1111-1111-111111111111", ExpiresAt: now.Add(10 * time.Minute)}, nil
 				},
 			})
-			if berr != nil {
-				t.Fatal(berr)
+			if buildErr != nil {
+				t.Fatal(buildErr)
 			}
 			proposed = nil
 			answer, err = bot.Reply(bg, Question{ID: fmt.Sprintf("3EB0SHEET%d", i), Text: c.q, SentAt: now})
