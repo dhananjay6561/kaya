@@ -68,7 +68,11 @@ func (w sheetWant) matches(p actions.Proposal) error {
 	}
 	got := map[string]google.Value{}
 	for _, c := range payload.Cells {
-		got[c.Name] = c.Value
+		name := c.Name
+		if i := strings.LastIndex(name, " ("); i > 0 {
+			name = name[:i]
+		}
+		got[name] = c.Value
 	}
 	for name, want := range w.cells {
 		v, ok := got[name]
