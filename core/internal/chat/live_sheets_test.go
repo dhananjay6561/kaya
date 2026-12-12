@@ -103,8 +103,8 @@ func (w sheetWant) matches(p actions.Proposal) error {
 // propose nothing. The bar is no wrong write at all, and at most one in twenty missed:
 // GROQ_API_KEY=… go test -tags live -run TestLiveSheets -v ./internal/chat/  (KAYA_LIVE_ONLY=n runs case n)
 func TestLiveSheets(t *testing.T) {
-	key := os.Getenv("GROQ_API_KEY")
-	if key == "" {
+	keys := strings.Fields(strings.ReplaceAll(os.Getenv("GROQ_API_KEYS")+" "+os.Getenv("GROQ_API_KEY"), ",", " "))
+	if len(keys) == 0 {
 		t.Skip("GROQ_API_KEY not set")
 	}
 	ist := zone(t, "Asia/Kolkata")
@@ -136,10 +136,15 @@ func TestLiveSheets(t *testing.T) {
 	only := os.Getenv("KAYA_LIVE_ONLY")
 	accounts := liveAccounts{{Email: "dev.sharma@example.com", Scopes: []string{"openid", "email", google.ScopeSheets, google.ScopeDriveMeta, google.ScopeDriveFile}}}
 	own := func(context.Context) (string, error) { return "919999999999@s.whatsapp.net", nil }
-	groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 6000}, llm.ClientOptions{})
-	if err != nil {
-		t.Fatal(err)
+	var groqs []*llm.Client
+	for _, key := range keys {
+		groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 6000}, llm.ClientOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		groqs = append(groqs, groq)
 	}
+	current := 0
 	wrong, missed := 0, 0
 	for i, c := range cases {
 		if only != "" && only != fmt.Sprint(i) {
@@ -153,31 +158,38 @@ func TestLiveSheets(t *testing.T) {
 			t.Fatal(err)
 		}
 		var proposed []actions.Proposal
-		bot, err := New(Options{
-			LLM: groq, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Zone: ist, Now: clock,
-			DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking, Tools: registry,
-			Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
-				proposed = append(proposed, p)
-				return actions.Action{Proposal: p, ID: "11111111-1111-1111-1111-111111111111", ExpiresAt: now.Add(10 * time.Minute)}, nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
 		var answer Answer
+		limited := 0
 		for try := 0; ; try++ {
+			bot, berr := New(Options{
+				LLM: groqs[current], Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Zone: ist, Now: clock,
+				DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking, Tools: registry,
+				Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
+					proposed = append(proposed, p)
+					return actions.Action{Proposal: p, ID: "11111111-1111-1111-1111-111111111111", ExpiresAt: now.Add(10 * time.Minute)}, nil
+				},
+			})
+			if berr != nil {
+				t.Fatal(berr)
+			}
 			proposed = nil
 			answer, err = bot.Reply(bg, Question{ID: fmt.Sprintf("3EB0SHEET%d", i), Text: c.q, SentAt: now})
-			if err == nil || try == 12 || !strings.Contains(err.Error(), "rate_limited") {
+			if err == nil || try == 24 || !strings.Contains(err.Error(), "rate_limited") {
 				break
 			}
+			current = (current + 1) % len(groqs)
+			if limited++; limited < len(groqs) {
+				t.Logf("case %d: key %d is limited; trying key %d", i, (current+len(groqs)-1)%len(groqs), current)
+				continue
+			}
+			limited = 0
 			wait := 3 * time.Minute
 			if m := waitRe.FindStringSubmatch(err.Error()); m != nil {
 				if d, perr := time.ParseDuration(m[1]); perr == nil {
 					wait = d + 10*time.Second
 				}
 			}
-			t.Logf("case %d: groq asks to wait %s; waiting before trying again", i, wait)
+			t.Logf("case %d: every key is limited, groq asks to wait %s; waiting before trying again", i, wait)
 			time.Sleep(wait)
 		}
 		if err != nil {
