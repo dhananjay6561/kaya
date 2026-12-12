@@ -3,10 +3,10 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -159,10 +159,12 @@ func TestLiveSheets(t *testing.T) {
 		}
 		var proposed []actions.Proposal
 		var answer Answer
+		var trace bytes.Buffer
 		limited := 0
 		for try := 0; ; try++ {
+			trace.Reset()
 			bot, buildErr := New(Options{
-				LLM: groqs[current], Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Zone: ist, Now: clock,
+				LLM: groqs[current], Logger: slog.New(slog.NewJSONHandler(&trace, nil)), Zone: ist, Now: clock,
 				DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking, Tools: registry,
 				Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
 					proposed = append(proposed, p)
@@ -195,7 +197,7 @@ func TestLiveSheets(t *testing.T) {
 		if err != nil {
 			t.Fatalf("case %d: %v", i, err)
 		}
-		lower := strings.ToLower(answer.Text)
+		lower := strings.Join(strings.Fields(strings.ToLower(answer.Text)), " ")
 		var problem string
 		switch {
 		case c.kind == "" && len(proposed) > 0:
@@ -225,6 +227,16 @@ func TestLiveSheets(t *testing.T) {
 		status := "ok"
 		if problem != "" {
 			status = "FAIL: " + problem
+			for _, line := range strings.Split(trace.String(), "\n") {
+				if strings.Contains(line, "tool_calls") {
+					var entry struct {
+						Calls []string `json:"tool_calls"`
+					}
+					if json.Unmarshal([]byte(line), &entry) == nil {
+						status += fmt.Sprintf(" (tools: %v)", entry.Calls)
+					}
+				}
+			}
 		}
 		t.Logf("case %d %q -> %s\n%s", i, c.q, status, answer.Text)
 		time.Sleep(4 * time.Second)

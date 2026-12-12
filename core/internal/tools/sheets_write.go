@@ -200,9 +200,10 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 		Outward: true,
 		Description: "Change cells of one row of the owner's Google Sheet. It changes nothing by itself: the exact change is " +
 			"shown to them and made only if they reply yes, so call it straight away when they ask to update, mark or " +
-			"change something in a sheet. The row is found by what one of its cells holds (find, in column, such as the " +
-			"company's name); give each value in the form its column takes, as sheet_read shows. When more than one row " +
-			"could be meant, it says so: then ask them which." +
+			"change something in a sheet. The row is found by what one of its cells holds (find, such as the company's " +
+			"name), looked for in every column, so leave column out unless they named it. Give each value in the form its " +
+			"column takes and convert their words yourself (2.5 lakh is 250000, 12k is 12000, 3rd march is that date); " +
+			"never ask them how to write a value. When more than one row could be meant, it says so: then ask them which." +
 			" sheet is the spreadsheet as they named it (\"job tracker\") or its id: the tool finds it, the row and the " +
 			"columns from their words. Never ask them for an id, a tab or a column's exact header first.",
 		Parameters: json.RawMessage(`{
@@ -211,7 +212,7 @@ func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 				"sheet": {"type": "string", "maxLength": 200, "description": "The spreadsheet's id or its name."},
 				"tab": {"type": "string", "maxLength": 100},
 				"find": {"type": "string", "maxLength": 200, "description": "What the row holds, such as the company's name."},
-				"column": {"type": "string", "maxLength": 100, "description": "The column find is in, by its header."},
+				"column": {"type": "string", "maxLength": 100, "description": "Only when they named it: the column find is in. Left out, every column is searched."},
 				"set": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {
 					"column": {"type": "string", "maxLength": 100}, "value": {"type": "string", "maxLength": 300}},
 					"required": ["column", "value"], "additionalProperties": false}},
@@ -446,7 +447,8 @@ func SheetAddRow(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 		Outward: true,
 		Description: "Add a row to a table in the owner's Google Sheet, below its last row. It adds nothing by itself: the " +
 			"row is shown to them and added only if they reply yes, so call it straight away when they ask to add or note " +
-			"something in a sheet. Give each value in the form its column takes, as sheet_read shows. sheet is the " +
+			"something in a sheet. Give each value in the form its column takes, converting their words yourself (2.5 lakh " +
+			"is 250000, today is today's date); never ask them how to write a value. sheet is the " +
 			"spreadsheet as they named it (\"job tracker\") or its id; never ask them for an id or exact headers first.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
