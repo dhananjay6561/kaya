@@ -182,7 +182,7 @@ func open(ctx context.Context, book SheetBook, accounts GoogleLister, account, s
 // notColumn is the problem of a column name that is not one column of the table: the table's
 // columns, which anyone who can edit the sheet named, are shown fenced.
 func notColumn(name string, t sheets.Table) error {
-	return agent.Quotingf(strings.Join(t.Names(), "\n"), "%q is not one column of it; its columns are below. Ask them which they mean if none fits", name)
+	return agent.Quotingf(strings.Join(t.Names(), "\n"), "%q is not one column of it; its columns are below. Call again with the one their words mean (\"joining date\" for \"Joined on\"); ask them only when none fits or two could", name)
 }
 
 // clipShown is a cell's text as the model gets it.

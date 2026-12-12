@@ -589,7 +589,9 @@ func SheetSummary(book SheetBook, accounts GoogleLister, ownJID func(ctx context
 		Description: "Add a summary of a table to the owner's Google Sheet, on a tab of its own: each value of column by " +
 			"once, with how many rows hold it, or with the total of the number column sum in those rows. It is a formula, " +
 			"so it stays right as the table changes. chart adds a chart of it (pie, column or bar). Done only after their " +
-			"yes. Use it for questions like how many per status, or spend per category, as a chart or a table.",
+			"yes. Use it only when they ask to add a summary, a count table or a chart of counts or totals to the sheet. " +
+			"To answer a question (how many are rejected, what is the total) read the sheet with sheet_read instead, " +
+			"whose counts and totals are worked out by code.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
