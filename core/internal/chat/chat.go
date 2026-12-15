@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -104,6 +105,52 @@ type Chat struct {
 	// toolPlanning and planSchema are what the planner is told and answers about the tools.
 	toolPlanning string
 	planSchema   json.RawMessage
+
+	mu   sync.Mutex
+	last used
+}
+
+// used is the groups of the tools the last answer called, when, and whether it asked for a yes.
+type used struct {
+	groups []string
+	at     time.Time
+	asked  bool
+}
+
+// followUp is how long after an answer a message may be about what its tools did.
+const followUp = 10 * time.Minute
+
+// carry adds the tools the last answer used to what a question was planned to need: always after
+// one that asked for a yes, since a short "no, make it 14" is easily planned wrong, and otherwise
+// when the plan names none.
+func (c *Chat) carry(n needs, now time.Time) needs {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.o.Unattended || now.Sub(c.last.at) > followUp || !c.last.asked && len(n.tools) > 0 {
+		return n
+	}
+	for _, g := range c.last.groups {
+		if !slices.Contains(n.tools, g) {
+			n.tools = append(n.tools, g)
+		}
+	}
+	return n
+}
+
+// used notes what an answer called, for carry.
+func (c *Chat) used(calls []agent.Call, asked bool, now time.Time) {
+	u := used{at: now, asked: asked}
+	for _, call := range calls {
+		c.o.Tools.Only(func(t agent.Tool) bool {
+			if t.Name == call.Tool && len(t.Groups) > 0 && !slices.Contains(u.groups, t.Groups[0].Name) {
+				u.groups = append(u.groups, t.Groups[0].Name)
+			}
+			return false
+		})
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.last = u
 }
 
 const (
@@ -113,6 +160,9 @@ const (
 	cutShort        = "(Cut short here. Ask for less, or for the rest.)"
 	goingInCircles  = "I went round in circles with my tools on that one. Try asking another way."
 	maxProposalNote = 300
+	linkRemoved     = "(link removed)"
+	askWithTool     = "\nYou just answered by writing a question for their yes yourself. That does nothing: only calling the tool asks them. Call the tool for what they want now, or answer in plain words."
+	notSetUp        = "I couldn't set that up properly, so nothing is done. Ask me once more, with all the details."
 	// unchecked goes under an answer to a question that needed the web when the model answered
 	// without searching, so DJ knows nothing in it was checked.
 	unchecked = "(Not checked on the web, this one is from what I know.)"
@@ -296,6 +346,9 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		if err != nil {
 			return completion, err
 		}
+		if o.Tools != nil {
+			c.used(res.Calls, proposed != nil, now)
+		}
 		calls := make([]string, len(res.Calls))
 		for i, call := range res.Calls {
 			calls[i] = call.Tool + ":" + call.Outcome
@@ -349,7 +402,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		return Answer{}, err
 	}
 	owner = ownerWords(q, history, now)
-	history = mask(history)
+	history = mask(retold(history))
 	query := q.Text
 	searched := false
 	if o.Excerpts != nil {
@@ -379,7 +432,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			}
 		}
 		if o.Tools != nil {
-			offered = c.choose(p, len(excerpts) > 0)
+			offered = c.choose(c.carry(p, now), len(excerpts) > 0)
 			toolTokens, others = c.toolTokens(offered), c.notOffered(offered)
 		}
 	}
@@ -396,7 +449,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		if err != nil {
 			return Answer{}, err
 		}
-		recalled = mask(recalled)
+		recalled = mask(retold(recalled))
 	}
 	sent, sentRecalled := history, recalled
 	completion, err := ask(sent, sentRecalled, llm.Medium)
@@ -415,6 +468,15 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	if text.Trim(completion.Text) == "" && completion.FinishReason == llm.FinishLength && err == nil {
 		o.Logger.Warn("the model spent its room thinking; asking again with less effort")
 		completion, err = ask(sent, sentRecalled, llm.Low)
+	}
+	if err == nil && proposed == nil && actions.LooksAsked(completion.Text) {
+		o.Logger.Warn("the model wrote a question for a yes itself; asking again for the tool")
+		others += askWithTool
+		completion, err = ask(sent, sentRecalled, llm.Medium)
+		if err == nil && proposed == nil && actions.LooksAsked(completion.Text) {
+			o.Logger.Warn("the model wrote a question for a yes itself again; not showing it")
+			return withNotes(Answer{Text: notSetUp}, notes), nil
+		}
 	}
 	if errors.Is(err, agent.ErrTooManyRounds) {
 		o.Logger.Warn("the model kept calling tools; giving up on the question")
@@ -451,19 +513,22 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	// own making: one planted there could carry what Kaya read to whoever DJ's tap reaches.
 	if private {
 		for _, link := range agent.StrangeLinks(answer, owner, sources) {
-			answer = strings.ReplaceAll(answer, link, "(link removed)")
+			answer = strings.ReplaceAll(answer, link, linkRemoved)
 		}
 	}
 	ranOut := completion.FinishReason == llm.FinishLength
 	if garbled(answer) {
 		o.Logger.Warn("the model's answer was garbled; it is not shown")
-		if len(notes) > 0 || proposed != nil {
+		switch {
+		case proposed != nil:
+			answer = ""
+		case len(notes) > 0:
 			answer = "Done."
-		} else {
+		default:
 			return Answer{Text: "My answer came out garbled. Ask me again."}, nil
 		}
 	}
-	if answer == "" {
+	if answer == "" && proposed == nil {
 		if ranOut {
 			return withNotes(Answer{Text: "I ran out of room before I could answer. Try a narrower question."}, notes), nil
 		}
@@ -479,6 +544,9 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		tail = cutShort
 	}
 	if proposed != nil {
+		if !c.waits(ctx, answer, privacy) {
+			answer, tail = "", ""
+		}
 		answer = join(answer, tail, strings.Join(links, "\n"))
 		return withNotes(c.withProposal(Answer{Text: answer, Remember: true}, proposed), notes), nil
 	}
@@ -603,6 +671,15 @@ func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registr
 // context budget, so a search and a page read both fit after the system prompt and the tools'
 // definitions, while the conversation itself still fits the context budget.
 func toolBudget(contextTokens int) int { return contextTokens * 3 / 2 }
+
+// retold is exchanges with each question for a yes in an answer told as a note, see actions.Retold.
+func retold(exchanges []memory.Exchange) []memory.Exchange {
+	out := slices.Clone(exchanges)
+	for i := range out {
+		out[i].Answer = actions.Retold(out[i].Answer)
+	}
+	return out
+}
 
 // ownerWords is what DJ wrote himself lately: this question and his questions of the last 30
 // minutes, never what Kaya sent unasked.
