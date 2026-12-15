@@ -580,7 +580,15 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   group is added by code when the plan asks for the web or the message holds a link. A note in the
   system message names what the tools left out can do, so the model never says it cannot. A
   scheduled job, with no one there to ask again, gets every tool it may use when the plan names
-  none (decision 131).
+  none (decision 131). The groups the last answer's tools came from are carried into a message sent
+  within 10 minutes of it, always when it asked for a yes and otherwise when the plan names none, so
+  a correction ("nahi, interview kar do") reaches the tool it is about (decision 132).
+- **Only a tool asks for a yes.** In the conversation the model sees, a past question for a yes is
+  told as a note (`actions.Retold`), so it is not copied. An answer that holds such a question with
+  no action behind it (`actions.LooksAsked`) is never shown: the model is asked once more to call the
+  tool, then DJ is told nothing was set up. The model's own line under a real question is checked by
+  the routine model and left out if it says the action is done, or if the check fails
+  (`chat/note.go`, decision 132).
 - **Tools.** The chat model is offered the chosen tools (`agent.Registry`: a name, a
   description and a JSON Schema of the arguments each; a tool that acts outward is refused until
   confirm-before-act exists). `agent.Run` asks the model, runs the calls it makes and asks again
