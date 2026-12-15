@@ -53,6 +53,6 @@ var (
 	}
 )
 
-// googleGroups are the groups whose tools need a Google account, so connecting one is offered with
-// each of them.
-var googleGroups = []agent.Group{googleGroup, calendarGroup, mailGroup, sheetsGroup, sheetDesignGroup, driveGroup}
+// googleGroups are the groups whose tools may need a Google account, so connecting one is offered
+// with each of them.
+var googleGroups = []agent.Group{googleGroup, calendarGroup, mailGroup, documentsGroup, sheetsGroup, sheetDesignGroup, driveGroup}

@@ -165,7 +165,7 @@ func mark(m google.MailSummary) string {
 func MailSearch(book MailBook, accounts GoogleLister, zone *time.Location) agent.Tool {
 	return agent.Tool{
 		Name:   "gmail_search",
-		Groups: []agent.Group{mailGroup},
+		Groups: []agent.Group{mailGroup, documentsGroup},
 		Description: "Search the owner's Gmail and list the newest mails that match: who each is from, when, its subject " +
 			"and first words, with an id for gmail_read. Use it for whether a mail came, what someone sent, or to find a " +
 			"mail to read or answer. query is a Gmail search: words, and filters such as from:name, subject:word, " +
@@ -232,7 +232,7 @@ func MailSearch(book MailBook, accounts GoogleLister, zone *time.Location) agent
 func MailRead(book MailBook, accounts GoogleLister, zone *time.Location) agent.Tool {
 	return agent.Tool{
 		Name:   "gmail_read",
-		Groups: []agent.Group{mailGroup},
+		Groups: []agent.Group{mailGroup, documentsGroup},
 		Description: "Read one of the owner's mails in full, by an id from gmail_search: who it is from, when, its " +
 			"subject, the names of its attachments and its text. Links in it are shown by their site only.",
 		Parameters: json.RawMessage(`{

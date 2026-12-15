@@ -228,7 +228,7 @@ func ReadDocument(book DocumentBook, zone *time.Location) agent.Tool {
 func MailAttachment(mail MailFiles, accounts GoogleLister, reader documents.Reader, book DocumentBook, zone *time.Location, logger *slog.Logger) agent.Tool {
 	return agent.Tool{
 		Name:   "gmail_attachment",
-		Groups: []agent.Group{mailGroup},
+		Groups: []agent.Group{mailGroup, documentsGroup},
 		Description: "Read a file attached to one of the owner's mails: a PDF, a Word file, a photo or a scan. id is the " +
 			"mail's id and file the attachment's number, both from gmail_read. looking_for is what they want from it.",
 		Parameters: json.RawMessage(`{
