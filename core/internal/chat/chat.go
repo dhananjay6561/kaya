@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -97,13 +98,9 @@ type Options struct {
 // Chat answers DJ's plain messages.
 type Chat struct {
 	o Options
-	// toolTokens is what offering the tools adds to every request, and the room kept for their
-	// results.
-	toolTokens int
-	// chatTools are the tools still offered for a question about DJ's other chats, and
-	// chatToolTokens what they add, so the messages found get the room the rest would take.
-	chatTools      *agent.Registry
-	chatToolTokens int
+	// toolPlanning and planSchema are what the planner is told and answers about the tools.
+	toolPlanning string
+	planSchema   json.RawMessage
 }
 
 const (
@@ -140,15 +137,62 @@ func New(o Options) (*Chat, error) {
 		o.MaxReplyLength = 8000
 	}
 	c := &Chat{o: o}
+	var groups []agent.Group
 	if o.Tools != nil {
-		c.toolTokens = o.Tools.Tokens(o.LLM.CountTokens) + o.LLM.ContextTokens()/8
-		c.chatTools = o.Tools.Only(func(t agent.Tool) bool { return t.Chats })
-		c.chatToolTokens = o.LLM.ContextTokens() / 8
-		if c.chatTools != nil {
-			c.chatToolTokens += c.chatTools.Tokens(o.LLM.CountTokens)
+		groups = o.Tools.Groups()
+	}
+	c.toolPlanning, c.planSchema = toolPlanning(groups)
+	return c, nil
+}
+
+// toolTokens is what offering the tools adds to a request, and the room kept for their results.
+func (c *Chat) toolTokens(offered *agent.Registry) int {
+	if c.o.Tools == nil {
+		return 0
+	}
+	room := c.o.LLM.ContextTokens() / 8
+	if offered != nil {
+		room += offered.Tokens(c.o.LLM.CountTokens)
+	}
+	return room
+}
+
+// choose is the tools to offer for what a question needs, so the rest leave their room to the
+// conversation. For a search of the chats that needs no other tool those marked Chats are offered, and
+// once it found something none that would reach outside is, since none would be run.
+func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
+	return c.o.Tools.Only(func(t agent.Tool) bool {
+		if n.search {
+			if t.Outbound && excerpts {
+				return false
+			}
+			return t.In(n.tools) || t.Chats && len(n.tools) == 0
+		}
+		return len(t.Groups) == 0 || t.In(n.tools)
+	})
+}
+
+// notOffered tells the model what it can do with tools this message came without, so it never says
+// it cannot.
+func (c *Chat) notOffered(offered *agent.Registry) string {
+	if c.o.Tools == nil {
+		return ""
+	}
+	var have []string
+	if offered != nil {
+		have = offered.Names()
+	}
+	var can []string
+	for _, g := range c.o.Tools.Groups() {
+		whole := c.o.Tools.Only(func(t agent.Tool) bool { return t.In([]string{g.Name}) })
+		if slices.ContainsFunc(whole.Names(), func(n string) bool { return !slices.Contains(have, n) }) {
+			can = append(can, g.Can)
 		}
 	}
-	return c, nil
+	if len(can) == 0 {
+		return ""
+	}
+	return "\nWhatever is said above, you can also " + strings.Join(can, "; ") + ". The tools for these did not come with this message, so do none of them now and never say one is done, but never say you can't either: if this message asks for one, ask them to say it once more, naming what it is about."
 }
 
 // Reply answers q with the model, carrying as much of the conversation as fits its budget.
@@ -192,7 +236,8 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			return privacy.Mask(s, "")
 		})
 	}
-	offered, toolTokens := o.Tools, c.toolTokens
+	offered := o.Tools
+	toolTokens, others := c.toolTokens(offered), ""
 	var excerpts, unknown, known []string
 	var chatSearch memory.ChatSearch
 	tag := strings.ToLower(rand.Text()[:10])
@@ -202,7 +247,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			Tag:         tag,
 			ChatSearch:  chatSearch,
 			Unknown:     unknown,
-			System:      SystemPrompt(now, o.Zone, o.LLM.Locality()) + nameNote(name) + styleNote,
+			System:      SystemPrompt(now, o.Zone, o.LLM.Locality()) + nameNote(name) + styleNote + others,
 			Facts:       known,
 			History:     history,
 			Recalled:    recalled,
@@ -302,16 +347,16 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	query := q.Text
 	searched := false
 	if o.Excerpts != nil {
-		p, searchIt, web, err := c.plan(ctx, q, history, now)
+		p, err := c.plan(ctx, q, history, now)
 		if err != nil {
 			return Answer{}, err
 		}
-		searched = searchIt
-		if searchIt {
+		searched = p.search
+		if p.search {
 			if strings.TrimSpace(p.Query) != "" {
 				query = p.Query
 			}
-			if excerpts, unknown, chatSearch, err = c.excerpts(ctx, p, privacy); err != nil {
+			if excerpts, unknown, chatSearch, err = c.excerpts(ctx, p.Plan, privacy); err != nil {
 				return Answer{}, err
 			}
 			unknown = written(unknown, q, history)
@@ -320,16 +365,17 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		// which may be stale or made up, so recall is skipped and the search comes first.
 		// With excerpts of their chats in the request nothing is looked up outside, so the search
 		// is not made at all and the answer says it was not checked.
-		if web && o.Tools != nil && slices.Contains(o.Tools.Names(), "web_search") {
+		if p.web && o.Tools != nil && slices.Contains(o.Tools.Names(), "web_search") {
 			if len(excerpts) > 0 {
 				webLeftOut = true
 			} else {
 				forced = "web_search"
 			}
 		}
-	}
-	if searched && forced == "" && o.Tools != nil {
-		offered, toolTokens = c.chatTools, c.chatToolTokens
+		if o.Tools != nil {
+			offered = c.choose(p, len(excerpts) > 0)
+			toolTokens, others = c.toolTokens(offered), c.notOffered(offered)
+		}
 	}
 	// A question about their chats is answered from what the search found, never from an old
 	// answer, which may be about someone else or made up, so recall is skipped for it too.
