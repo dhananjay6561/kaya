@@ -18,6 +18,9 @@ var (
 	webTools   = agent.Group{Name: "web", Use: "the internet", Can: "search the web"}
 	mailTools  = agent.Group{Name: "mail", Use: "email", Can: "read mail"}
 	sheetTools = agent.Group{Name: "sheets", Use: "a spreadsheet", Can: "update sheets"}
+
+	accountTools  = agent.Group{Name: "google", Use: "a Google account", Can: "connect Google"}
+	reminderTools = agent.Group{Name: "reminders", Use: "a reminder", Can: "cancel reminders"}
 )
 
 func groupedTools(t *testing.T) *agent.Registry {
@@ -27,8 +30,9 @@ func groupedTools(t *testing.T) *agent.Registry {
 		return agent.Tool{Name: name, Description: strings.Repeat("What it does. ", 60), Parameters: json.RawMessage(`{"type":"object"}`), Run: run, Groups: groups}
 	}
 	web, remind := tool("web_search", webTools), tool("set_reminder")
-	web.Outbound, remind.Chats = true, true
-	r, err := agent.NewRegistry(web, tool("gmail_search", mailTools), tool("sheet_read", sheetTools), tool("google_account", mailTools, sheetTools), remind)
+	account, cancel := tool("google_account", accountTools, mailTools, sheetTools), tool("cancel_reminder", reminderTools)
+	web.Outbound, account.Outbound, remind.Chats, cancel.Unasked = true, true, true, true
+	r, err := agent.NewRegistry(web, tool("gmail_search", mailTools), tool("sheet_read", sheetTools), account, remind, cancel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +55,10 @@ func TestReplyOffersOnlyTheToolsTheQuestionNeeds(t *testing.T) {
 		{"the web", "dal makhani near me", toolPlan(false, true), false, []string{"web_search", "set_reminder"}},
 		{"a link", "read https://example.com/a", toolPlan(false, false), false, []string{"web_search", "set_reminder"}},
 		{"an address is no link", "mail dev@example.com", toolPlan(false, false, "mail"), false, []string{"gmail_search", "google_account", "set_reminder"}},
-		{"chats found", "put what Sam said in my sheet and look it up", toolPlan(true, false, "sheets", "web"), true, []string{"sheet_read", "google_account"}},
+		{"chats found", "put what Sam said in my sheet and look it up", toolPlan(true, false, "sheets", "web"), true, []string{"sheet_read"}},
+		{"chats found and a reminder to cancel", "cancel what Sam said", toolPlan(true, false, "reminders"), true, []string{"set_reminder"}},
+		{"chats found and only the web chosen", "is what Sam said true", toolPlan(true, true), true, []string{"set_reminder"}},
+		{"a link with an @", "read https://example.com/@sam/post", toolPlan(false, false), false, []string{"web_search", "set_reminder"}},
 		{"chats, nothing found", "look up what Sam said", toolPlan(true, false, "web"), false, []string{"web_search"}},
 		{"a plan that failed", "hi", "not json", false, []string{"set_reminder"}},
 	} {
@@ -95,11 +102,29 @@ func TestToolsLeftOutMakeRoomForTheConversation(t *testing.T) {
 }
 
 func TestTheModelKnowsWhatItCanDoWithToolsNotOffered(t *testing.T) {
-	stub := llm.NewStub(llm.StubOptions{Reply: planning(toolPlan(false, false, "mail"), "ok")})
-	reply(t, newChat(t, Options{LLM: stub, Tools: groupedTools(t), Excerpts: found()}), "any mail?")
-	system := answers(stub.Requests())[0].Messages[0].Content
-	if !strings.Contains(system, "you can also search the web; update sheets.") || strings.Contains(system, "read mail") {
-		t.Fatalf("system prompt:\n%s", system)
+	sam := found(search.Excerpt{Hit: search.Hit{Title: "Sam", Lines: []search.Line{{SentAt: now, Sender: "Sam", Text: "office at 9"}}}})
+	for _, c := range []struct {
+		name, plan string
+		excerpts   func(context.Context, search.Plan) (search.Found, error)
+		want       string
+	}{
+		{"mail", toolPlan(false, false, "mail"), found(), "you can also search the web; update sheets; cancel reminders. "},
+		{"a sheet and the chats", toolPlan(true, false, "sheets"), sam, "you can also search the web; read mail; connect Google; cancel reminders. "},
+	} {
+		stub := llm.NewStub(llm.StubOptions{Reply: planning(c.plan, "ok")})
+		reply(t, newChat(t, Options{LLM: stub, Tools: groupedTools(t), Excerpts: c.excerpts}), "q")
+		if system := answers(stub.Requests())[0].Messages[0].Content; !strings.Contains(system, c.want) {
+			t.Errorf("%s: system prompt:\n%s", c.name, system)
+		}
+	}
+}
+
+func TestAScheduledJobGetsEveryToolWhenThePlanNamesNone(t *testing.T) {
+	stub := llm.NewStub(llm.StubOptions{Reply: planning(toolPlan(false, false), "ok")})
+	reply(t, newChat(t, Options{LLM: stub, Tools: groupedTools(t), Excerpts: found(), Unattended: true}), "q")
+	r := answers(stub.Requests())[0]
+	if len(r.Tools) != 6 || strings.Contains(r.Messages[0].Content, "you can also") {
+		t.Fatalf("%d tools, system prompt:\n%s", len(r.Tools), r.Messages[0].Content)
 	}
 }
 
