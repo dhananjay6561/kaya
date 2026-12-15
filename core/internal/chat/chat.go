@@ -89,8 +89,11 @@ type Options struct {
 	Tools *agent.Registry
 	// Propose stores an action an outward tool proposes, which waits ActionTTL for DJ's yes; nil
 	// refuses outward tools.
-	Propose        func(ctx context.Context, p actions.Proposal) (actions.Action, error)
-	ActionTTL      time.Duration
+	Propose   func(ctx context.Context, p actions.Proposal) (actions.Action, error)
+	ActionTTL time.Duration
+	// Unattended is true for scheduled jobs, which run with no one there to ask again: they get
+	// every tool when the plan names none.
+	Unattended     bool
 	Now            func() time.Time
 	MaxReplyLength int
 }
@@ -158,34 +161,37 @@ func (c *Chat) toolTokens(offered *agent.Registry) int {
 }
 
 // choose is the tools to offer for what a question needs, so the rest leave their room to the
-// conversation. For a search of the chats that needs no other tool those marked Chats are offered, and
-// once it found something none that would reach outside is, since none would be run.
+// conversation. Once a search of the chats found something, no tool that reaches outside or acts
+// without a yes is offered; when that or the plan leaves none for a question about the chats,
+// those marked Chats are.
 func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
-	return c.o.Tools.Only(func(t agent.Tool) bool {
-		if n.search {
-			if t.Outbound && excerpts {
-				return false
-			}
-			return t.In(n.tools) || t.Chats && len(n.tools) == 0
+	if c.o.Unattended && !n.search && len(n.tools) == 0 {
+		return c.o.Tools
+	}
+	chosen := c.o.Tools.Only(func(t agent.Tool) bool {
+		if excerpts && (t.Outbound || t.Unasked) {
+			return false
 		}
-		return len(t.Groups) == 0 || t.In(n.tools)
+		return t.In(n.tools) || len(t.Groups) == 0 && !n.search
 	})
+	if chosen == nil && n.search {
+		return c.o.Tools.Only(func(t agent.Tool) bool { return t.Chats })
+	}
+	return chosen
 }
 
 // notOffered tells the model what it can do with tools this message came without, so it never says
-// it cannot.
+// it cannot. A group counts as left out when none of its own tools is offered.
 func (c *Chat) notOffered(offered *agent.Registry) string {
-	if c.o.Tools == nil {
+	if c.o.Tools == nil || c.o.Unattended {
 		return ""
 	}
-	var have []string
-	if offered != nil {
-		have = offered.Names()
+	own := func(g agent.Group) func(agent.Tool) bool {
+		return func(t agent.Tool) bool { return len(t.Groups) > 0 && t.Groups[0].Name == g.Name }
 	}
 	var can []string
 	for _, g := range c.o.Tools.Groups() {
-		whole := c.o.Tools.Only(func(t agent.Tool) bool { return t.In([]string{g.Name}) })
-		if slices.ContainsFunc(whole.Names(), func(n string) bool { return !slices.Contains(have, n) }) {
+		if offered == nil || offered.Only(own(g)) == nil {
 			can = append(can, g.Can)
 		}
 	}
