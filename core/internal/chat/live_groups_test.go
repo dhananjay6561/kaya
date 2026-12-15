@@ -154,6 +154,18 @@ func TestLiveToolPlans(t *testing.T) {
 	}
 }
 
+// manyKeys is Groq with the calls spread over several keys, so a test stays within their limits.
+type manyKeys struct {
+	*llm.Client
+	clients []*llm.Client
+	calls   int
+}
+
+func (m *manyKeys) Complete(ctx context.Context, r llm.Request) (llm.Completion, error) {
+	m.calls++
+	return m.clients[m.calls%len(m.clients)].Complete(ctx, r)
+}
+
 // TestLiveConversationWithEveryTool talks to the real Groq as production does, with every tool
 // and 4,000 tokens, and checks Kaya still knows what was said before and what a correction is to:
 // GROQ_API_KEYS=… go test -tags live -run TestLiveConversationWithEveryTool -v ./internal/chat/
@@ -173,6 +185,30 @@ func TestLiveConversationWithEveryTool(t *testing.T) {
 		{ID: 1, Question: "maine naya laptop le liya, Nimbus 14", Answer: "Badhiya! Nimbus 14 solid hai.", At: at.Add(-50 * time.Minute)},
 		{ID: 2, Question: "aur uska bag bhi order kiya blue wala", Answer: "Blue bag, nice choice.", At: at.Add(-48 * time.Minute)},
 	}
+	var proposed []actions.Proposal
+	var trace bytes.Buffer
+	groq := &manyKeys{}
+	for _, key := range keys {
+		client, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		groq.clients = append(groq.clients, client)
+	}
+	groq.Client = groq.clients[0]
+	bot, err := New(Options{
+		LLM: groq, Logger: slog.New(slog.NewJSONHandler(&trace, nil)), Zone: ist, Now: func() time.Time { return at }, DatabaseAway: func(error) bool { return false },
+		NewMaskSession: realMasking, Tools: registry, ActionTTL: 10 * time.Minute,
+		History:  func(context.Context, Question) ([]memory.Exchange, error) { return past, nil },
+		Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
+		Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
+			proposed = append(proposed, p)
+			return actions.Action{Proposal: p, ID: "11111111-1111-1111-1111-111111111111", ExpiresAt: at.Add(10 * time.Minute)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, c := range []struct {
 		q, says, value string
 		row            int
@@ -181,28 +217,11 @@ func TestLiveConversationWithEveryTool(t *testing.T) {
 		{q: "job tracker mein zomato ka status offer kar do", value: "Offer", row: 4},
 		{q: "nahi interview kar do", value: "Interview", row: 4},
 	} {
-		var proposed []actions.Proposal
 		var answer Answer
-		var trace bytes.Buffer
 		for try := 0; ; try++ {
 			proposed = nil
 			trace.Reset()
-			groq, err := llm.NewGroq(config.Groq{APIKey: keys[(i+try)%len(keys)], HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			bot, err := New(Options{
-				LLM: groq, Logger: slog.New(slog.NewJSONHandler(&trace, nil)), Zone: ist, Now: func() time.Time { return at }, DatabaseAway: func(error) bool { return false },
-				NewMaskSession: realMasking, Tools: registry, History: history(past...),
-				Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
-				Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
-					proposed = append(proposed, p)
-					return actions.Action{Proposal: p, ID: "11111111-1111-1111-1111-111111111111", ExpiresAt: at.Add(10 * time.Minute)}, nil
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			var err error
 			if answer, err = bot.Reply(bg, Question{ID: "3EB0TALK", Text: c.q, SentAt: at}); err == nil {
 				break
 			}
