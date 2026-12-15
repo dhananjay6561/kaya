@@ -27,7 +27,8 @@ var weekdayNames = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 // answer is written here, so what he reads is when it will fire.
 func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
-		Name: "set_reminder",
+		Name:   "set_reminder",
+		Groups: []agent.Group{remindersGroup},
 		Description: "Set a reminder or a scheduled message for the owner: once, or repeating. It fires in their own chat " +
 			"at exactly that time. Use it whenever they ask to be reminded, woken, nudged or sent something at a time " +
 			"(\"remind me at 6 to call Shaurya\", \"kal subah 8 baje yaad dilana\", \"every weekday at 9 send me my tasks\"). " +
@@ -193,6 +194,7 @@ func untilText(d time.Duration) string {
 func ListReminders(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
 		Name:        "list_reminders",
+		Groups:      []agent.Group{remindersGroup},
 		Description: "The owner's reminders and scheduled messages that are set, soonest first, each with its number for cancel_reminder.",
 		Parameters:  json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
 		// What a reminder says was written by the model, maybe in a message that read other
@@ -219,6 +221,7 @@ func ListReminders(book JobBook, zone *time.Location, now func() time.Time) agen
 func CancelReminder(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
 		Name:        "cancel_reminder",
+		Groups:      []agent.Group{remindersGroup},
 		Description: "Stop a reminder or scheduled message by its number from list_reminders. List them first if you do not know the number.",
 		Parameters:  json.RawMessage(`{"type": "object", "properties": {"id": {"type": "integer", "minimum": 1}}, "required": ["id"], "additionalProperties": false}`),
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {

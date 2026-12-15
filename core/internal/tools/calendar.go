@@ -232,7 +232,8 @@ func followedLine(e google.Event, zone *time.Location) string {
 // push his day out of what the model sees or make it look empty.
 func CalendarEvents(book CalendarBook, accounts GoogleLister, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
-		Name: "calendar_events",
+		Name:   "calendar_events",
+		Groups: []agent.Group{calendarGroup},
 		Description: "The owner's Google Calendar events in a stretch of time, from every calendar they keep shown. Use it " +
 			"for what is on their calendar, whether they are free or busy, when something is, or before adding an event at " +
 			"a time that may clash. Give from and to as their local dates (YYYY-MM-DD) or times (YYYY-MM-DD HH:MM), worked " +
@@ -387,6 +388,7 @@ func unformatted(s string) string {
 func CalendarAdd(accounts GoogleLister, ownJID func(ctx context.Context) (string, error), zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
 		Name:    CalendarAddKind,
+		Groups:  []agent.Group{calendarGroup},
 		Outward: true,
 		Description: "Add an event to the owner's own Google Calendar. It adds nothing by itself: the exact event is shown " +
 			"to them and added only if they reply yes, so call it straight away when they ask to add, book, block or put " +

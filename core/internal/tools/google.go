@@ -32,7 +32,8 @@ type GoogleAccounts interface {
 // named here.
 func GoogleAccount(g GoogleAccounts, zone *time.Location, send func(ctx context.Context, key, text string) error) agent.Tool {
 	return agent.Tool{
-		Name: "google_account",
+		Name:   "google_account",
+		Groups: googleGroups,
 		Description: "Connect one of the owner's Google accounts (Gmail, Calendar, Drive) to you, or see which are connected. " +
 			"Use action connect when they ask to connect, link or log in to Google, or when a Google tool says an account must be " +
 			"connected: a login link is sent to them by itself as its own message, so never write a link, and Google asks " +
@@ -100,6 +101,7 @@ type googleDisconnectPayload struct {
 func GoogleDisconnect(g GoogleAccounts, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    GoogleDisconnectKind,
+		Groups:  []agent.Group{googleGroup},
 		Outward: true,
 		Description: "Disconnect one of the owner's Google accounts from you and give up your access to it at Google. It does " +
 			"nothing by itself: they are asked, and it happens only if they reply yes. Use it only when they themselves ask to " +

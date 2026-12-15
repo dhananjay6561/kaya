@@ -101,6 +101,7 @@ var newKinds = map[string]string{
 func SheetCreate(accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    SheetCreateKind,
+		Groups:  []agent.Group{sheetDesignGroup},
 		Outward: true,
 		Description: "Make a new Google Sheet in the owner's Drive holding a table: named columns, each of a kind (text, " +
 			"number, amount, percent, date, datetime, time, checkbox, or dropdown with its options), and any rows to start " +
@@ -325,6 +326,7 @@ type sheetStylePayload struct {
 func SheetStyle(book SheetBook, accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    SheetStyleKind,
+		Groups:  []agent.Group{sheetDesignGroup},
 		Outward: true,
 		Description: "Make a table in the owner's Google Sheet look like a proper table: a bold coloured header that stays " +
 			"in view, alternate row bands, a filter on every column and columns sized to fit. Values are not touched. It " +
@@ -442,6 +444,7 @@ type sheetChartPayload struct {
 func SheetChart(book SheetBook, accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    SheetChartKind,
+		Groups:  []agent.Group{sheetDesignGroup},
 		Outward: true,
 		Description: "Add a chart, on a tab of its own, of a table's columns as they are: x is the column along the bottom " +
 			"(or the slices of a pie), y the number columns plotted (one for a pie). For counts or totals per value (how " +
@@ -585,6 +588,7 @@ func summaryFormula(tab string, header, totals, by, sum int, label string) strin
 func SheetSummary(book SheetBook, accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    SheetSummaryKind,
+		Groups:  []agent.Group{sheetDesignGroup},
 		Outward: true,
 		Description: "Add a summary of a table to the owner's Google Sheet, on a tab of its own: each value of column by " +
 			"once, with how many rows hold it, or with the total of the number column sum in those rows. It is a formula, " +

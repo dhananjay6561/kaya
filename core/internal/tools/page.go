@@ -36,7 +36,8 @@ const shrinkPrompt = "You read one web page for a personal assistant and keep on
 // says whether text holds a private detail that must not go out.
 func ReadPage(f PageFetcher, model llm.Provider, private func(string) bool) agent.Tool {
 	return agent.Tool{
-		Name: "read_page",
+		Name:   "read_page",
+		Groups: []agent.Group{webGroup},
 		Description: "Open a web page and read it, for details search snippets do not show: a menu and its prices, a " +
 			"product's price or specs, an article's facts, timings. Use it on a link they sent, or on the most promising " +
 			"web_search result; at most two. looking_for says what you need from it.",

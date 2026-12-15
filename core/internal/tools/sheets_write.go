@@ -197,6 +197,7 @@ type sheetUpdatePayload struct {
 func SheetUpdate(book SheetBook, accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    SheetUpdateKind,
+		Groups:  []agent.Group{sheetsGroup},
 		Outward: true,
 		Description: "Change cells of one row of the owner's Google Sheet. It changes nothing by itself: the exact change is " +
 			"shown to them and made only if they reply yes, so call it straight away when they ask to update, mark or " +
@@ -444,6 +445,7 @@ type sheetAddPayload struct {
 func SheetAddRow(book SheetBook, accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    SheetAddRowKind,
+		Groups:  []agent.Group{sheetsGroup},
 		Outward: true,
 		Description: "Add a row to a table in the owner's Google Sheet, below its last row. It adds nothing by itself: the " +
 			"row is shown to them and added only if they reply yes, so call it straight away when they ask to add or note " +

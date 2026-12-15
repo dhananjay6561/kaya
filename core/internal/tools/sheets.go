@@ -191,7 +191,8 @@ func clipShown(s string, n int) string { return shown(s, n) }
 // SheetsFind lists the owner's spreadsheets by name.
 func SheetsFind(book SheetBook, accounts GoogleLister, zone *time.Location) agent.Tool {
 	return agent.Tool{
-		Name: "sheets_find",
+		Name:   "sheets_find",
+		Groups: []agent.Group{sheetsGroup, sheetDesignGroup},
 		Description: "List the owner's Google Sheets spreadsheets whose names hold some words, most recently changed first, " +
 			"with an id for the other sheet tools. Leave name empty for the latest ones.",
 		Parameters: json.RawMessage(`{
@@ -245,7 +246,8 @@ func SheetsFind(book SheetBook, accounts GoogleLister, zone *time.Location) agen
 // SheetRead reads a tab of a spreadsheet as a table.
 func SheetRead(book SheetBook, accounts GoogleLister) agent.Tool {
 	return agent.Tool{
-		Name: "sheet_read",
+		Name:   "sheet_read",
+		Groups: []agent.Group{sheetsGroup, sheetDesignGroup},
 		Description: "Read a tab of one of the owner's Google Sheets as a table: its columns and what each holds, counts of " +
 			"each dropdown choice and totals of number columns (worked out by code), and its rows, or only the rows whose " +
 			"cells match find. sheet is the spreadsheet as they named it (\"job tracker\") or its id; tab is the tab's " +

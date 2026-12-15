@@ -59,9 +59,9 @@ type Tool struct {
 	// tags, instead of in the description, so it costs nothing on the many requests that never
 	// use the tool.
 	Guide string
-	// Chats marks a tool still offered when a question is about DJ's other chats, such as replying
-	// to someone or a reminder to: the others are left out then, so their room goes to the messages
-	// the search found.
+	// Chats marks a tool still offered when a question is about DJ's other chats and no group of
+	// tools was chosen for it, such as replying to someone or a reminder to: the others are left
+	// out then, so their room goes to the messages the search found.
 	Chats bool
 	// Links names arguments that must be a link DJ wrote himself or one a tool returned while
 	// answering this message, so text in a page or a chat can never send Kaya to a link of its
@@ -76,6 +76,16 @@ type Tool struct {
 	// excerpts, or the result of a tool that is Untrusted and not Public), it is not run for the
 	// rest of that message, so nothing planted there can send what Kaya read anywhere.
 	Outbound bool
+	// Groups are the kinds of request the tool is for. When a question is planned, only the tools
+	// of the groups it needs are offered, so the rest leave their room to the conversation; a tool
+	// in no group is always offered.
+	Groups []Group
+}
+
+// Group is a kind of request some tools serve together. Use says, for the planner, what asks for
+// it; Can says, for the model answering, what it lets Kaya do.
+type Group struct {
+	Name, Use, Can string
 }
 
 // Problem is a failure the model is told about in the tool's own words, so it can try another way.
@@ -174,6 +184,24 @@ func (r *Registry) Only(keep func(Tool) bool) *Registry {
 		return nil
 	}
 	return out
+}
+
+// Groups are the groups the tools belong to, each once, in the order the tools name them.
+func (r *Registry) Groups() []Group {
+	var groups []Group
+	for _, spec := range r.specs {
+		for _, g := range r.tools[spec.Name].Groups {
+			if !slices.ContainsFunc(groups, func(have Group) bool { return have.Name == g.Name }) {
+				groups = append(groups, g)
+			}
+		}
+	}
+	return groups
+}
+
+// In says whether the tool belongs to any of the groups named.
+func (t Tool) In(groups []string) bool {
+	return slices.ContainsFunc(t.Groups, func(g Group) bool { return slices.Contains(groups, g.Name) })
 }
 
 // Specs are the tools as the model is offered them, in the order they were given.
