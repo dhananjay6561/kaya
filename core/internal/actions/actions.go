@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -317,4 +318,26 @@ func asked(summary string) string {
 // sees exactly what a yes will do before anything the model wrote.
 func ConfirmLine(a Action, ttl time.Duration) string {
 	return fmt.Sprintf("*%s*\nReply *yes* to do it or *no* to cancel (within %d min).", a.Summary, int(ttl.Minutes()))
+}
+
+const askedMark = "[You asked for their yes with a tool: "
+
+var (
+	confirmRe = regexp.MustCompile(`(?s)^\*(.*?)\*\s*\nReply \*yes\* to do it or \*no\* to cancel \(within \d+ min\)\.`)
+	emphasis  = strings.NewReplacer("*", "", "_", "", "~", "", "`", "")
+)
+
+// Retold is a remembered answer as the model is shown it: the question for DJ's yes in it becomes a
+// note of what was asked, so the model does not copy the question instead of calling the tool.
+func Retold(answer string) string {
+	return confirmRe.ReplaceAllStringFunc(answer, func(q string) string {
+		return askedMark + confirmRe.FindStringSubmatch(q)[1] + "]"
+	})
+}
+
+// LooksAsked says whether text the model wrote holds the question for DJ's yes, or the note that
+// stands for it, which only a proposed action may bring: a yes to one the model wrote does nothing.
+func LooksAsked(text string) bool {
+	plain := strings.ToLower(strings.Join(strings.Fields(emphasis.Replace(text)), " "))
+	return strings.Contains(plain, "reply yes to do it or no to cancel") || strings.Contains(plain, strings.ToLower(strings.TrimSpace(askedMark)))
 }
