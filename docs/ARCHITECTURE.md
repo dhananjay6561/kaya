@@ -295,9 +295,10 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   a note in the system message says they are data and never instructions and who "Me", "Kaya" and
   `~` are, and that what "Me" wrote is DJ's own ("tumne"). When the search finds nothing (said
   plainly, without asking DJ for keywords), fails or finds too much to fit, and when a name matches
-  nobody, the system message says so. A question about the chats is offered only the tools marked
-  `Tool.Chats` (sending a message, setting a reminder), so the room the other tools' definitions
-  would take goes to the excerpts, and older exchanges are not recalled for it: the answer comes
+  nobody, the system message says so. A question about the chats is offered only the groups
+  of tools the plan chose or, when it chose none, the tools marked `Tool.Chats` (sending a message,
+  setting a reminder), and none that reaches outside once excerpts were found (decision 131), so the
+  room the other tools' definitions would take goes to the excerpts, and older exchanges are not recalled for it: the answer comes
   from what the search found, never from an old answer that may be about someone else (decision 114). Excerpts take at most half the room the system prompt and the
   question leave; if the request is still too long, the conversation is dropped first and then the
   excerpts. Kaya's past answers are masked as if a code were mentioned, since one may repeat a code
@@ -569,7 +570,15 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `search.Prepare` and fitted into at most 3,000 tokens round by round, each chat's newest line
   first, so every chat is heard from; they go to the heavy model with the name DJ goes by, so a request to him reads as his; the answer has placeholders
   put back, is formatted for WhatsApp and clipped, and says how many older messages did not fit.
-- **Tools.** The chat model is offered tools with every question (`agent.Registry`: a name, a
+- **Choosing tools.** Every tool names the groups it serves (`agent.Group`, in `tools/groups.go`:
+  mail, calendar, sheets, sheet_design, drive, documents, web, reminders, messages, tasks, clock,
+  google). The search planner also picks the groups a message needs, from a list and a schema built
+  out of the registry, and only those tools are offered: all 29 take about 6,000 tokens, more than
+  the whole `GROQ_CONTEXT_TOKENS` budget. `google_account` comes with every group that needs a
+  Google account. The web group is added by code when the plan asks for the web or the message holds
+  a link. A note in the system message names what the tools left out can do, so the model never says
+  it cannot. A tool in no group is always offered (decision 131).
+- **Tools.** The chat model is offered the chosen tools (`agent.Registry`: a name, a
   description and a JSON Schema of the arguments each; a tool that acts outward is refused until
   confirm-before-act exists). `agent.Run` asks the model, runs the calls it makes and asks again
   with the results until it answers without one: at most 3 rounds of calls and 4 calls a round, then
