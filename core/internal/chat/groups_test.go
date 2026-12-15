@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
@@ -138,5 +139,34 @@ func TestThePlannerIsAskedOnlyForGroupsThatExist(t *testing.T) {
 	}
 	if told, schema := toolPlanning(nil); told != "" || !json.Valid(schema) || strings.Contains(string(schema), "tools") {
 		t.Fatalf("with no groups: %q %s", told, schema)
+	}
+}
+
+func TestAFollowUpGetsTheToolsTheLastAnswerUsed(t *testing.T) {
+	for _, c := range []struct {
+		name, plan string
+		asked      bool
+		later      time.Duration
+		want       []string
+	}{
+		{"no group planned", toolPlan(false, false), false, time.Minute, []string{"sheet_read", "google_account", "set_reminder"}},
+		{"the plan failed", "not json", false, time.Minute, []string{"sheet_read", "google_account"}},
+		{"another group planned", toolPlan(false, false, "web"), false, time.Minute, []string{"web_search", "set_reminder"}},
+		{"another group planned after a question for a yes", toolPlan(false, false, "web"), true, time.Minute, []string{"web_search", "sheet_read", "google_account", "set_reminder"}},
+		{"much later", toolPlan(false, false), true, time.Hour, []string{"set_reminder"}},
+	} {
+		at := now
+		stub := llm.NewStub(llm.StubOptions{Reply: planning(c.plan, "ok")})
+		chat := newChat(t, Options{LLM: stub, Tools: groupedTools(t), Excerpts: found(), Now: func() time.Time { return at }})
+		chat.used([]agent.Call{{Tool: "sheet_read"}}, c.asked, at)
+		at = at.Add(c.later)
+		reply(t, chat, "no, 14")
+		var got []string
+		for _, s := range answers(stub.Requests())[0].Tools {
+			got = append(got, s.Name)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: offered %v, want %v", c.name, got, c.want)
+		}
 	}
 }

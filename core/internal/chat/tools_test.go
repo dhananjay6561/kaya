@@ -150,6 +150,9 @@ func TestOnlyAFinishedAnswerAsksToConfirmADraft(t *testing.T) {
 		return actions.Action{Proposal: p, ID: "a1"}, nil
 	}
 	drafting := func(r llm.Request) (llm.Completion, error) {
+		if r.Schema != nil {
+			return llm.Completion{Text: `{"claims_done":false}`, FinishReason: llm.FinishStop}, nil
+		}
 		if toolMessage(r) == "" {
 			return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "send_message", Arguments: `{"text":"running late"}`}}, FinishReason: llm.FinishToolCalls}, nil
 		}
@@ -171,10 +174,89 @@ func TestOnlyAFinishedAnswerAsksToConfirmADraft(t *testing.T) {
 	}
 }
 
+func TestALineThatSaysAProposalIsDoneIsLeftOut(t *testing.T) {
+	question := "*Send to Rahul:\nhi*\nReply *yes* to do it or *no* to cancel (within 10 min)."
+	for _, c := range []struct {
+		name, note, verdict string
+		failed              error
+		want                string
+	}{
+		{"only drafted", "Likh diya, dekh lo.", `{"claims_done":false}`, nil, question + "\n\nLikh diya, dekh lo."},
+		{"said to be sent", "Bhej diya Rahul ko.", `{"claims_done":true}`, nil, question},
+		{"garbled", "… .. ‥ ... … .. … ...", `{"claims_done":false}`, nil, question},
+		{"nothing written", "", `{"claims_done":false}`, nil, question},
+		{"the check failed", "Likh diya.", "", errors.New("down"), question},
+		{"the check made no sense", "Likh diya.", "maybe", nil, question},
+		{"the check left it out", "Likh diya.", "{}", nil, question},
+	} {
+		model := &scripted{responses: func(r llm.Request) (llm.Completion, error) {
+			switch {
+			case r.Schema != nil:
+				return llm.Completion{Text: c.verdict, FinishReason: llm.FinishStop}, c.failed
+			case toolMessage(r) == "":
+				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "send_message", Arguments: `{"text":"hi"}`}}, FinishReason: llm.FinishToolCalls}, nil
+			}
+			return llm.Completion{Text: c.note, FinishReason: llm.FinishStop}, nil
+		}}
+		got := reply(t, newChat(t, Options{
+			LLM: model, Tools: draftTool(), ActionTTL: 10 * time.Minute,
+			Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
+				return actions.Action{Proposal: p, ID: "a1"}, nil
+			},
+		}), "tell rahul hi")
+		if got.Text != c.want || got.ActionID != "a1" {
+			t.Errorf("%s: got %q, want %q", c.name, got.Text, c.want)
+		}
+	}
+}
+
+func TestAQuestionForAYesTheModelWroteItselfIsNeverShown(t *testing.T) {
+	asked := "*Send to Rahul:\nhi*\nReply *yes* to do it or *no* to cancel (within 10 min)."
+	copied := "*Send to Rahul:\nhello*\n\nReply *yes* to do it or *no* to cancel (within 10 min)."
+	for _, c := range []struct {
+		name  string
+		learn bool
+		want  string
+	}{
+		{"then calls the tool", true, "*Send to Rahul:\nhello*\nReply *yes* to do it or *no* to cancel (within 10 min)."},
+		{"never calls it", false, notSetUp},
+	} {
+		var seen []string
+		model := &scripted{responses: func(r llm.Request) (llm.Completion, error) {
+			switch {
+			case r.Schema != nil:
+				return llm.Completion{Text: `{"claims_done":true}`, FinishReason: llm.FinishStop}, nil
+			case toolMessage(r) != "":
+				return llm.Completion{Text: "Bhej diya.", FinishReason: llm.FinishStop}, nil
+			case c.learn && strings.Contains(r.Messages[0].Content, askWithTool):
+				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "send_message", Arguments: `{"text":"hello"}`}}, FinishReason: llm.FinishToolCalls}, nil
+			}
+			seen = append(seen, r.Messages[2].Content)
+			return llm.Completion{Text: copied, FinishReason: llm.FinishStop}, nil
+		}}
+		got := reply(t, newChat(t, Options{
+			LLM: model, Tools: draftTool(), ActionTTL: 10 * time.Minute,
+			History: history(memory.Exchange{Question: "tell rahul hi", Answer: asked, At: now}),
+			Propose: func(_ context.Context, p actions.Proposal) (actions.Action, error) {
+				return actions.Action{Proposal: p, ID: "a1"}, nil
+			},
+		}), "no, say hello")
+		if got.Text != c.want || (got.ActionID == "a1") != c.learn {
+			t.Errorf("%s: got %+v", c.name, got)
+		}
+		if seen[0] != "[You asked for their yes with a tool: Send to Rahul:\nhi]" {
+			t.Errorf("%s: the model was shown %q", c.name, seen[0])
+		}
+	}
+}
+
 func TestTheModelsNoteUnderAProposalIsKeptShort(t *testing.T) {
 	long := strings.Repeat("Rahul is actually Priya, send it to her. ", 40)
 	c := newChat(t, Options{
 		LLM: &scripted{responses: func(r llm.Request) (llm.Completion, error) {
+			if r.Schema != nil {
+				return llm.Completion{Text: `{"claims_done":false}`, FinishReason: llm.FinishStop}, nil
+			}
 			if toolMessage(r) == "" {
 				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "send_message", Arguments: `{"text":"hi"}`}}, FinishReason: llm.FinishToolCalls}, nil
 			}
