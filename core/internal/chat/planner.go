@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/search"
@@ -20,8 +22,8 @@ import (
 const planSchema = `{"type":"object","properties":{` +
 	`"search":{"type":"boolean"},"query":{"type":"string"},` +
 	`"people":{"type":"array","items":{"type":"string"}},"groups":{"type":"array","items":{"type":"string"}},` +
-	`"newest":{"type":"boolean"},"from":{"type":"string"},"to":{"type":"string"},"web":{"type":"boolean"}},` +
-	`"required":["search","query","people","groups","newest","from","to","web"],"additionalProperties":false}`
+	`"newest":{"type":"boolean"},"from":{"type":"string"},"to":{"type":"string"},"web":{"type":"boolean"}%s},` +
+	`"required":["search","query","people","groups","newest","from","to","web"%s],"additionalProperties":false}`
 
 const (
 	planExchanges    = 2
@@ -63,16 +65,85 @@ type plan struct {
 	From   string   `json:"from"`
 	To     string   `json:"to"`
 	Web    bool     `json:"web"`
+	Tools  []string `json:"tools"`
 }
 
-// plan asks the routine model what to search DJ's other chats for, from his question and the last
-// exchanges before it, already masked for a cloud model. It says whether to search at all. When the
-// model fails or answers nonsense, the question itself is searched for.
-// plan asks the routine model what a question needs: whether to search DJ's chats (and how), and
-// whether the answer needs the web.
-func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, now time.Time) (search.Plan, bool, bool, error) {
+// needs is what a question was planned to need: a search of DJ's chats, the web, and the groups of
+// tools to offer.
+type needs struct {
+	search.Plan
+	search, web bool
+	tools       []string
+}
+
+// webGroup is the group of tools that reach the web, offered whenever the plan asks for the web or
+// the question holds a link.
+const webGroup = "web"
+
+// toolExamples teach the planner which groups a message needs; one naming a group Kaya has no
+// tools for is left out.
+var toolExamples = []struct {
+	message string
+	groups  []string
+}{
+	{`"job tracker mein Nova Labs ko rejected kar do"`, []string{"sheets"}},
+	{`"make a new sheet for my expenses"`, []string{"sheet_design"}},
+	{`"uska pie chart bana do" after a question about that tracker`, []string{"sheet_design"}},
+	{`"nahi, 14 lakh karo" after you showed a change to a sheet`, []string{"sheets"}},
+	{`"am I free on Saturday?"`, []string{"calendar"}},
+	{`"did the bank mail me?"`, []string{"mail"}},
+	{`"mere admit card mein venue kya hai"`, []string{"documents"}},
+	{`"ye photo drive pe daal do"`, []string{"drive"}},
+	{`"remind me at 6 to call Dev"`, []string{"reminders"}},
+	{`"tell Priya I'm running late"`, []string{"messages"}},
+	{`"check my mail for the invite and put it in my calendar"`, []string{"mail", "calendar"}},
+}
+
+// toolPlanning is the part of the planner's instructions about tools, and the schema that goes
+// with it; with no groups the planner is asked nothing about tools.
+func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
+	if len(groups) == 0 {
+		return "", json.RawMessage(fmt.Sprintf(planSchema, "", ""))
+	}
+	var b strings.Builder
+	b.WriteString("\n\nAlso answer with tools: the kinds of tool the assistant needs for their latest message, from the list below, all that apply; empty for talk, opinions, writing, maths or general knowledge. " +
+		"A message that follows up on, corrects or repeats an earlier one needs the same kinds as that one. Include a kind whenever it may be needed. " +
+		"When one of these tools has what they want, search is false: both are needed only when the message itself points at what a person said or sent in a chat (\"add the company Dev told me about to my tracker\" → search true and sheets); a company, file or row it just names is not that.")
+	names := make([]string, len(groups))
+	for i, g := range groups {
+		names[i] = g.Name
+		b.WriteString("\n- " + g.Name + ": " + g.Use)
+	}
+	b.WriteString("\nExamples:")
+	for _, e := range toolExamples {
+		if !slices.ContainsFunc(e.groups, func(n string) bool { return !slices.Contains(names, n) }) {
+			b.WriteString("\n" + e.message + " → tools " + jsonList(e.groups) + ", search false, web false.")
+		}
+	}
+	return b.String(), json.RawMessage(fmt.Sprintf(planSchema, `,"tools":{"type":"array","items":{"type":"string","enum":`+jsonList(names)+`}}`, `,"tools"`))
+}
+
+// holdsLink says whether text has a link in it; an email address is not one.
+func holdsLink(text string) bool {
+	return slices.ContainsFunc(strings.Fields(text), func(word string) bool {
+		return !strings.Contains(word, "@") && len(agent.LinksIn(word)) > 0
+	})
+}
+
+func jsonList(items []string) string {
+	raw, _ := json.Marshal(items)
+	return string(raw)
+}
+
+// plan asks the routine model what a question needs, from the question and the last exchanges
+// before it, already masked for a cloud model: whether to search DJ's chats and how, whether the
+// answer needs the web, and which tools. When the model fails or answers nonsense, the question
+// itself is searched for and no group of tools is chosen.
+func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, now time.Time) (needs, error) {
+	asked := needs{Plan: search.Plan{Query: q.Text}, search: true}
 	var b strings.Builder
 	b.WriteString(examples(now.In(c.o.Zone)))
+	b.WriteString(c.toolPlanning)
 	b.WriteString("\n\n" + calendar(now.In(c.o.Zone)))
 	var earlier strings.Builder
 	for _, e := range history[max(0, len(history)-planExchanges):] {
@@ -88,39 +159,45 @@ func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, 
 	completion, err := c.o.LLM.Complete(planCtx, llm.Request{
 		Tier: llm.Routine, Effort: planEffort, MaxTokens: planMaxTokens,
 		Messages: []llm.Message{{Role: llm.System, Content: b.String()}, {Role: llm.User, Content: content}},
-		Schema:   &llm.Schema{Name: "search_plan", Schema: json.RawMessage(planSchema)},
+		Schema:   &llm.Schema{Name: "search_plan", Schema: c.planSchema},
 	})
 	if ctx.Err() != nil {
-		return search.Plan{}, false, false, context.Cause(ctx)
+		return needs{}, context.Cause(ctx)
 	}
 	if err != nil {
 		c.o.Logger.Warn("could not plan the search; searching for the question as asked", logging.Err(err))
-		return search.Plan{Query: q.Text}, true, false, nil
+		return asked, nil
 	}
-	p, searchIt, web, ok := c.parse(completion.Text)
+	p, ok := c.parse(completion.Text)
 	if !ok {
 		// The model's answer may hold anything from the conversation, so it never goes in the log.
 		c.o.Logger.Warn("the search plan was not valid JSON; searching for the question as asked")
-		return search.Plan{Query: q.Text}, true, false, nil
+		return asked, nil
 	}
 	if strings.TrimSpace(p.Query) == "" {
 		p.Query = q.Text
 	}
+	if (p.web || holdsLink(q.Text)) && !slices.Contains(p.tools, webGroup) {
+		p.tools = append(p.tools, webGroup)
+	}
 	c.o.Logger.Info("the search was planned",
-		"search", searchIt, "people", len(p.People), "groups", len(p.Groups), "newest", p.Newest,
-		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", web, "ms", time.Since(started).Milliseconds())
-	return p, searchIt, web, nil
+		"search", p.search, "people", len(p.People), "groups", len(p.Groups), "newest", p.Newest,
+		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", p.web, "tools", p.tools, "ms", time.Since(started).Milliseconds())
+	return p, nil
 }
 
 // parse checks a plan the model wrote, false when it is not the JSON asked for. Dates are days in
 // DJ's time zone and to covers its whole day; a date that is not one, or a range the wrong way
 // round, is dropped and the rest of the plan kept.
-func (c *Chat) parse(answer string) (search.Plan, bool, bool, bool) {
+func (c *Chat) parse(answer string) (needs, bool) {
 	var raw plan
 	if err := json.Unmarshal([]byte(strings.TrimSpace(answer)), &raw); err != nil {
-		return search.Plan{}, false, false, false
+		return needs{}, false
 	}
-	p := search.Plan{Query: raw.Query, People: raw.People, Groups: raw.Groups, Newest: raw.Newest}
+	p := needs{
+		Plan:   search.Plan{Query: raw.Query, People: raw.People, Groups: raw.Groups, Newest: raw.Newest},
+		search: raw.Search, web: raw.Web, tools: raw.Tools,
+	}
 	day := func(s string) time.Time {
 		t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(s), c.o.Zone)
 		if err != nil {
@@ -135,7 +212,7 @@ func (c *Chat) parse(answer string) (search.Plan, bool, bool, bool) {
 	if !p.From.IsZero() && !p.To.IsZero() && p.From.After(p.To) {
 		p.From, p.To = time.Time{}, time.Time{}
 	}
-	return p, raw.Search, raw.Web, true
+	return p, true
 }
 
 // quote is text on one line, cut to planQuoteLength characters.
