@@ -76,9 +76,13 @@ type Tool struct {
 	// excerpts, or the result of a tool that is Untrusted and not Public), it is not run for the
 	// rest of that message, so nothing planted there can send what Kaya read anywhere.
 	Outbound bool
-	// Groups are the kinds of request the tool is for. When a question is planned, only the tools
-	// of the groups it needs are offered, so the rest leave their room to the conversation; a tool
-	// in no group is always offered.
+	// Unasked marks a tool that changes something at once, with no yes and no check of whose words
+	// asked for it: it is never offered next to excerpts of DJ's chats.
+	Unasked bool
+	// Groups are the kinds of request the tool is for, its own first and then those it only helps
+	// with. When a question is planned, only the tools of the groups it needs are offered, so the
+	// rest leave their room to the conversation; a tool in no group is offered with every question
+	// that is not about the chats.
 	Groups []Group
 }
 

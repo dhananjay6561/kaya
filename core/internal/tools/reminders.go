@@ -221,6 +221,7 @@ func ListReminders(book JobBook, zone *time.Location, now func() time.Time) agen
 func CancelReminder(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
 		Name:        "cancel_reminder",
+		Unasked:     true,
 		Groups:      []agent.Group{remindersGroup},
 		Description: "Stop a reminder or scheduled message by its number from list_reminders. List them first if you do not know the number.",
 		Parameters:  json.RawMessage(`{"type": "object", "properties": {"id": {"type": "integer", "minimum": 1}}, "required": ["id"], "additionalProperties": false}`),
