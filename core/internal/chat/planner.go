@@ -126,7 +126,8 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 // holdsLink says whether text has a link in it; an email address is not one.
 func holdsLink(text string) bool {
 	return slices.ContainsFunc(strings.Fields(text), func(word string) bool {
-		return !strings.Contains(word, "@") && len(agent.LinksIn(word)) > 0
+		before, _, at := strings.Cut(word, "@")
+		return (!at || strings.Contains(before, "/")) && len(agent.LinksIn(word)) > 0
 	})
 }
 
