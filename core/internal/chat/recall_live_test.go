@@ -112,13 +112,13 @@ func TestLivePlannerReadsDates(t *testing.T) {
 	for run := 0; run < max(1, repeat); run++ {
 		for _, tc := range cases {
 			time.Sleep(6 * time.Second)
-			p, searchIt, _, err := c.plan(bg, Question{ID: "3EB0PLAN", Text: tc.question, SentAt: recallNow}, nil, recallNow)
+			p, err := c.plan(bg, Question{ID: "3EB0PLAN", Text: tc.question, SentAt: recallNow}, nil, recallNow)
 			if err != nil {
 				t.Fatal(err)
 			}
 			from, to := day(p.From, ist), day(p.To, ist)
-			t.Logf("%q -> search %v, people %v, from %q, to %q, query %q", tc.question, searchIt, p.People, from, to, p.Query)
-			if !searchIt {
+			t.Logf("%q -> search %v, people %v, from %q, to %q, query %q", tc.question, p.search, p.People, from, to, p.Query)
+			if !p.search {
 				t.Errorf("%q: the plan did not search the chats", tc.question)
 				continue
 			}
