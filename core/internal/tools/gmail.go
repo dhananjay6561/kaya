@@ -164,7 +164,8 @@ func mark(m google.MailSummary) string {
 // model as data.
 func MailSearch(book MailBook, accounts GoogleLister, zone *time.Location) agent.Tool {
 	return agent.Tool{
-		Name: "gmail_search",
+		Name:   "gmail_search",
+		Groups: []agent.Group{mailGroup},
 		Description: "Search the owner's Gmail and list the newest mails that match: who each is from, when, its subject " +
 			"and first words, with an id for gmail_read. Use it for whether a mail came, what someone sent, or to find a " +
 			"mail to read or answer. query is a Gmail search: words, and filters such as from:name, subject:word, " +
@@ -230,7 +231,8 @@ func MailSearch(book MailBook, accounts GoogleLister, zone *time.Location) agent
 // MailRead reads one mail. Links are shown by their site alone and attachments by name.
 func MailRead(book MailBook, accounts GoogleLister, zone *time.Location) agent.Tool {
 	return agent.Tool{
-		Name: "gmail_read",
+		Name:   "gmail_read",
+		Groups: []agent.Group{mailGroup},
 		Description: "Read one of the owner's mails in full, by an id from gmail_search: who it is from, when, its " +
 			"subject, the names of its attachments and its text. Links in it are shown by their site only.",
 		Parameters: json.RawMessage(`{
@@ -385,6 +387,7 @@ var formats = regexp.MustCompile(`(?:^|[.+%-])_|_(?:$|[.+%@-])`)
 func MailSend(book MailBook, accounts GoogleLister, ownJID func(ctx context.Context) (string, error)) agent.Tool {
 	return agent.Tool{
 		Name:    MailSendKind,
+		Groups:  []agent.Group{mailGroup},
 		Outward: true,
 		// Answering a mail reads it: who it is from and its subject go into what is proposed.
 		Untrusted: true,

@@ -35,7 +35,8 @@ type sendPayload struct {
 // proposes, and only DJ's yes sends it.
 func SendMessage(chats ChatFinder, db *store.DB) agent.Tool {
 	return agent.Tool{
-		Name: SendKind,
+		Name:   SendKind,
+		Groups: []agent.Group{messagesGroup},
 		Description: "Send a WhatsApp message for the owner to one of their contacts or groups, as them. It does not send " +
 			"anything by itself: the exact message is shown to them and goes out only if they reply yes. Use it when they " +
 			"ask you to message, tell, reply to or remind someone, straight away: never ask them in your answer whether to " +

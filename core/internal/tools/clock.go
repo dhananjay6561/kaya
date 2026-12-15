@@ -20,7 +20,8 @@ const (
 // never works out time zones or daylight saving in its head.
 func Clock(zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
-		Name: "world_clock",
+		Name:   "world_clock",
+		Groups: []agent.Group{clockGroup},
 		Description: "The date and time in other time zones, now or at a given local time, with how far each is " +
 			"from the owner's own zone; daylight saving is taken into account. Use it whenever a question needs the time " +
 			"somewhere else or a time converted between places, instead of working it out yourself.",

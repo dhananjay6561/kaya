@@ -135,6 +135,7 @@ type driveUploadPayload struct {
 func DriveUpload(sent SentFiles, accounts GoogleLister, ownJID func(ctx context.Context) (string, error), zone *time.Location) agent.Tool {
 	return agent.Tool{
 		Name:    DriveUploadKind,
+		Groups:  []agent.Group{driveGroup},
 		Outward: true,
 		// The name of a file can be one somebody else gave it.
 		Untrusted: true,
@@ -272,7 +273,8 @@ func shownName(name string) string { return cmpOr(cleanName(name), "(no name)") 
 // DriveFiles lists the files Kaya added to DJ's Drive. It can see no others.
 func DriveFiles(drive DriveStore, accounts GoogleLister, zone *time.Location) agent.Tool {
 	return agent.Tool{
-		Name: "drive_files",
+		Name:   "drive_files",
+		Groups: []agent.Group{driveGroup},
 		Description: "List the files you have put in the owner's Google Drive, newest first: name, when, size, whether anyone " +
 			"with the link can open it, and an id for drive_share. You cannot see anything else in their Drive, so say so " +
 			"when they ask about a file you did not upload.",
@@ -334,6 +336,7 @@ type driveSharePayload struct {
 func DriveShare(drive DriveStore, accounts GoogleLister, ownJID func(ctx context.Context) (string, error), zone *time.Location) agent.Tool {
 	return agent.Tool{
 		Name:    DriveShareKind,
+		Groups:  []agent.Group{driveGroup},
 		Outward: true,
 		// The name of the file is read from Drive and can be one somebody else gave it.
 		Untrusted: true,

@@ -44,7 +44,8 @@ type Reading struct {
 // the page.
 func WebSearch(s WebSearcher, private func(string) bool, zone *time.Location, read *Reading) agent.Tool {
 	return agent.Tool{
-		Name: "web_search",
+		Name:   "web_search",
+		Groups: []agent.Group{webGroup},
 		Description: "Search the web for anything recent or that changes (news, prices, scores, releases, schedules) " +
 			"or facts you are unsure of, instead of answering from memory, and always before naming a specific shop, " +
 			"restaurant, product, price or place to buy, order or go to: never name those from memory, since yours may " +

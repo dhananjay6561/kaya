@@ -88,7 +88,8 @@ func docLine(d documents.Document, zone *time.Location) string {
 // FindDocuments finds the files Kaya has read by what they are.
 func FindDocuments(book DocumentBook, zone *time.Location) agent.Tool {
 	return agent.Tool{
-		Name: "find_documents",
+		Name:   "find_documents",
+		Groups: []agent.Group{documentsGroup},
 		Description: "Find files the owner received or sent, by what they are: documents and photos from their WhatsApp " +
 			"chats (PDFs, Word files, scans and photos of papers) and mail attachments already read. For questions such " +
 			"as what their admit card, ticket, offer letter, bill or agreement says. A question about their own exam, " +
@@ -185,7 +186,8 @@ func readParts(ctx context.Context, book DocumentBook, d documents.Document, loo
 // ReadDocument reads one document Kaya has read, the parts that bear on what is looked for.
 func ReadDocument(book DocumentBook, zone *time.Location) agent.Tool {
 	return agent.Tool{
-		Name: "read_document",
+		Name:   "read_document",
+		Groups: []agent.Group{documentsGroup},
 		Description: "Read a file found with find_documents, by its id, to answer from what it says. looking_for is what " +
 			"they want from it (venue and reporting time, joining date, amount due): a long file gives the parts about it.",
 		Parameters: json.RawMessage(`{
@@ -225,7 +227,8 @@ func ReadDocument(book DocumentBook, zone *time.Location) agent.Tool {
 // be found again.
 func MailAttachment(mail MailFiles, accounts GoogleLister, reader documents.Reader, book DocumentBook, zone *time.Location, logger *slog.Logger) agent.Tool {
 	return agent.Tool{
-		Name: "gmail_attachment",
+		Name:   "gmail_attachment",
+		Groups: []agent.Group{mailGroup},
 		Description: "Read a file attached to one of the owner's mails: a PDF, a Word file, a photo or a scan. id is the " +
 			"mail's id and file the attachment's number, both from gmail_read. looking_for is what they want from it.",
 		Parameters: json.RawMessage(`{
