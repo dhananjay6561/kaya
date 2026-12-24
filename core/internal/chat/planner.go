@@ -149,7 +149,7 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 		b.WriteString("\n\nAnswer with task first:\n" +
 			"- \"news\" if their latest message states that something has to be done, given, sent, submitted or ready by a time still to come (\"by Friday\", \"kal raat tak\"; with \"tak\", kal and parso are days to come), " +
 			"even when it only says what is needed and by when; they are telling you of work, not asking you to find it, so search is false. " +
-			"Also \"news\" when it tells of a change to a task kept for them, when any are listed with the message.\n" +
+			"Also \"news\" when it tells of a change to a task kept for them, when any are listed with the message, even if it asks something as well.\n" +
 			"- \"asks\" if it asks what they have to do, what is pending or due, or how a task stands.\n" +
 			"- \"none\" for anything else, and when they ask to be reminded or to have a message sent.")
 	}

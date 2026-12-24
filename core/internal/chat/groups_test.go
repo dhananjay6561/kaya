@@ -158,7 +158,7 @@ func TestAFollowUpGetsTheToolsTheLastAnswerUsed(t *testing.T) {
 		at := now
 		stub := llm.NewStub(llm.StubOptions{Reply: planning(c.plan, "ok")})
 		chat := newChat(t, Options{LLM: stub, Tools: groupedTools(t), Excerpts: found(), Now: func() time.Time { return at }})
-		chat.used([]agent.Call{{Tool: "sheet_read"}}, c.asked, at)
+		chat.used([]agent.Call{{Tool: "sheet_read"}}, c.asked, false, at)
 		at = at.Add(c.later)
 		reply(t, chat, "no, 14")
 		var got []string
@@ -213,9 +213,15 @@ func TestAQuestionAboutTasksDoesNotBringTheToolThatChangesThem(t *testing.T) {
 	if got := names(needs{tools: []string{tasksGroup}, news: true}); !slices.Equal(got, []string{"open_tasks", "update_task"}) {
 		t.Errorf("news was offered %v", got)
 	}
-	c.used([]agent.Call{{Tool: "open_tasks"}}, false, now)
-	if got := names(needs{}); !slices.Equal(got, []string{"open_tasks", "update_task"}) {
-		t.Errorf("a short follow-up was offered %v", got)
+	for _, news := range []bool{false, true} {
+		want := []string{"open_tasks"}
+		if news {
+			want = append(want, "update_task")
+		}
+		c.used([]agent.Call{{Tool: "open_tasks"}}, false, news, now)
+		if got := names(needs{}); !slices.Equal(got, want) {
+			t.Errorf("a short follow-up to a message with news %v was offered %v", news, got)
+		}
 	}
 }
 

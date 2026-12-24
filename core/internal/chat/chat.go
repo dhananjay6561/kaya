@@ -118,6 +118,8 @@ type used struct {
 	groups []string
 	at     time.Time
 	asked  bool
+	// news says the tool that changes a task was offered with it.
+	news bool
 }
 
 // followUp is how long after an answer a message may be about what its tools did.
@@ -132,7 +134,7 @@ func (c *Chat) carry(n needs, now time.Time) needs {
 	if c.o.Unattended || now.Sub(c.last.at) > followUp || !c.last.asked && len(n.tools) > 0 {
 		return n
 	}
-	n.news = n.news || slices.Contains(c.last.groups, tasksGroup)
+	n.news = n.news || c.last.news
 	for _, g := range c.last.groups {
 		if !slices.Contains(n.tools, g) {
 			n.tools = append(n.tools, g)
@@ -142,8 +144,8 @@ func (c *Chat) carry(n needs, now time.Time) needs {
 }
 
 // used notes what an answer called, for carry.
-func (c *Chat) used(calls []agent.Call, asked bool, now time.Time) {
-	u := used{at: now, asked: asked}
+func (c *Chat) used(calls []agent.Call, asked, news bool, now time.Time) {
+	u := used{at: now, asked: asked, news: news}
 	for _, call := range calls {
 		c.o.Tools.Only(func(t agent.Tool) bool {
 			if t.Name == call.Tool && len(t.Groups) > 0 && !slices.Contains(u.groups, t.Groups[0].Name) {
@@ -228,7 +230,7 @@ func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 		}
 		// Text planted in a task is read when the tasks are listed, so nothing that changes one is
 		// there unless the message itself was about a change, or follows up on one.
-		if t.Unasked && len(t.Groups) > 0 && t.Groups[0].Name == tasksGroup && !n.news {
+		if changesTasks(t) && !n.news {
 			return false
 		}
 		return t.In(n.tools) || len(t.Groups) == 0 && !n.search
@@ -240,6 +242,11 @@ func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 		})
 	}
 	return chosen
+}
+
+// changesTasks says whether a tool changes the tasks Kaya carries.
+func changesTasks(t agent.Tool) bool {
+	return t.Unasked && len(t.Groups) > 0 && t.Groups[0].Name == tasksGroup
 }
 
 // notOffered tells the model what it can do with tools this message came without, so it never says
@@ -359,7 +366,8 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			return completion, err
 		}
 		if o.Tools != nil {
-			c.used(res.Calls, proposed != nil, now)
+			news := offered != nil && offered.Only(changesTasks) != nil
+			c.used(res.Calls, proposed != nil, news, now)
 		}
 		calls := make([]string, len(res.Calls))
 		for i, call := range res.Calls {
