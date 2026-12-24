@@ -4,6 +4,7 @@ package chat
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -40,9 +41,11 @@ func TestLiveTasks(t *testing.T) {
 	ist := zone(t, "Asia/Kolkata")
 	at := time.Date(2026, 12, 24, 16, 0, 0, 0, ist)
 	clock := func() time.Time { return at }
+	// ROUTINE_MODEL plans with another model when the small one is out of requests for the day.
+	routine := cmp.Or(os.Getenv("ROUTINE_MODEL"), "openai/gpt-oss-20b")
 	var clients []*llm.Client
 	for _, key := range keys {
-		client, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
+		client, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: routine, ContextTokens: 4000}, llm.ClientOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
