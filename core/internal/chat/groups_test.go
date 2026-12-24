@@ -170,3 +170,30 @@ func TestAFollowUpGetsTheToolsTheLastAnswerUsed(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskToolsAreOfferedWhenThePlanFailsAndKayaCarriesTasks(t *testing.T) {
+	registry, err := agent.NewRegistry(
+		agent.Tool{Name: "add_task", Description: "d", Parameters: []byte(`{"type":"object"}`), Chats: true, Groups: []agent.Group{{Name: tasksGroup}}, Run: noRun},
+		agent.Tool{Name: "update_task", Description: "d", Parameters: []byte(`{"type":"object"}`), Unasked: true, Groups: []agent.Group{{Name: tasksGroup}}, Run: noRun},
+		agent.Tool{Name: "set_reminder", Description: "d", Parameters: []byte(`{"type":"object"}`), Chats: true, Groups: []agent.Group{{Name: "reminders"}}, Run: noRun},
+		agent.Tool{Name: "gmail_search", Description: "d", Parameters: []byte(`{"type":"object"}`), Groups: []agent.Group{{Name: "mail"}}, Run: noRun},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{}), Tools: registry})
+	for _, tc := range []struct {
+		unplanned, excerpts bool
+		want                []string
+	}{
+		{true, false, []string{"add_task", "set_reminder", "update_task"}},
+		{true, true, []string{"add_task", "set_reminder"}},
+		{false, false, []string{"add_task", "set_reminder"}},
+	} {
+		if got := c.choose(needs{search: true, unplanned: tc.unplanned}, tc.excerpts).Names(); !slices.Equal(got, tc.want) {
+			t.Errorf("unplanned %v, excerpts %v: offered %v, want %v", tc.unplanned, tc.excerpts, got, tc.want)
+		}
+	}
+}
+
+func noRun(context.Context, json.RawMessage) (string, error) { return "", nil }

@@ -79,6 +79,9 @@ type Options struct {
 	// Facts reads the lasting facts about DJ, most important first; nil means none. A failure is
 	// handled like History's.
 	Facts func(ctx context.Context) ([]string, error)
+	// Carried reads what the tasks Kaya carries for DJ are, soonest first, at most limit; nil means
+	// none. A failure leaves them out.
+	Carried func(ctx context.Context, limit int) ([]string, error)
 	// DatabaseAway says whether a History error means the database is down, in which case the
 	// question fails and runs again later; any other error is logged and the question is answered
 	// without the conversation.
@@ -213,7 +216,7 @@ func (c *Chat) toolTokens(offered *agent.Registry) int {
 // choose is the tools to offer for what a question needs, so the rest leave their room to the
 // conversation. Once a search of the chats found something, no tool that reaches outside or acts
 // without a yes is offered; when that or the plan leaves none for a question about the chats,
-// those marked Chats are.
+// those marked Chats are, and with them the task tools when a plan failed while Kaya carries tasks.
 func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 	if c.o.Unattended && !n.search && len(n.tools) == 0 {
 		return c.o.Tools
@@ -225,7 +228,10 @@ func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 		return t.In(n.tools) || len(t.Groups) == 0 && !n.search
 	})
 	if chosen == nil && n.search {
-		return c.o.Tools.Only(func(t agent.Tool) bool { return t.Chats })
+		return c.o.Tools.Only(func(t agent.Tool) bool {
+			about := n.unplanned && t.In([]string{tasksGroup}) && (!excerpts || !t.Outbound && !t.Unasked)
+			return t.Chats || about
+		})
 	}
 	return chosen
 }
@@ -406,7 +412,13 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	query := q.Text
 	searched := false
 	if o.Excerpts != nil {
-		p, err := c.plan(ctx, q, history, now)
+		carried := c.carried(ctx, func(s string) string {
+			if privacy == nil {
+				return s
+			}
+			return privacy.Mask(s, s+"\notp")
+		})
+		p, err := c.plan(ctx, q, history, carried, now)
 		if err != nil {
 			return Answer{}, err
 		}
