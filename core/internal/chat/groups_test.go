@@ -242,3 +242,57 @@ func TestAnAnswerCannotLeaveOutAnOpenTask(t *testing.T) {
 		}
 	}
 }
+
+func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
+	group := []agent.Group{{Name: tasksGroup, Use: "d", Can: "keep tasks"}}
+	params := json.RawMessage(`{"type":"object"}`)
+	list := func(ctx context.Context, _ json.RawMessage) (string, error) {
+		agent.AddDue(ctx, agent.Due{Mark: "#1", Line: "• Round 2"})
+		return "#1 Round 2", nil
+	}
+	done := func(context.Context, json.RawMessage) (string, error) { return "#1 is done", nil }
+	r, err := agent.NewRegistry(
+		agent.Tool{Name: "open_tasks", Description: "d", Parameters: params, Untrusted: true, Groups: group, Run: list},
+		agent.Tool{Name: "update_task", Description: "d", Parameters: params, Unasked: true, Groups: group, Run: done},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const news, asks = `{"task":"news","search":false,"tools":[]}`, `{"task":"asks","search":false,"tools":[]}`
+	for _, c := range []struct {
+		name, plan string
+		goals      []string
+		calls      []string
+		forced     string
+		nudged     bool
+		want       string
+	}{
+		{"news", news, []string{"Round 2"}, []string{"open_tasks", "update_task"}, "open_tasks", false, "Nice!"},
+		{"news that changed nothing", news, []string{"Round 2"}, []string{"open_tasks"}, "open_tasks", false, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
+		{"news with none open", news, nil, nil, "", false, "Nice!"},
+		{"a question", asks, []string{"Round 2"}, []string{"open_tasks"}, "", false, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
+		{"no plan", "what?", []string{"Round 2"}, nil, "", true, "Nice!"},
+	} {
+		at := 0
+		m := roomy{&scripted{cloud: true, responses: func(req llm.Request) (llm.Completion, error) {
+			if req.Schema != nil {
+				return llm.Completion{Text: c.plan, FinishReason: llm.FinishStop}, nil
+			}
+			if at < len(c.calls) {
+				at++
+				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c", Name: c.calls[at-1], Arguments: "{}"}}, FinishReason: llm.FinishToolCalls}, nil
+			}
+			return llm.Completion{Text: "Nice!", FinishReason: llm.FinishStop}, nil
+		}}}
+		bot := newChat(t, Options{
+			LLM: m, NewMaskSession: realMasking, Tools: r,
+			Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
+			Carried:  func(context.Context, int) ([]string, error) { return c.goals, nil },
+		})
+		got := reply(t, bot, "round 2 submit kar diya")
+		first := answers(m.requests)[0]
+		if first.ToolChoice != c.forced || strings.Contains(first.Messages[0].Content, readTasksFirst) != c.nudged || got.Text != c.want {
+			t.Errorf("%s: forced %q, nudged %v, answered %q", c.name, first.ToolChoice, !c.nudged, got.Text)
+		}
+	}
+}

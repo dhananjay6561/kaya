@@ -218,7 +218,7 @@ func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, 
 	}
 	c.o.Logger.Info("the search was planned",
 		"search", p.search, "people", len(p.People), "groups", len(p.Groups), "newest", p.Newest,
-		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", p.web, "tools", p.tools, "ms", time.Since(started).Milliseconds())
+		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", p.web, "tools", p.tools, "task_news", p.news, "ms", time.Since(started).Milliseconds())
 	return p, nil
 }
 
