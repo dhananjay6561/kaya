@@ -56,7 +56,7 @@ func NewTasks(db *store.DB, now func() time.Time) *Tasks {
 const taskColumns = `t.id, t.kind, t.title, t.due_at, t.due_has_time, ` + search.ChatTitleSQL + `,
 	coalesce(m.sent_at, t.created_at), t.state = 'done',
 	t.kind = 'task' AND EXISTS (SELECT 1 FROM work_items w JOIN work_links l ON l.item_id = w.id
-	  WHERE w.state = 'open' AND l.kind = 'message' AND l.ref = t.message_id::text)`
+	  WHERE w.state = 'open' AND l.kind = 'inbox' AND l.ref = t.id::text AND w.source_chat_id = t.chat_id)`
 
 // current leaves out tasks whose message was deleted and reminders that are over: two hours past
 // their time, or past their day when only the day is known.
@@ -123,15 +123,7 @@ func (s *Tasks) Done(ctx context.Context, ids []int64) ([]Task, error) {
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, "SELECT message_id FROM tasks WHERE id = ANY($1) AND kind = 'task' AND state = 'done'", ids)
-		if err != nil {
-			return err
-		}
-		messages, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
-			return err
-		}
-		return work.CloseFrom(ctx, tx, messages)
+		return work.CloseFrom(ctx, tx, ids)
 	})
 	return out, err
 }

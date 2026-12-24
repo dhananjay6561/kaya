@@ -3,13 +3,14 @@ package work
 import (
 	"context"
 	"errors"
-	"regexp"
+	"net"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/text"
@@ -27,8 +28,7 @@ const (
 type Heard struct {
 	// MessageID is the message heard now, and ChatID its chat.
 	MessageID, ChatID int64
-	// Inbox is the message its row in tasks is on, when that is an earlier one of the same chat;
-	// 0 when there is none.
+	// Inbox is its row in tasks, which may be an earlier message's or another chat's; 0 for none.
 	Inbox int64
 	Goal  string
 	Due   Due
@@ -42,6 +42,9 @@ const (
 	Same    = "same"
 	TooMany = "too_many"
 )
+
+// inbox is the kind of link to a row in tasks.
+const inbox = "inbox"
 
 // withdrawn is news that the message a task came from no longer gives it.
 const withdrawn = "withdrawn"
@@ -64,7 +67,9 @@ type heardItem struct {
 }
 
 const heardColumns = `id, state, next_step, due_by_owner, goal_by_owner, due_at, due_has_time,
-	similarity(lower(goal), lower($2)) >= 0.7 OR greatest(word_similarity(lower(goal), lower($2)), word_similarity(lower($2), lower(goal))) >= 0.9`
+	greatest(similarity(lower(goal), lower($2)), similarity(lower(source_goal), lower($2))) >= 0.7
+	  OR greatest(word_similarity(lower(goal), lower($2)), word_similarity(lower($2), lower(goal)),
+	    word_similarity(lower(source_goal), lower($2)), word_similarity(lower($2), lower(source_goal))) >= 0.9`
 
 func readHeard(row pgx.Row) (*heardItem, error) {
 	var i heardItem
@@ -80,7 +85,7 @@ func readHeard(row pgx.Row) (*heardItem, error) {
 // repeats a task from the same chat may move its deadline; what DJ set himself stays. One he has
 // already, or finished or dropped, is not taken up again.
 func Take(ctx context.Context, tx pgx.Tx, h Heard, now time.Time, zone *time.Location) (string, error) {
-	h.Goal = clean(plain(h.Goal, func(string) string { return "(link)" }))
+	h.Goal = clean(plain(h.Goal))
 	if h.Goal == "" || !h.Due.End(zone).After(now) {
 		return Same, nil
 	}
@@ -88,18 +93,32 @@ func Take(ctx context.Context, tx pgx.Tx, h Heard, now time.Time, zone *time.Loc
 	if err != nil {
 		return "", err
 	}
-	if item != nil {
-		return change(ctx, tx, item, h, now, zone)
+	if item != nil && item.state == Open && !item.alike && (item.dueFixed || item.goalFixed || item.next != "") {
+		// Its message was edited into something else after DJ worked on the task, so it is his own
+		// from here on and the message gives a new one.
+		if _, err := tx.Exec(ctx, "UPDATE work_items SET source_message_id = NULL, updated_at = now() WHERE id = $1", item.id); err != nil {
+			return "", err
+		}
+		item = nil
 	}
-	item, err = readHeard(tx.QueryRow(ctx, "SELECT * FROM (SELECT "+heardColumns+` AS alike FROM work_items
-		WHERE source_chat_id = $1 AND state = 'open' ORDER BY similarity(lower(goal), lower($2)) DESC, id FOR UPDATE) i WHERE alike LIMIT 1`, h.ChatID, h.Goal))
-	if err != nil {
-		return "", err
+	if item == nil {
+		// A repeat in the same chat: much like the task, or on its row in tasks, which keeps the first
+		// wording when DJ has given the task his own.
+		item, err = readHeard(tx.QueryRow(ctx, "SELECT * FROM (SELECT "+heardColumns+` AS alike FROM work_items i
+			WHERE source_chat_id = $1 AND source_message_id IS NOT NULL AND state = 'open') i
+			WHERE alike OR EXISTS (SELECT 1 FROM work_links l WHERE l.item_id = i.id AND l.kind = 'inbox' AND l.ref = $3::bigint::text)
+			ORDER BY alike DESC, id LIMIT 1`, h.ChatID, h.Goal, h.Inbox))
+		if err != nil {
+			return "", err
+		}
+		if item != nil {
+			item.alike = true
+		}
 	}
 	if item != nil {
 		outcome, err := change(ctx, tx, item, h, now, zone)
-		if err == nil && outcome != TooMany {
-			err = link(ctx, tx, item.id, h.messages())
+		if err == nil && item.state == Open {
+			err = join(ctx, tx, item.id, h)
 		}
 		return outcome, err
 	}
@@ -116,11 +135,11 @@ func Take(ctx context.Context, tx pgx.Tx, h Heard, now time.Time, zone *time.Loc
 		return TooMany, nil
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO work_items (goal, due_at, due_has_time, source_message_id, source_chat_id, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, h.Goal, h.Due.At, h.Due.HasTime, h.MessageID, h.ChatID, now).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO work_items (goal, source_goal, due_at, due_has_time, source_message_id, source_chat_id, created_at)
+		VALUES ($1, $1, $2, $3, $4, $5, $6) RETURNING id`, h.Goal, h.Due.At, h.Due.HasTime, h.MessageID, h.ChatID, now).Scan(&id); err != nil {
 		return "", err
 	}
-	if err := link(ctx, tx, id, append(h.messages(), ChatLink(h.ChatID))); err != nil {
+	if err := link(ctx, tx, id, append(h.links(), ChatLink(h.ChatID))); err != nil {
 		return "", err
 	}
 	if _, err := tx.Exec(ctx, "INSERT INTO work_messages (item_id, kind, send_at) VALUES ($1, 'taken', $2)", id, now); err != nil {
@@ -129,32 +148,51 @@ func Take(ctx context.Context, tx pgx.Tx, h Heard, now time.Time, zone *time.Loc
 	return Taken, replan(ctx, tx, id, &h.Due, now, zone)
 }
 
-func (h Heard) messages() []Link {
+func (h Heard) links() []Link {
 	out := []Link{{Kind: Message, Ref: strconv.FormatInt(h.MessageID, 10)}}
-	if h.Inbox != 0 && h.Inbox != h.MessageID {
-		out = append(out, Link{Kind: Message, Ref: strconv.FormatInt(h.Inbox, 10)})
+	if h.Inbox != 0 {
+		out = append(out, Link{Kind: inbox, Ref: strconv.FormatInt(h.Inbox, 10)})
 	}
 	return out
+}
+
+// join ties a task to a message that is about it too, and gives its rows in tasks the deadline the
+// task has, which may be one DJ set.
+func join(ctx context.Context, tx pgx.Tx, id int64, h Heard) error {
+	if err := link(ctx, tx, id, h.links()); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE tasks t SET due_at = i.due_at, due_has_time = i.due_has_time FROM work_items i WHERE i.id = $1 AND t.id IN (SELECT id FROM tasks WHERE "+inboxOf+")", id)
+	return err
 }
 
 // change gives a task the deadline heard now, and the goal too when its own message was edited into
 // something else. A day alone never replaces a time on that day, since it says less.
 func change(ctx context.Context, tx pgx.Tx, i *heardItem, h Heard, now time.Time, zone *time.Location) (string, error) {
-	renamed := !i.alike && !i.goalFixed
+	renamed := !i.alike
 	vaguer := !h.Due.HasTime && i.due.HasTime && i.due.At.In(zone).Format(time.DateOnly) == h.Due.At.In(zone).Format(time.DateOnly)
 	moved := !i.dueFixed && (!i.due.At.Equal(h.Due.At) || i.due.HasTime != h.Due.HasTime) && (renamed || !vaguer)
-	if i.state != Open || renamed && (i.dueFixed || i.next != "") || !renamed && !moved {
+	if i.state != Open || !renamed && !moved {
 		return Same, nil
 	}
 	outcome := Moved
 	if renamed {
 		outcome = Changed
 	}
-	if ok, err := tell(ctx, tx, i.id, h.ChatID, outcome, now); err != nil || !ok {
-		return TooMany, err
+	told, err := tell(ctx, tx, i.id, h.ChatID, outcome, now)
+	if err != nil {
+		return "", err
+	}
+	// With no room for more news today a deadline still moves, so the chases are right; new words wait
+	// for no one to see them, so the task keeps its own.
+	if !told && renamed {
+		return TooMany, nil
+	}
+	if !told {
+		outcome = TooMany
 	}
 	if renamed {
-		if _, err := tx.Exec(ctx, "UPDATE work_items SET goal = $2, updated_at = now() WHERE id = $1", i.id, h.Goal); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE work_items SET goal = $2, source_goal = $2, updated_at = now() WHERE id = $1", i.id, h.Goal); err != nil {
 			return "", err
 		}
 	}
@@ -211,33 +249,68 @@ func capped(ctx context.Context, tx pgx.Tx, count string, now time.Time, chat in
 	return all >= maxHeardADay || fromChat >= maxHeardAChat, err
 }
 
-// fileName is a file's name, which the link check takes for a host.
-var fileName = regexp.MustCompile(`(?i)^[^/?#:@]+\.(pdf|docx?|xlsx?|pptx?|csv|txt|md|jpe?g|png|heic|mp[34])$`)
-
 // plain makes words someone else wrote safe to stand in a message from Kaya: one line, nothing
-// invisible, no WhatsApp formatting, and each link given by link.
-func plain(s string, link func(string) string) string {
-	s = strings.Map(func(r rune) rune {
+// invisible, no WhatsApp formatting and nothing WhatsApp would make a link of.
+func plain(s string) string {
+	runes := []rune(strings.Map(func(r rune) rune {
 		switch {
 		case text.IsSpace(r) || unicode.IsSpace(r):
 			return ' '
-		case unicode.Is(unicode.Cf, r) || unicode.IsControl(r) || strings.ContainsRune("*~`", r):
+		// The joiners hold Hindi letters and emoji together.
+		case unicode.Is(unicode.Cf, r) && r != 0x200c && r != 0x200d || unicode.IsControl(r):
 			return -1
 		}
 		return r
-	}, s)
-	for _, l := range agent.LinksIn(s) {
-		if !fileName.MatchString(l) {
-			s = strings.ReplaceAll(s, l, link(l))
+	}, s))
+	// A mark formats only at the edge of a word, so 4*5 and snake_case stay.
+	inside := func(n int) bool {
+		return n >= 0 && n < len(runes) && (unicode.IsLetter(runes[n]) || unicode.IsDigit(runes[n]))
+	}
+	var b strings.Builder
+	for n, r := range runes {
+		if !strings.ContainsRune("*_~`", r) || inside(n-1) && inside(n+1) {
+			b.WriteRune(r)
 		}
 	}
-	return strings.Join(strings.Fields(strings.ReplaceAll(s, "_", " ")), " ")
+	words := strings.Fields(b.String())
+	for n, w := range words {
+		words[n] = unlinked(w)
+	}
+	return strings.Join(words, " ")
 }
 
-// from is the name of the chat a task came from as Kaya writes it, "" when DJ asked for the task.
-// A chat can be named like a site, so its dots go rather than the name.
+// unlinked is a word with a link in it made harmless: an address with a scheme, a "www." or a path
+// becomes "(link)", and a bare site name is broken after each dot, so names like B.Tech stay
+// readable. What is on no public domain (Mr.Sharma, main.go) and an email address stay as they are.
+func unlinked(w string) string {
+	bare := strings.NewReplacer("\u200c", "", "\u200d", "").Replace(w)
+	if name, _, ok := strings.Cut(bare, "@"); ok && name != "" && !strings.ContainsAny(bare, "/\\") {
+		return w
+	}
+	for _, l := range agent.LinksIn(bare) {
+		host := agent.LinkHost(l)
+		suffix, icann := publicsuffix.PublicSuffix(host)
+		lower := strings.ToLower(l)
+		schemed := strings.Contains(lower, "://") || strings.HasPrefix(lower, "www.")
+		switch {
+		case schemed || strings.ContainsAny(l, "/?#:") && (icann || net.ParseIP(host) != nil):
+			bare = strings.ReplaceAll(bare, l, "(link)")
+		case icann || strings.Contains(suffix, "."):
+			bare = strings.ReplaceAll(bare, l, strings.ReplaceAll(l, ".", ". "))
+		default:
+			continue
+		}
+		w = bare
+	}
+	return w
+}
+
+// from is the name of the chat a task came from as Kaya writes it, "" when DJ asked for the task. The
+// "~" of a name the contact chose, which DJ has not saved, stays.
 func (i Item) from() string {
-	return text.Clip(plain(i.From, func(l string) string {
-		return strings.NewReplacer("https://", "", "http://", "", ".", " ", "/", " ").Replace(strings.ToLower(l))
-	}), 60)
+	name := plain(i.From)
+	if name != "" && strings.HasPrefix(i.From, "~") {
+		name = "~" + name
+	}
+	return text.Clip(name, 60)
 }

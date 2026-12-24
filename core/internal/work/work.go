@@ -138,7 +138,7 @@ func (s *Store) Open(ctx context.Context, limit int) ([]Item, error) {
 			rows, err := tx.Query(ctx, `SELECT l.kind, l.ref, coalesce(CASE l.kind
 					WHEN 'chat' THEN (SELECT `+search.ChatTitleSQL+` FROM chats ch LEFT JOIN contacts cc ON cc.id = ch.contact_id WHERE ch.id::text = l.ref)
 					WHEN 'file' THEN (SELECT d.name FROM documents d WHERE d.id::text = l.ref) END, '')
-				FROM work_links l WHERE l.item_id = $1 AND l.kind <> 'message' ORDER BY l.created_at, l.kind, l.ref`, out[n].ID)
+				FROM work_links l WHERE l.item_id = $1 AND l.kind NOT IN ('message', 'inbox') ORDER BY l.created_at, l.kind, l.ref`, out[n].ID)
 			if err != nil {
 				return err
 			}
@@ -231,8 +231,9 @@ func (s *Store) Add(ctx context.Context, i Item) (Item, bool, error) {
 	return out, added, err
 }
 
-// inboxOf is the open rows in tasks that task $1 was made from.
-const inboxOf = `kind = 'task' AND state = 'open' AND message_id IN (SELECT ref::bigint FROM work_links WHERE item_id = $1 AND kind = 'message')`
+// inboxOf is the open rows in tasks, from its own chat, that task $1 is also in.
+const inboxOf = `kind = 'task' AND state = 'open' AND id IN (SELECT ref::bigint FROM work_links WHERE item_id = $1 AND kind = 'inbox')
+	AND chat_id = (SELECT source_chat_id FROM work_items WHERE id = $1)`
 
 // Change changes an open task as DJ asked. A new deadline plans its chases afresh; finishing or
 // dropping a task closes the inbox task it came from too.
@@ -284,12 +285,10 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 	return out, err
 }
 
-// CloseFrom marks done the open tasks made from these messages, when DJ closed the inbox tasks
-// they came from.
-func CloseFrom(ctx context.Context, tx pgx.Tx, messages []int64) error {
-	_, err := tx.Exec(ctx, `UPDATE work_items SET state = 'done', closed_at = now(), updated_at = now()
-		WHERE state = 'open' AND source_message_id IS NOT NULL
-		  AND id IN (SELECT item_id FROM work_links WHERE kind = 'message' AND ref = ANY($1::bigint[]::text[]))`, messages)
+// CloseFrom marks done the open tasks these rows in tasks are about, when DJ closed them there.
+func CloseFrom(ctx context.Context, tx pgx.Tx, inbox []int64) error {
+	_, err := tx.Exec(ctx, `UPDATE work_items SET state = 'done', closed_at = now(), updated_at = now() WHERE state = 'open'
+		AND id IN (SELECT item_id FROM work_links WHERE kind = 'inbox' AND ref = ANY($1::bigint[]::text[]))`, inbox)
 	return err
 }
 
