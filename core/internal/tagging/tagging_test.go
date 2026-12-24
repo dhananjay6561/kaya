@@ -1082,3 +1082,33 @@ func TestADeadlineFromARestatingReminderIsTheNights(t *testing.T) {
 	}
 	same(t, r.deadlines(), []string{"Send Rahul the deck 28 23:59"})
 }
+
+func TestATaskEditedIntoAnotherLetsGoOfItsOldRow(t *testing.T) {
+	r := newRig(t)
+	r.hear(msg{body: "submit the report"}, 0, "Submit the report", "", "")
+	second := r.hear(msg{body: "report by friday"}, 0, "Submit the report", "", "2026-11-27 18:00")
+	r.hear(msg{body: "pay priya on sunday"}, second, "Pay Priya for the hotel", "", "2026-11-29 18:00")
+	r.hear(msg{body: "report by 2 dec"}, 0, "Submit the report", "", "2026-12-02 18:00")
+	same(t, r.deadlines(), []string{"Pay Priya for the hotel 29 18:00", "Submit the report 02 18:00"})
+	if _, err := NewTasks(r.core, nil).Done(bg, []int64{r.one("SELECT id FROM tasks WHERE title = 'Submit the report' AND state = 'open'")}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.deadlines(), []string{"Pay Priya for the hotel 29 18:00"})
+}
+
+func TestAMessageReadAgainIsNotToldItsOwnTaskIsKnown(t *testing.T) {
+	r := newRig(t)
+	r.hear(msg{body: "book the hall"}, 0, "Book the hall", "", "")
+	r.hear(msg{body: "submit the report"}, 0, "Submit the report", "", "")
+	id := r.hear(msg{body: "reprot by friday"}, 0, "Submit the report", "", "2026-11-27 18:00")
+	r.exec("UPDATE messages SET body = 'report by friday', edited_at = now() WHERE id = $1", id)
+	m := (&model{locality: llm.Local}).script(`{"tagged":[{"line":1,"tags":["task"],"task":"Submit the report","mine":true,"reminder":"","due":"2026-11-27 18:00","alert":"none","note":""}]}`)
+	if _, err := r.step(r.tagger(m, Options{TakeUp: true})); err != nil {
+		t.Fatal(err)
+	}
+	asked := m.requests()[0].Messages[1].Content
+	if !strings.Contains(asked, "- Book the hall") || strings.Contains(asked, "- Submit the report") {
+		t.Fatalf("asked %s", asked)
+	}
+	same(t, r.deadlines(), []string{"Submit the report 27 18:00"})
+}
