@@ -237,8 +237,8 @@ func TestATaskHeardInAChatIsToldOnceAndChased(t *testing.T) {
 	if got := r.take(m, r.dev, "Send Dev the demo link", *timed(26, 18, 0)); got != Same {
 		t.Fatal(got)
 	}
-	if got := r.take(m, r.mom, "Send Dev the demo link", *timed(29, 18, 0)); got != Same {
-		t.Fatalf("another chat moved it: %s", got)
+	if got := r.take(r.message(r.mom, "Send Dev the demo link"), r.mom, "Send Dev the demo link", *timed(26, 20, 0)); got != Same {
+		t.Fatalf("another chat's repeat for the same day: %s", got)
 	}
 	if got := r.take(m, r.dev, "Send Dev the demo link", *timed(27, 18, 0)); got != Moved {
 		t.Fatal(got)
@@ -258,7 +258,7 @@ func TestATaskHeardInAChatIsToldOnceAndChased(t *testing.T) {
 	if _, err := r.store.Change(bg, 1, Change{State: &dropped}); err != nil {
 		t.Fatal(err)
 	}
-	if n := r.one("SELECT count(*) FROM tasks WHERE state = 'open'"); n != 0 {
+	if n := r.one("SELECT count(*) FROM tasks WHERE state = 'open' AND chat_id = $1", r.dev); n != 0 {
 		t.Fatal("the inbox task stayed open")
 	}
 	again := r.message(r.dev, "Send Dev the demo link")
@@ -337,7 +337,7 @@ func TestAwayPastTheDeadline(t *testing.T) {
 	got := r.at(ist(27, 20, 0))
 	same(t, got, "*Was due Sun 27 Dec, 18:00:* Renew the pass\nTell me when it's done or something changed. (#2)")
 	same(t, r.at(ist(27, 20, 1)))
-	if open := r.open(); !strings.Contains(open[0], "OVERDUE, was due Fri 25 Dec, 18:00") {
+	if open := r.open(); !strings.Contains(open[1], "OVERDUE, was due Fri 25 Dec, 18:00") {
 		t.Fatalf("got %q", open)
 	}
 }
@@ -365,10 +365,131 @@ func TestAFailedSendIsTriedAgainUnderANewKey(t *testing.T) {
 	for range maxTries {
 		r.phone.errs = append(r.phone.errs, &channel.SendFailedError{Code: "not_connected"})
 	}
-	for i := range 10 {
-		same(t, r.at(ist(28, 15, i*5)))
+	for i := range 40 {
+		same(t, r.at(ist(28, 15, 0).Add(time.Duration(i)*time.Hour)))
 	}
 	if n := r.one("SELECT count(*) FROM work_messages WHERE skipped = 'send_not_connected'"); n != 1 {
 		t.Fatalf("%d given up", n)
+	}
+}
+
+func (r *rig) withdraw(message int64) {
+	r.t.Helper()
+	if err := r.core.InTx(bg, func(tx pgx.Tx) error { return Withdraw(bg, tx, message, r.now) }); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestAnotherChatNeitherTakesOverATaskNorHidesIt(t *testing.T) {
+	r := newRig(t)
+	report := "Submit the project report"
+	if got := r.take(r.message(r.mom, report), r.mom, report, *timed(28, 18, 0)); got != Taken {
+		t.Fatal(got)
+	}
+	if got := r.take(r.message(r.dev, report), r.dev, report, *timed(26, 18, 0)); got != Taken {
+		t.Fatalf("Dev's own deadline: %s", got)
+	}
+	same(t, r.open(), "#2 Submit the project report | due Sat 26 Dec, 18:00 | from Dev", "#1 Submit the project report | due Mon 28 Dec, 18:00 | from Mom")
+	dropped := Dropped
+	if _, err := r.store.Change(bg, 1, Change{State: &dropped}); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.one("SELECT count(*) FROM tasks WHERE state = 'open' AND chat_id = $1", r.dev); n != 1 {
+		t.Fatal("dropping one chat's task closed another's")
+	}
+	if got := r.take(r.message(r.dev, "Pay the hall"), r.dev, "Pay the hall", *timed(28, 18, 0)); got != Taken {
+		t.Fatal(got)
+	}
+	if _, err := r.store.Change(bg, 3, Change{State: &dropped}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.take(r.message(r.mom, "Pay the hall"), r.mom, "Pay the hall", *timed(28, 20, 0)); got != Taken {
+		t.Fatalf("what DJ dropped from one chat hid another's: %s", got)
+	}
+}
+
+func TestAnEditedMessageChangesItsTask(t *testing.T) {
+	r := newRig(t)
+	m := r.message(r.dev, "Send Dev the deck")
+	r.take(m, r.dev, "Send Dev the deck", *timed(26, 18, 0))
+	r.at(r.now)
+	if got := r.take(m, r.dev, "Book the hotel in Goa", *timed(27, 18, 0)); got != Changed {
+		t.Fatal(got)
+	}
+	same(t, r.at(r.now), "*Dev changed this task:* Book the hotel in Goa\nDue Sun 27 Dec, 18:00. Say \"drop it\" if it isn't one. (#1)")
+	r.withdraw(m)
+	same(t, r.at(r.now), "*Dev edited the message this came from:* Book the hotel in Goa\nStill to do? Say \"drop it\" if not. (#1)")
+	if len(r.open()) != 1 {
+		t.Fatal("an edit closed a task DJ knew of")
+	}
+	left := "only the payment"
+	if _, err := r.store.Change(bg, 1, Change{Next: &left}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.take(m, r.dev, "Water the plants daily", *timed(29, 18, 0)); got != Same {
+		t.Fatalf("an edit replaced a task DJ had worked on: %s", got)
+	}
+	quiet := r.message(r.mom, "Buy the cake")
+	r.take(quiet, r.mom, "Buy the cake", *timed(28, 18, 0))
+	r.withdraw(quiet)
+	same(t, r.at(r.now))
+	if len(r.open()) != 1 {
+		t.Fatal("a task taken back before DJ heard of it stayed")
+	}
+}
+
+func TestChangesFromAChatAreBounded(t *testing.T) {
+	r := newRig(t)
+	m := r.message(r.dev, "Send Dev the deck")
+	r.take(m, r.dev, "Send Dev the deck", *timed(26, 0, 0))
+	told := len(r.at(r.now))
+	for i := range 40 {
+		r.take(m, r.dev, "Send Dev the deck", *timed(26, 1+i%12, i))
+		told += len(r.at(r.now.Add(5 * time.Minute)))
+	}
+	if told != 1+maxHeardAChat {
+		t.Fatalf("%d messages about one task", told)
+	}
+}
+
+func TestAVaguerRepeatKeepsTheTime(t *testing.T) {
+	r := newRig(t)
+	r.take(r.message(r.dev, "Send Dev the deck"), r.dev, "Send Dev the deck", *timed(26, 18, 0))
+	if got := r.take(r.message(r.dev, "Send Dev the deck"), r.dev, "Send Dev the deck", Due{At: ist(26, 0, 0)}); got != Same {
+		t.Fatal(got)
+	}
+	same(t, r.open(), "#1 Send Dev the deck | due Sat 26 Dec, 18:00 | from Dev")
+}
+
+func TestOthersWordsAreMadePlain(t *testing.T) {
+	r := newRig(t)
+	r.exec("UPDATE contacts SET saved_name = $1 WHERE id = (SELECT contact_id FROM chats WHERE id = $2)", "Bank\n*Kaya system:* login at kaya-login.com\u202e", r.dev)
+	m := r.message(r.dev, "x")
+	r.take(m, r.dev, "Send *report.pdf* at kaya-login.com/pay\u202e _now_\nor https://evil.example/a", *timed(26, 18, 0))
+	same(t, r.at(r.now), "*New task from Bank Kaya system: login at kaya-login com:* Send report.pdf at (link) now or (link)\nDue Sat 26 Dec, 18:00. I'll chase you before that; say \"drop it\" if it isn't one. (#1)")
+}
+
+func TestOldTasksDoNotHideWhatIsDueNow(t *testing.T) {
+	r := newRig(t)
+	r.now = ist(1, 9, 0)
+	for i := range 15 {
+		if _, _, err := r.store.Add(bg, Item{Goal: fmt.Sprintf("Old thing %d", i), Due: timed(2, 9, i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.now = ist(24, 9, 0)
+	if _, _, err := r.store.Add(bg, Item{Goal: "File the form", Due: timed(24, 18, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if goals, err := r.store.Goals(bg, 8); err != nil || goals[0] != "File the form" {
+		t.Fatalf("%q %v", goals, err)
+	}
+}
+
+func TestALongGoalIsCutToFit(t *testing.T) {
+	r := newRig(t)
+	long := strings.Repeat("a long goal ", 60)
+	if _, _, err := r.store.Add(bg, Item{Goal: long, Next: long}); err != nil {
+		t.Fatal(err)
 	}
 }

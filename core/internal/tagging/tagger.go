@@ -610,10 +610,6 @@ func (t *Tagger) read(batch []search.ChatLine, out tagged, privacy MaskSession) 
 			f.task = task
 			if strings.TrimSpace(r.Reminder) == "" {
 				f.taskDue, f.taskTimed = t.due(r.Due, line.SentAt)
-				if f.taskDue != nil && !morning1159.MatchString(line.Text) {
-					night := work.Due{At: *f.taskDue, HasTime: f.taskTimed}.Night().At
-					f.taskDue = &night
-				}
 			}
 		}
 		byMessage[id] = f
@@ -717,7 +713,12 @@ func (t *Tagger) save(ctx context.Context, batch []search.ChatLine, out tagged, 
 					WHERE message_id = $1 AND sent_at IS NULL AND batch IS NULL AND skipped IS NULL`, l.MessageID); err != nil {
 					return err
 				}
+				carried := false
 				for _, k := range kinds(f) {
+					if k.kind == KindTask && k.due != nil && !morning1159.MatchString(l.Text) {
+						night := work.Due{At: *k.due, HasTime: k.timed}.Night().At
+						k.due = &night
+					}
 					added, from, err := keep(ctx, tx, l, k)
 					if err != nil {
 						return err
@@ -731,6 +732,13 @@ func (t *Tagger) save(ctx context.Context, batch []search.ChatLine, out tagged, 
 					}
 					if outcome == work.Taken {
 						taken++
+					}
+					carried = carried || outcome != ""
+				}
+				// A message read again was edited, and may give nothing to do now.
+				if _, read := byMessage[l.MessageID]; read && skipped == "" && !carried {
+					if err := work.Withdraw(ctx, tx, l.MessageID, t.o.Now()); err != nil {
+						return err
 					}
 				}
 			}
@@ -766,7 +774,7 @@ func Waiting(ctx context.Context, db *store.DB) (int, error) {
 // when the titles are 0.7 alike by trigrams or one is almost wholly inside the other ("Call with
 // Priya" in "Investor call with Priya"), of the other kind only when they are nearly the same
 // text. "Send Rahul the deck" and "Send Rahul the invoice" are 0.54 and 0.75 inside each other.
-const sameItem = `SELECT o.id, o.message_id, o.due_at FROM tasks o JOIN messages m ON m.id = o.message_id
+const sameItem = `SELECT o.id, CASE WHEN o.kind = $2 AND o.chat_id = $3 THEN o.message_id ELSE 0 END, o.due_at, o.due_has_time FROM tasks o JOIN messages m ON m.id = o.message_id
 	WHERE o.state = 'open' AND m.deleted_at IS NULL AND (
 	  o.kind = $2 AND (similarity(lower(o.title), lower($1)) >= 0.7
 	    OR greatest(word_similarity(lower(o.title), lower($1)), word_similarity(lower($1), lower(o.title))) >= 0.9)
@@ -775,41 +783,45 @@ const sameItem = `SELECT o.id, o.message_id, o.due_at FROM tasks o JOIN messages
 	LIMIT 1`
 
 // takeUp hands a task with a deadline that someone else's message gave DJ to work, which carries it
-// from then on. from is the message its row in tasks is on. What asks for a code or password, or
-// holds a placeholder the model made up, is never taken up. An alert about the same message that
+// from then on. inbox is the message of the same chat its row in tasks is on, if any. What asks for a
+// code or password, or holds a placeholder the model made up, is never taken up, and "" is returned
+// for it as for what is no task with a deadline. An alert about the same message that
 // can wait is passed over, since word of the task says the same.
-func (t *Tagger) takeUp(ctx context.Context, tx pgx.Tx, l search.ChatLine, k newTask, from int64) (string, error) {
-	goal := strings.TrimSpace(links.ReplaceAllString(k.title, "(link)"))
-	if !t.o.TakeUp || k.kind != KindTask || k.due == nil || goal == "" || placeholder.MatchString(goal) || asksForSecrets.MatchString(l.Text+" "+goal) {
+func (t *Tagger) takeUp(ctx context.Context, tx pgx.Tx, l search.ChatLine, k newTask, inbox int64) (string, error) {
+	if k.kind != KindTask || k.due == nil || placeholder.MatchString(k.title) || asksForSecrets.MatchString(l.Text+" "+k.title) {
 		return "", nil
+	}
+	if !t.o.TakeUp {
+		return work.Same, nil
 	}
 	var wanted bool
 	if err := tx.QueryRow(ctx, "SELECT NOT m.from_me AND m.deleted_at IS NULL AND (SELECT enabled FROM alerting) FROM messages m WHERE m.id = $1",
 		l.MessageID).Scan(&wanted); err != nil || !wanted {
-		return "", err
+		return work.Same, err
 	}
 	outcome, err := work.Take(ctx, tx, work.Heard{
-		MessageID: from, ChatID: l.ChatID, Goal: goal, Due: work.Due{At: *k.due, HasTime: k.timed},
+		MessageID: l.MessageID, ChatID: l.ChatID, Inbox: inbox, Goal: k.title, Due: work.Due{At: *k.due, HasTime: k.timed},
 	}, t.o.Now(), t.o.Zone)
 	switch {
 	case err != nil:
 		return "", err
 	case outcome == work.TooMany:
-		t.o.Logger.Warn("too many tasks came from messages today; one stays in the inbox only", "chat", l.ChatID)
-	case outcome == work.Taken || outcome == work.Moved:
+		t.o.Logger.Warn("too many tasks or changes to them came from messages today; one stays in the inbox only", "chat", l.ChatID)
+	case outcome != work.Same:
 		_, err = tx.Exec(ctx, `UPDATE alerts SET skipped = 'task' WHERE message_id = $1 AND NOT urgent
 			AND sent_at IS NULL AND batch IS NULL AND skipped IS NULL`, l.MessageID)
 	}
 	return outcome, err
 }
 
-// keep stores a task the model found and says whether it is new, and which message its row is on.
-// One that repeats an open task is not stored again; when it gives that task a new time, the open
-// one moves to it.
+// keep stores a task the model found and says whether it is new, and which message of the same chat
+// its row is on, 0 when that is another chat's or a reminder. One that repeats an open task is not
+// stored again; when it gives that task a new time, the open one moves to it.
 func keep(ctx context.Context, tx pgx.Tx, l search.ChatLine, k newTask) (bool, int64, error) {
 	var id, from int64
 	var due *time.Time
-	err := tx.QueryRow(ctx, sameItem, k.title, k.kind).Scan(&id, &from, &due)
+	var timed bool
+	err := tx.QueryRow(ctx, sameItem, k.title, k.kind, l.ChatID).Scan(&id, &from, &due, &timed)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		added, err := tx.Exec(ctx, `INSERT INTO tasks (message_id, chat_id, kind, title, due_at, due_has_time)
@@ -818,7 +830,8 @@ func keep(ctx context.Context, tx pgx.Tx, l search.ChatLine, k newTask) (bool, i
 		return err == nil && added.RowsAffected() > 0, l.MessageID, err
 	case err != nil:
 		return false, 0, err
-	case k.due == nil || due != nil && due.Equal(*k.due):
+	// A day alone says less than a time on that day, so the time stays.
+	case k.due == nil || due != nil && (due.Equal(*k.due) || timed && !k.timed && due.In(k.due.Location()).Format(time.DateOnly) == k.due.Format(time.DateOnly)):
 		return false, from, nil
 	default:
 		_, err := tx.Exec(ctx, "UPDATE tasks SET due_at = $2, due_has_time = $3 WHERE id = $1", id, k.due, k.timed)

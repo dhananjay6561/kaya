@@ -55,7 +55,8 @@ func NewTasks(db *store.DB, now func() time.Time) *Tasks {
 
 const taskColumns = `t.id, t.kind, t.title, t.due_at, t.due_has_time, ` + search.ChatTitleSQL + `,
 	coalesce(m.sent_at, t.created_at), t.state = 'done',
-	t.kind = 'task' AND EXISTS (SELECT 1 FROM work_items w WHERE w.source_message_id = t.message_id AND w.state = 'open')`
+	t.kind = 'task' AND EXISTS (SELECT 1 FROM work_items w JOIN work_links l ON l.item_id = w.id
+	  WHERE w.state = 'open' AND l.kind = 'message' AND l.ref = t.message_id::text)`
 
 // current leaves out tasks whose message was deleted and reminders that are over: two hours past
 // their time, or past their day when only the day is known.

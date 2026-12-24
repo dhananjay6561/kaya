@@ -122,12 +122,12 @@ func readItem(ctx context.Context, tx pgx.Tx, id int64) (Item, error) {
 }
 
 // Open returns up to limit open tasks with their links, the soonest deadline first, then those
-// with none, newest first.
+// with none, then those overdue for more than two days, so old ones never hide what is due now.
 func (s *Store) Open(ctx context.Context, limit int) ([]Item, error) {
 	var out []Item
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+itemColumns+` FROM work_items i`+itemJoins+`
-			WHERE i.state = 'open' ORDER BY i.due_at IS NULL, i.due_at, i.id DESC LIMIT $1`, limit)
+			WHERE i.state = 'open' ORDER BY coalesce(i.due_at < $2::timestamptz - interval '2 days', false), i.due_at IS NULL, i.due_at, i.id DESC LIMIT $1`, limit, s.now())
 		if err != nil {
 			return err
 		}
@@ -212,8 +212,8 @@ func (s *Store) Add(ctx context.Context, i Item) (Item, bool, error) {
 			AND due_at IS NOT DISTINCT FROM $2 AND due_has_time = $3 LIMIT 1`, clean(i.Goal), at, timed).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			added = true
-			err = tx.QueryRow(ctx, `INSERT INTO work_items (goal, next_step, waits_on, due_at, due_has_time, due_by_owner)
-				VALUES ($1, $2, $3, $4, $5, $4::timestamptz IS NOT NULL) RETURNING id`,
+			err = tx.QueryRow(ctx, `INSERT INTO work_items (goal, next_step, waits_on, due_at, due_has_time, due_by_owner, goal_by_owner)
+				VALUES ($1, $2, $3, $4, $5, $4::timestamptz IS NOT NULL, true) RETURNING id`,
 				clean(i.Goal), clean(i.Next), orOwner(i.WaitsOn), at, timed).Scan(&id)
 			if err == nil {
 				err = s.plan(ctx, tx, id, i.Due)
@@ -231,13 +231,20 @@ func (s *Store) Add(ctx context.Context, i Item) (Item, bool, error) {
 	return out, added, err
 }
 
+// inboxOf is the open rows in tasks that task $1 was made from.
+const inboxOf = `kind = 'task' AND state = 'open' AND message_id IN (SELECT ref::bigint FROM work_links WHERE item_id = $1 AND kind = 'message')`
+
 // Change changes an open task as DJ asked. A new deadline plans its chases afresh; finishing or
 // dropping a task closes the inbox task it came from too.
 func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 	var out Item
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
-		var source *int64
-		err := tx.QueryRow(ctx, "SELECT source_message_id FROM work_items WHERE id = $1 AND state = 'open' FOR UPDATE", id).Scan(&source)
+		// Its row in tasks is locked first, as tagging and /done do.
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM tasks WHERE "+inboxOf+" FOR UPDATE", id); err != nil {
+			return err
+		}
+		var found bool
+		err := tx.QueryRow(ctx, "SELECT true FROM work_items WHERE id = $1 AND state = 'open' FOR UPDATE", id).Scan(&found)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotOpen
 		}
@@ -245,12 +252,15 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE work_items SET goal = coalesce($2, goal), next_step = coalesce($3, next_step),
-			waits_on = coalesce($4, waits_on), updated_at = now() WHERE id = $1`, id, cleaned(c.Goal), cleaned(c.Next), c.WaitsOn); err != nil {
+			goal_by_owner = goal_by_owner OR $2::text IS NOT NULL, waits_on = coalesce($4, waits_on), updated_at = now() WHERE id = $1`, id, cleaned(c.Goal), cleaned(c.Next), c.WaitsOn); err != nil {
 			return err
 		}
 		if c.Due != nil {
 			if _, err := tx.Exec(ctx, "UPDATE work_items SET due_at = $2, due_has_time = $3, due_by_owner = true WHERE id = $1",
 				id, c.Due.At, c.Due.HasTime); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "UPDATE tasks SET due_at = $2, due_has_time = $3 WHERE "+inboxOf, id, c.Due.At, c.Due.HasTime); err != nil {
 				return err
 			}
 			if err := s.plan(ctx, tx, id, c.Due); err != nil {
@@ -261,11 +271,8 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 			if _, err := tx.Exec(ctx, "UPDATE work_items SET state = $2, closed_at = $3 WHERE id = $1", id, *c.State, s.now()); err != nil {
 				return err
 			}
-			if source != nil {
-				if _, err := tx.Exec(ctx, "UPDATE tasks SET state = 'done', done_at = now() WHERE message_id = $1 AND kind = 'task' AND state = 'open'",
-					*source); err != nil {
-					return err
-				}
+			if _, err := tx.Exec(ctx, "UPDATE tasks SET state = 'done', done_at = now() WHERE "+inboxOf, id); err != nil {
+				return err
 			}
 		}
 		if err := link(ctx, tx, id, c.Links); err != nil {
@@ -281,7 +288,8 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 // they came from.
 func CloseFrom(ctx context.Context, tx pgx.Tx, messages []int64) error {
 	_, err := tx.Exec(ctx, `UPDATE work_items SET state = 'done', closed_at = now(), updated_at = now()
-		WHERE state = 'open' AND source_message_id = ANY($1)`, messages)
+		WHERE state = 'open' AND source_message_id IS NOT NULL
+		  AND id IN (SELECT item_id FROM work_links WHERE kind = 'message' AND ref = ANY($1::bigint[]::text[]))`, messages)
 	return err
 }
 
@@ -357,7 +365,7 @@ func orOwner(who string) string {
 	return who
 }
 
-func clean(s string) string { return text.Clip(strings.Join(strings.Fields(s), " "), maxLength) }
+func clean(s string) string { return text.Clip(strings.Join(strings.Fields(s), " "), maxLength-1) }
 
 func cleaned(s *string) *string {
 	if s == nil {
