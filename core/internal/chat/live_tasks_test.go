@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
@@ -147,21 +148,35 @@ func TestLiveTasks(t *testing.T) {
 // routineModel is the small model, or ROUTINE_MODEL when that one is out of requests for the day.
 func routineModel() string { return cmp.Or(os.Getenv("ROUTINE_MODEL"), "openai/gpt-oss-20b") }
 
-// patient waits out a busy model service on a clock of its own, so a rate limit on the test keys
-// does not cost a question its plan.
+// patient waits out a rate limit on the test keys for as long as it is asked to, on a clock of its
+// own, so running out of requests does not cost a question its plan. With few requests a day left a
+// run takes hours: give it -timeout 12h.
 type patient struct{ *manyKeys }
 
-func (p patient) Complete(_ context.Context, r llm.Request) (c llm.Completion, err error) {
-	for range 6 {
-		ctx, cancel := context.WithTimeout(bg, 25*time.Second)
-		c, err = p.manyKeys.Complete(ctx, r)
-		cancel()
-		if err == nil {
-			return c, nil
+func (p patient) Complete(_ context.Context, r llm.Request) (llm.Completion, error) {
+	for try := 1; ; try++ {
+		wait := 20 * time.Minute
+		var err error
+		for range p.clients {
+			ctx, cancel := context.WithTimeout(bg, 40*time.Second)
+			var c llm.Completion
+			c, err = p.manyKeys.Complete(ctx, r)
+			cancel()
+			if err == nil {
+				return c, nil
+			}
+			var failed *llm.Error
+			if !errors.As(err, &failed) || failed.Code != llm.RateLimited {
+				wait = 4 * time.Second
+			} else if failed.RetryAfter != nil {
+				wait = min(wait, *failed.RetryAfter+2*time.Second)
+			}
 		}
-		time.Sleep(4 * time.Second)
+		if try == 40 || wait < 5*time.Second && try >= 6 {
+			return llm.Completion{}, err
+		}
+		time.Sleep(wait)
 	}
-	return c, err
 }
 
 // setReminders notes that a reminder was set.
