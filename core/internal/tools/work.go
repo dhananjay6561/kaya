@@ -25,16 +25,16 @@ type WorkBook interface {
 
 // taskFields are the arguments add_task and update_task share.
 const taskFields = `
-				"next_step": {"type": "string", "description": "What is still left to do now; leave out when it is the whole task."},
 				"due": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2})?$", "description": "Their local deadline: YYYY-MM-DD HH:MM, or YYYY-MM-DD when they gave no time."},
 				"morning": {"type": "boolean", "description": "true only if they said that time is in the morning or AM."},
 				"weekday": {"type": "string", "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], "description": "The weekday they named for due, if they named one."},
 				"chat": {"type": "string", "description": "The person or group it is with, by the name they used."}`
 
-// linkFields say whose move it is and tie a task to a mail or a file, which only update_task takes:
+// linkFields say what is left and whose move it is, and tie a task to a mail or a file, which only update_task takes:
 // a new task is always DJ's to do, and add_task goes with every question about the chats, where its
 // room is dear.
 const linkFields = `,
+				"next_step": {"type": "string", "description": "What is still left to do now."},
 				"waits_on": {"type": "string", "enum": ["owner", "kaya"], "description": "Whose move it is; kaya only when they left it to you."},
 				"mail": {"type": "string", "pattern": "^[0-9a-fA-F]{6,32}$", "description": "The id of a mail it is about, from gmail_search."},
 				"file": {"type": "integer", "minimum": 1, "description": "The id of a file it is about, from find_documents."}`
@@ -144,7 +144,7 @@ func AddTask(book WorkBook, chats ChatFinder, zone *time.Location, now func() ti
 		}`),
 		Chats:    true,
 		Grounded: []string{"goal"},
-		LinksIn:  []string{"goal", "next_step"},
+		LinksIn:  []string{"goal"},
 		MaxCalls: 5,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args taskArgs
@@ -177,9 +177,6 @@ func AddTask(book WorkBook, chats ChatFinder, zone *time.Location, now func() ti
 				}
 			}
 			item := work.Item{Goal: args.Goal, Due: due, Links: links}
-			if args.NextStep != nil {
-				item.Next = *args.NextStep
-			}
 			made, added, err := book.Add(ctx, item)
 			if err != nil {
 				return "", err
@@ -192,7 +189,7 @@ func AddTask(book WorkBook, chats ChatFinder, zone *time.Location, now func() ti
 			if made.Due != nil {
 				chase = "due " + work.When(*made.Due, zone, now()) + ", and you chase them before that by yourself"
 			}
-			return fmt.Sprintf("Taken up (#%d); %s. The work itself is theirs, so never say you will do it. It is shown under your answer with its deadline, so answer in a few words: no date, time or number, no promise of a reminder at some time, and ask nothing.", made.ID, chase), nil
+			return fmt.Sprintf("Taken up (#%d); %s. The work itself is theirs: never say you will do, send or get it ready, only that you noted it and will keep after them (\"note kar liya, peeche padi rahungi 😄\"). It is shown under your answer with its deadline, so answer in a few words: no date, time or number, no promise of a reminder at some time, and ask nothing.", made.ID, chase), nil
 		},
 	}
 }

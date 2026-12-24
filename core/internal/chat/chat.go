@@ -344,7 +344,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	var sources []string
 	var evidence []agent.Shown
 	var owner, forced string
-	var unforced, private, webLeftOut bool
+	var unforced, private, webLeftOut, moved bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -360,6 +360,10 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 				notes = append(notes, n)
 			}
 		}
+		// An answer that moved a task on is about that one, not about all of them.
+		moved = moved || slices.ContainsFunc(res.Calls, func(call agent.Call) bool {
+			return call.Outcome == agent.Ran && (call.Tool == "add_task" || call.Tool == "update_task")
+		})
 		for _, d := range res.Due {
 			if !slices.Contains(due, d) {
 				due = append(due, d)
@@ -467,12 +471,21 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		if o.Tools != nil {
 			offered = c.choose(c.carry(p, now), len(excerpts) > 0)
 			toolTokens, others = c.toolTokens(offered), c.notOffered(offered)
+			// News of a task is matched against the open ones by the model, so it reads them first
+			// rather than taking the news for small talk or for a new task.
+			if carried != "" && forced == "" && p.news && offered != nil && offered.Only(changesTasks) != nil {
+				if p.unplanned {
+					others += readTasksFirst
+				} else {
+					forced = "open_tasks"
+				}
+			}
 		}
 	}
 	// A question about their chats is answered from what the search found, never from an old
 	// answer, which may be about someone else or made up, so recall is skipped for it too.
 	var recalled []memory.Exchange
-	if o.Recall != nil && forced == "" && !searched {
+	if o.Recall != nil && forced != "web_search" && !searched {
 		// What the recent conversation will carry decides what recall looks beyond, so a recent
 		// talk on the same topic neither crowds out an older one nor comes back twice.
 		recent := memory.Build(input(history, nil))
@@ -567,12 +580,12 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		}
 		return withNotes(Answer{Text: "I had no answer to that. Try asking another way."}, notes), nil
 	}
-	if (unforced || webLeftOut) && len(evidence) == 0 {
+	if (unforced && forced == "web_search" || webLeftOut) && len(evidence) == 0 {
 		notes = append(notes, unchecked)
 	}
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
 	answer = ClipTo(answer, o.MaxReplyLength)
-	if missed := unmentioned(answer, due); len(missed) > 0 {
+	if missed := unmentioned(answer, due); len(missed) > 0 && !moved {
 		o.Logger.Warn("the answer left out open tasks; adding them", "tasks", len(missed))
 		notes = append(notes, alsoOpen+strings.Join(missed, "\n"))
 	}
@@ -801,6 +814,9 @@ func (c *Chat) latin(ctx context.Context, reply string, privacy MaskSession) str
 func devanagari(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return unicode.In(r, unicode.Devanagari) }) >= 0
 }
+
+// readTasksFirst goes with a message whose plan failed while Kaya carries tasks.
+const readTasksFirst = "\nYou carry open tasks for them. If this message tells of something they have to do, did, or no longer want, call open_tasks first and see whether it is one of those."
 
 // alsoOpen starts the tasks an answer about all of them left out.
 const alsoOpen = "Also open:\n"
