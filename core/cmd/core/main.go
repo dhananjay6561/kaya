@@ -50,6 +50,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/tools"
 	"github.com/dhananjay6561/kaya/core/internal/voice"
 	"github.com/dhananjay6561/kaya/core/internal/web"
+	"github.com/dhananjay6561/kaya/core/internal/work"
 	"github.com/dhananjay6561/kaya/kit/envfile"
 	"github.com/dhananjay6561/kaya/kit/httpapi"
 	"github.com/dhananjay6561/kaya/kit/logging"
@@ -188,6 +189,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if cfg.TaggingTokensPerDay > 0 {
 		tagger, err = tagging.New(tagging.Options{
 			DB: db, LLM: model, Pause: switches, Logger: logger, Zone: zone, TokensPerDay: cfg.TaggingTokensPerDay,
+			TakeUp:         cfg.AlertsPerHour > 0,
 			NewMaskSession: func() tagging.MaskSession { return masking.NewSession() },
 		})
 		if err != nil {
@@ -196,8 +198,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	actionStore := actions.NewStore(db, time.Now, 10*time.Minute)
 	jobStore := jobs.NewStore(db)
+	carried := work.NewStore(db, zone, time.Now)
 	toolset := []agent.Tool{
-		tools.Clock(zone, time.Now), tools.OpenTasks(tasks, zone, time.Now),
+		tools.Clock(zone, time.Now), tools.OpenTasks(carried, tasks, zone, time.Now),
+		tools.AddTask(carried, searcher, zone, time.Now), tools.UpdateTask(carried, searcher, zone, time.Now),
 		tools.SetReminder(jobStore, zone, time.Now), tools.ListReminders(jobStore, zone, time.Now), tools.CancelReminder(jobStore, zone, time.Now),
 	}
 	runner := &actions.Runner{
@@ -300,7 +304,11 @@ func run(cfg config.Config, logger *slog.Logger) error {
 				return nil, err
 			}
 			fired, err := jobs.Recent(ctx, db, time.Now().Add(-12*time.Hour), 5)
-			return memory.Interleave(past, sent, fired), err
+			if err != nil {
+				return nil, err
+			}
+			chased, err := work.Recent(ctx, db, time.Now().Add(-12*time.Hour), 5)
+			return memory.Interleave(past, sent, fired, chased), err
 		},
 		Recall: func(ctx context.Context, query string, exclude []int64, before time.Time) ([]memory.Exchange, error) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -323,6 +331,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			}
 			return facts.ForPrompt(all, lately, zone), nil
 		},
+		Carried:        carried.Goals,
 		DatabaseAway:   databaseAway,
 		NewMaskSession: func() chat.MaskSession { return masking.NewSession() },
 		OwnerName:      func(ctx context.Context) (string, error) { return search.OwnerName(ctx, db) },
@@ -336,12 +345,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	// Scheduled jobs run with no one watching, so they may read and remind but never draft an
-	// action for DJ to confirm, never start a Google login, and never set or cancel a reminder:
-	// what such a run reads could otherwise plant the next one.
+	// action for DJ to confirm, never start a Google login, and never set, change or cancel a reminder
+	// or a task: what such a run reads could otherwise plant the next one.
 	unattended := chatOptions
 	unattended.Propose, unattended.Unattended = nil, true
 	if unattended.Tools, err = agent.NewRegistry(slices.DeleteFunc(slices.Clone(toolset), func(t agent.Tool) bool {
-		return t.Outward || slices.Contains([]string{"google_account", "set_reminder", "cancel_reminder"}, t.Name)
+		return t.Outward || slices.Contains([]string{"google_account", "set_reminder", "cancel_reminder", "add_task", "update_task"}, t.Name)
 	})...); err != nil {
 		return err
 	}
@@ -366,6 +375,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			return answer.Text, err
 		},
 	})
+	if err != nil {
+		return err
+	}
+	chaser, err := work.NewChaser(work.Options{DB: db, Channel: ch, Pause: switches, Logger: logger, Zone: zone})
 	if err != nil {
 		return err
 	}
@@ -492,6 +505,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	scheduler.Start()
 	defer scheduler.Stop()
+	chaser.Start()
+	defer chaser.Stop()
 	if transcriber != nil {
 		transcriber.Start()
 		defer transcriber.Stop()
