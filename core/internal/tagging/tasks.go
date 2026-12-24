@@ -11,6 +11,7 @@ import (
 
 	"github.com/dhananjay6561/kaya/core/internal/search"
 	"github.com/dhananjay6561/kaya/core/internal/text"
+	"github.com/dhananjay6561/kaya/core/internal/work"
 	"github.com/dhananjay6561/kaya/kit/store"
 )
 
@@ -34,6 +35,8 @@ type Task struct {
 	Chat       string
 	SentAt     time.Time
 	Done       bool
+	// Carried says Kaya took it up as a task of her own and chases it.
+	Carried bool
 }
 
 // Tasks reads and closes tasks.
@@ -51,7 +54,8 @@ func NewTasks(db *store.DB, now func() time.Time) *Tasks {
 }
 
 const taskColumns = `t.id, t.kind, t.title, t.due_at, t.due_has_time, ` + search.ChatTitleSQL + `,
-	coalesce(m.sent_at, t.created_at), t.state = 'done'`
+	coalesce(m.sent_at, t.created_at), t.state = 'done',
+	t.kind = 'task' AND EXISTS (SELECT 1 FROM work_items w WHERE w.source_message_id = t.message_id AND w.state = 'open')`
 
 // current leaves out tasks whose message was deleted and reminders that are over: two hours past
 // their time, or past their day when only the day is known.
@@ -69,7 +73,7 @@ func collect(rows pgx.Rows, err error) ([]Task, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Task, error) {
 		var t Task
-		err := row.Scan(&t.ID, &t.Kind, &t.Title, &t.Due, &t.DueHasTime, &t.Chat, &t.SentAt, &t.Done)
+		err := row.Scan(&t.ID, &t.Kind, &t.Title, &t.Due, &t.DueHasTime, &t.Chat, &t.SentAt, &t.Done, &t.Carried)
 		return t, err
 	})
 }
@@ -106,7 +110,8 @@ func (s *Tasks) CountOpen(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// Done closes the open tasks with these ids and returns the ones it closed.
+// Done closes the open tasks with these ids, and the ones Kaya carries that were made from them, and
+// returns the ones it closed.
 func (s *Tasks) Done(ctx context.Context, ids []int64) ([]Task, error) {
 	var out []Task
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
@@ -114,7 +119,18 @@ func (s *Tasks) Done(ctx context.Context, ids []int64) ([]Task, error) {
 		out, err = collect(tx.Query(ctx, `WITH closed AS (
 				UPDATE tasks SET state = 'done', done_at = now() WHERE id = ANY($1) AND state = 'open' RETURNING *)
 			SELECT `+taskColumns+` FROM closed t`+taskJoins+` ORDER BY t.id`, ids))
-		return err
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "SELECT message_id FROM tasks WHERE id = ANY($1) AND kind = 'task' AND state = 'done'", ids)
+		if err != nil {
+			return err
+		}
+		messages, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		return work.CloseFrom(ctx, tx, messages)
 	})
 	return out, err
 }

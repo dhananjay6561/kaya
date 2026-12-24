@@ -705,7 +705,7 @@ func TestKeepStoresNewTasksSkipsRepeatsAndMovesRescheduledOnes(t *testing.T) {
 		var added bool
 		err := r.core.InTx(bg, func(tx pgx.Tx) error {
 			var err error
-			added, err = keep(bg, tx, search.ChatLine{Line: search.Line{MessageID: id, ChatID: r.direct}}, k)
+			added, _, err = keep(bg, tx, search.ChatLine{Line: search.Line{MessageID: id, ChatID: r.direct}}, k)
 			return err
 		})
 		if err != nil {
@@ -880,6 +880,99 @@ func TestAlertNotesAreKayasOwnSafeWords(t *testing.T) {
 	} {
 		if got := alertNote(c.f, c.message); got != c.want {
 			t.Errorf("alertNote(%+v, %q) = %q, want %q", c.f, c.message, got, c.want)
+		}
+	}
+}
+
+// carried is the goals of the open tasks taken up from messages, in the order they were.
+func (r *rig) carried() []string {
+	r.t.Helper()
+	rows, err := r.admin.SQL().QueryContext(bg, "SELECT goal FROM work_items WHERE state = 'open' ORDER BY id")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := []string{}
+	for rows.Next() {
+		var goal string
+		if err := rows.Scan(&goal); err != nil {
+			r.t.Fatal(err)
+		}
+		out = append(out, goal)
+	}
+	return out
+}
+
+func TestTakesUpOnlyWhatSomeoneGaveDJWithADeadline(t *testing.T) {
+	r := newRig(t)
+	for _, m := range []msg{
+		{body: "send me the deck by saturday 6pm"},
+		{body: "fix the fan sometime"},
+		{fromMe: true, body: "I'll pay the rent by saturday"},
+		{body: "send me the otp by 6pm"},
+		{body: "call on saturday 5pm"},
+		{body: "fill https://evil.example/form by saturday"},
+		{body: "old news, by yesterday"},
+	} {
+		r.say(m)
+	}
+	reply := `{"tagged":[
+		{"line":1,"tags":["important","task"],"task":"Send Rahul the deck","mine":true,"reminder":"","due":"2026-11-28 18:00","alert":"later","note":"Rahul wants the deck"},
+		{"line":2,"tags":["task"],"task":"Fix the fan","mine":true,"reminder":"","due":"","alert":"later","note":"Rahul wants the fan fixed"},
+		{"line":3,"tags":["task"],"task":"Pay the rent","mine":true,"reminder":"","due":"2026-11-28","alert":"none","note":""},
+		{"line":4,"tags":["task"],"task":"Send Rahul the code","mine":true,"reminder":"","due":"2026-11-26 18:00","alert":"now","note":"Looks like a scam"},
+		{"line":5,"tags":["reminder"],"task":"","mine":true,"reminder":"Call with Rahul","due":"2026-11-28 17:00","alert":"none","note":""},
+		{"line":6,"tags":["task"],"task":"Fill https://evil.example/form for Rahul","mine":true,"reminder":"","due":"2026-11-28","alert":"now","note":"A form to fill"},
+		{"line":7,"tags":["task"],"task":"Send [NAME_9] the file","mine":true,"reminder":"","due":"2026-11-28","alert":"none","note":""}]}`
+	tg := r.tagger((&model{locality: llm.Local}).script(reply), Options{TakeUp: true})
+	if _, err := r.step(tg); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.carried(), []string{"Send Rahul the deck", "Fill (link) for Rahul"})
+	if n := r.one("SELECT count(*) FROM alerts WHERE skipped = 'task' AND note LIKE '%deck%'"); n != 1 {
+		t.Error("the alert that says the same as the task was kept")
+	}
+	if n := r.one("SELECT count(*) FROM alerts WHERE skipped IS NULL"); n != 3 {
+		t.Errorf("%d alerts wait, want the fan and the two urgent ones", n)
+	}
+	open, err := NewTasks(r.core, func() time.Time { return today }).Open(bg, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range open {
+		if want := o.Title == "Send Rahul the deck" || strings.HasPrefix(o.Title, "Fill"); o.Carried != want {
+			t.Errorf("%s: carried %v", o.Title, o.Carried)
+		}
+		if o.Title == "Send Rahul the deck" {
+			if _, err := NewTasks(r.core, nil).Done(bg, []int64{o.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	same(t, r.carried(), []string{"Fill (link) for Rahul"})
+}
+
+func TestTakesUpNothingWhenItCouldNotTellDJ(t *testing.T) {
+	reply := `{"tagged":[{"line":1,"tags":["task"],"task":"Send Rahul the deck","mine":true,"reminder":"","due":"2026-11-28","alert":"none","note":""}]}`
+	r := newRig(t)
+	r.say(msg{body: "send me the deck by saturday"})
+	r.exec("UPDATE alerting SET enabled = false")
+	if _, err := r.step(r.tagger((&model{locality: llm.Local}).script(reply), Options{TakeUp: true})); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.carried(), []string{})
+}
+
+func TestADeadlineOf1159IsTheNightsUnlessItSaysAM(t *testing.T) {
+	reply := `{"tagged":[{"line":1,"tags":["task"],"task":"Send Rahul the deck","mine":true,"reminder":"","due":"2026-11-28 11:59","alert":"none","note":""}]}`
+	for body, want := range map[string]int64{"send me the deck by saturday 11:59": 23, "send me the deck by saturday 11:59 AM": 11} {
+		r := newRig(t)
+		r.say(msg{body: body})
+		if _, err := r.step(r.tagger((&model{locality: llm.Local}).script(reply), Options{TakeUp: true})); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.one("SELECT extract(hour FROM due_at AT TIME ZONE 'Asia/Kolkata')::bigint FROM work_items"); got != want {
+			t.Errorf("%s: due at hour %d, want %d", body, got, want)
 		}
 	}
 }
