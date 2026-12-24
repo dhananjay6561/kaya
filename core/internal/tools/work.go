@@ -29,12 +29,13 @@ const taskFields = `
 				"due": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2})?$", "description": "Their local deadline: YYYY-MM-DD HH:MM, or YYYY-MM-DD when they gave no time."},
 				"morning": {"type": "boolean", "description": "true only if they said that time is in the morning or AM."},
 				"weekday": {"type": "string", "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], "description": "The weekday they named for due, if they named one."},
-				"waits_on": {"type": "string", "enum": ["owner", "kaya"], "description": "kaya only when they left it to you."},
 				"chat": {"type": "string", "description": "The person or group it is with, by the name they used."}`
 
-// linkFields tie a task to a mail or a file, which only update_task takes: add_task goes with every
-// question about the chats, where its room is dear.
+// linkFields say whose move it is and tie a task to a mail or a file, which only update_task takes:
+// a new task is always DJ's to do, and add_task goes with every question about the chats, where its
+// room is dear.
 const linkFields = `,
+				"waits_on": {"type": "string", "enum": ["owner", "kaya"], "description": "Whose move it is; kaya only when they left it to you."},
 				"mail": {"type": "string", "pattern": "^[0-9a-fA-F]{6,32}$", "description": "The id of a mail it is about, from gmail_search."},
 				"file": {"type": "integer", "minimum": 1, "description": "The id of a file it is about, from find_documents."}`
 
@@ -175,7 +176,7 @@ func AddTask(book WorkBook, chats ChatFinder, zone *time.Location, now func() ti
 						"mean that one, change it with update_task and its number; only if they clearly mean a different one, add it again with another true")
 				}
 			}
-			item := work.Item{Goal: args.Goal, WaitsOn: args.WaitsOn, Due: due, Links: links}
+			item := work.Item{Goal: args.Goal, Due: due, Links: links}
 			if args.NextStep != nil {
 				item.Next = *args.NextStep
 			}
@@ -191,7 +192,7 @@ func AddTask(book WorkBook, chats ChatFinder, zone *time.Location, now func() ti
 			if made.Due == nil {
 				chase = "it has no deadline, so you will not chase them about it"
 			}
-			return fmt.Sprintf("Taken up (#%d); %s. It is shown under your answer with its deadline, so answer in a few words, do not repeat it and ask nothing.", made.ID, chase), nil
+			return fmt.Sprintf("Taken up (#%d); %s. The work itself is theirs, so never say you will do it. It is shown under your answer with its deadline, so answer in a few words, do not repeat it and ask nothing.", made.ID, chase), nil
 		},
 	}
 }
