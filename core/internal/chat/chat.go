@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -339,6 +340,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	}
 	var proposed *actions.Action
 	var notes []string
+	var due []agent.Due
 	var sources []string
 	var evidence []agent.Shown
 	var owner, forced string
@@ -356,6 +358,11 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		for _, n := range res.Notes {
 			if !slices.Contains(notes, n) {
 				notes = append(notes, n)
+			}
+		}
+		for _, d := range res.Due {
+			if !slices.Contains(due, d) {
+				due = append(due, d)
 			}
 		}
 		sources, evidence = res.Sources, res.Evidence
@@ -565,6 +572,10 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	}
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
 	answer = ClipTo(answer, o.MaxReplyLength)
+	if missed := unmentioned(answer, due); len(missed) > 0 {
+		o.Logger.Warn("the answer left out open tasks; adding them", "tasks", len(missed))
+		notes = append(notes, alsoOpen+strings.Join(missed, "\n"))
+	}
 	tail := ""
 	if ranOut || cut {
 		tail = cutShort
@@ -789,6 +800,21 @@ func (c *Chat) latin(ctx context.Context, reply string, privacy MaskSession) str
 
 func devanagari(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return unicode.In(r, unicode.Devanagari) }) >= 0
+}
+
+// alsoOpen starts the tasks an answer about all of them left out.
+const alsoOpen = "Also open:\n"
+
+// unmentioned is the lines of what an answer had to mention and did not. A mark counts only in
+// brackets, the way the model is told to write it: a task's own text can hold another's number.
+func unmentioned(answer string, due []agent.Due) []string {
+	var out []string
+	for _, d := range due {
+		if !regexp.MustCompile(`\([^()]*` + regexp.QuoteMeta(d.Mark) + `(?:\D[^()]*)?\)`).MatchString(answer) {
+			out = append(out, d.Line+" ("+d.Mark+")")
+		}
+	}
+	return out
 }
 
 // withNotes puts the lines tools wrote for DJ under an answer, as they are, such as the exact time

@@ -226,3 +226,19 @@ func TestAQuestionAboutTasksDoesNotBringTheToolThatChangesThem(t *testing.T) {
 }
 
 func noRun(context.Context, json.RawMessage) (string, error) { return "", nil }
+
+func TestAnAnswerCannotLeaveOutAnOpenTask(t *testing.T) {
+	due := []agent.Due{{Mark: "#1", Line: "• Round 2\nDue Fri"}, {Mark: "#12", Line: "• Send the deck"}}
+	for answer, want := range map[string][]string{
+		"Round 2 (#1), then the deck (#12)":      nil,
+		"Both are for Dev (#12, #1).":            nil,
+		"Sirf ek kaam: sab done, #1 drop. (#12)": {"• Round 2\nDue Fri (#1)"},
+		"Only the deck is left (#12).":           {"• Round 2\nDue Fri (#1)"},
+		"Round 2 (#1) and one more":              {"• Send the deck (#12)"},
+		"Nothing is pending.":                    {"• Round 2\nDue Fri (#1)", "• Send the deck (#12)"},
+	} {
+		if got := unmentioned(answer, due); !slices.Equal(got, want) {
+			t.Errorf("%q leaves out %q, want %q", answer, got, want)
+		}
+	}
+}
