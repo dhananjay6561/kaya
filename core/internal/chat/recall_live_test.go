@@ -56,7 +56,7 @@ func coreTools(t *testing.T, groq llm.Provider, zone *time.Location, called *[]s
 	private := func(s string) bool { return realMasking().Mask(s, "") != s }
 	at := func() time.Time { return recallNow }
 	set := []agent.Tool{
-		tools.Clock(zone, at), tools.OpenTasks(liveTasks{}, zone, at),
+		tools.Clock(zone, at), tools.OpenTasks(noWork{}, liveTasks{}, zone, at),
 		tools.SetReminder(&liveJobs{}, zone, at), tools.ListReminders(&liveJobs{}, zone, at), tools.CancelReminder(&liveJobs{}, zone, at),
 		tools.WebSearch(noWeb{}, private, zone, nil), tools.ReadPage(web.NewFetcher(web.FetchOptions{}), groq, private),
 		tools.SendMessage(nil, nil),
@@ -112,7 +112,7 @@ func TestLivePlannerReadsDates(t *testing.T) {
 	for run := 0; run < max(1, repeat); run++ {
 		for _, tc := range cases {
 			time.Sleep(6 * time.Second)
-			p, err := c.plan(bg, Question{ID: "3EB0PLAN", Text: tc.question, SentAt: recallNow}, nil, recallNow)
+			p, err := c.plan(bg, Question{ID: "3EB0PLAN", Text: tc.question, SentAt: recallNow}, nil, "", recallNow)
 			if err != nil {
 				t.Fatal(err)
 			}

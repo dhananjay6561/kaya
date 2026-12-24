@@ -1,9 +1,17 @@
 package chat
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dhananjay6561/kaya/core/internal/agent"
+	"github.com/dhananjay6561/kaya/core/internal/llm"
+	"github.com/dhananjay6561/kaya/core/internal/search"
 )
 
 func TestCalendarWorksOutTheDaysThatWordsForTimeStandFor(t *testing.T) {
@@ -56,5 +64,54 @@ func TestPlannerExamplesCarryTodaysDates(t *testing.T) {
 	}
 	if got := examples(time.Date(2026, 12, 3, 9, 0, 0, 0, ist)); !strings.Contains(got, `from "2026-12-01", to "2026-12-31"`) {
 		t.Error("in December, December is this year's")
+	}
+}
+
+func TestThePlannerKnowsTheTasksKayaCarries(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		goals []string
+		err   error
+		want  string
+	}{
+		{"some", []string{"Round 2: repo\nand demo link", "Call Dev on +91 98765 43210"}, nil, "- Round 2: repo and demo link\n- Call Dev on [PHONE_1]\n"},
+		{"none", nil, nil, ""},
+		{"away", []string{"Round 2"}, errors.New("db away"), ""},
+	} {
+		m := roomy{&scripted{cloud: true, responses: func(r llm.Request) (llm.Completion, error) {
+			if r.Schema != nil {
+				return llm.Completion{Text: toolPlan(false, false), FinishReason: llm.FinishStop}, nil
+			}
+			return llm.Completion{Text: "ok", FinishReason: llm.FinishStop}, nil
+		}}}
+		bot := newChat(t, Options{
+			LLM: m, NewMaskSession: realMasking, Tools: groupedTools(t),
+			Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
+			Carried:  func(context.Context, int) ([]string, error) { return c.goals, c.err },
+		})
+		reply(t, bot, "round 2 submit kar diya")
+		asked := m.requests[0].Messages[1].Content
+		if c.want == "" && strings.Contains(asked, "already kept") || !strings.Contains(asked, c.want) {
+			t.Errorf("%s: the planner was asked %q", c.name, asked)
+		}
+	}
+}
+
+func TestNewsOfATaskBringsTheTaskTools(t *testing.T) {
+	c := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{})})
+	for plan, want := range map[string][]string{
+		`{"task":true,"search":true,"tools":["messages"]}`: {"messages", "tasks"},
+		`{"task":true,"tools":["tasks"]}`:                  {"tasks"},
+		`{"task":false,"tools":["mail"]}`:                  {"mail"},
+	} {
+		if p, ok := c.parse(plan); !ok || !slices.Equal(p.tools, want) {
+			t.Errorf("%s: tools %v, want %v", plan, p.tools, want)
+		}
+	}
+	for group, want := range map[string]bool{"tasks": true, "mail": false} {
+		instructions, schema := toolPlanning([]agent.Group{{Name: group}})
+		if !json.Valid(schema) || strings.Contains(string(schema), `"task"`) != want || strings.Contains(instructions, "Answer with task first") != want {
+			t.Errorf("%s: %s %s", group, instructions, schema)
+		}
 	}
 }
