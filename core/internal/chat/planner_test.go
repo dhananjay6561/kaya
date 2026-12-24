@@ -98,14 +98,20 @@ func TestThePlannerKnowsTheTasksKayaCarries(t *testing.T) {
 }
 
 func TestNewsOfATaskBringsTheTaskTools(t *testing.T) {
-	c := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{})})
-	for plan, want := range map[string][]string{
-		`{"task":true,"search":true,"tools":["messages"]}`: {"messages", "tasks"},
-		`{"task":true,"tools":["tasks"]}`:                  {"tasks"},
-		`{"task":false,"tools":["mail"]}`:                  {"mail"},
+	bot := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{})})
+	for _, c := range []struct {
+		plan string
+		want []string
+		news bool
+	}{
+		{`{"task":"news","search":true,"tools":["messages"]}`, []string{"messages", "tasks"}, true},
+		{`{"task":"news","tools":["tasks"]}`, []string{"tasks"}, true},
+		{`{"task":"asks","tools":[]}`, []string{"tasks"}, false},
+		{`{"task":"none","tools":["mail"]}`, []string{"mail"}, false},
+		{`{"task":"none","tools":["tasks"]}`, []string{"tasks"}, false},
 	} {
-		if p, ok := c.parse(plan); !ok || !slices.Equal(p.tools, want) {
-			t.Errorf("%s: tools %v, want %v", plan, p.tools, want)
+		if p, ok := bot.parse(c.plan); !ok || !slices.Equal(p.tools, c.want) || p.news != c.news {
+			t.Errorf("%s: tools %v news %v", c.plan, p.tools, p.news)
 		}
 	}
 	for group, want := range map[string]bool{"tasks": true, "mail": false} {

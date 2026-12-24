@@ -132,6 +132,7 @@ func (c *Chat) carry(n needs, now time.Time) needs {
 	if c.o.Unattended || now.Sub(c.last.at) > followUp || !c.last.asked && len(n.tools) > 0 {
 		return n
 	}
+	n.news = n.news || slices.Contains(c.last.groups, tasksGroup)
 	for _, g := range c.last.groups {
 		if !slices.Contains(n.tools, g) {
 			n.tools = append(n.tools, g)
@@ -223,6 +224,11 @@ func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 	}
 	chosen := c.o.Tools.Only(func(t agent.Tool) bool {
 		if excerpts && (t.Outbound || t.Unasked) {
+			return false
+		}
+		// Text planted in a task is read when the tasks are listed, so nothing that changes one is
+		// there unless the message itself was about a change, or follows up on one.
+		if t.Unasked && len(t.Groups) > 0 && t.Groups[0].Name == tasksGroup && !n.news {
 			return false
 		}
 		return t.In(n.tools) || len(t.Groups) == 0 && !n.search
