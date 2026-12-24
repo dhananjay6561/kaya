@@ -699,7 +699,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   said morning, and a task much like an open one is shown to the model before a second is made. The
   line under the answer is written from what was stored. The planner answers outright whether the
   message asks about tasks, tells news of one, or neither, with the names of the open ones (masked)
-  beside it. Asking brings `open_tasks`; only news, or a short follow-up, brings `update_task`, since
+  beside it. Asking brings `open_tasks`; only news, or a short follow-up to news, brings `update_task`, since
   text planted in a task is read when tasks are listed, and it is never offered next to chat
   excerpts. If the plan fails while tasks are open, the task tools are offered.
 - **Tasks from chats.** Tagging also takes a task up from someone else's message, when it is DJ's to
@@ -708,13 +708,18 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   that message may reword it, and no other chat can touch it. What DJ set himself stays, a day alone
   never replaces a time on that day, and no message finishes or drops a task he has been told of; when
   its message is edited and no longer gives it, he is asked whether it still stands. New tasks
-  are capped at 4 a day from a chat and 10 in all, and news of changes at the same again. One he has
+  are capped at 4 a day from a chat and 10 in all, and news of changes at the same again; past that a
+  deadline still moves, untold, so the chases stay right. One he has
   already for that day, due no later, or closed in the last two weeks, is not made again, but what he
-  dropped from one chat never hides another chat's. Goals and chat names are made plain before Kaya
-  writes them: one line, no formatting or invisible characters, links taken out.
+  dropped from one chat never hides another chat's. If DJ has changed a task and its message is
+  then edited into another job, the task stays his and the message gives a new one. A task is tied to
+  its row in `tasks` (`work_links`, kind `inbox`), so `/done` and asking close the same thing. Goals
+  and chat names are made plain before Kaya writes them: one line, no formatting or invisible
+  characters, nothing WhatsApp would make a link of.
 - **The chaser**, under its own advisory lock, tells DJ of each task taken up ("drop it" removes it)
   and reminds him a day and 3 hours before a time, or at 10:00 the day before and 18:00 on the day.
-  Each message has one key (`work:<id>:<tries>`), a failed send is tried again for about a day, stale
+  A task from a
+  chat is chased at most 3 times a day, however often it moves. Each message has one key (`work:<id>:<tries>`), a failed send is tried again for about a day, stale
   ones are passed over, and nothing goes out while Kaya is paused. The last 5 messages of 12 hours
   join the conversation like alerts, so "ho gaya" or "drop it" has its task in context (decision 133).
 - **Voice notes.** One worker in core, under its own advisory lock, every 3 seconds while not
