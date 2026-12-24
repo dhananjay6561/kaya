@@ -55,6 +55,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 - **Sends messages for you.** It drafts a message to anyone and sends it only after your yes.
 - **Reminders in plain words.** "kal subah 8 baje yaad dilana" just works, once or repeating.
 - **Tells you what needs you.** Alerts, tasks and summaries from your chats.
+- **Carries your tasks to the deadline.** Say what is due and when, or let Kaya catch it in a chat; it chases you until it is done.
 - **Searches the web and reads links.** It answers from live pages and gives you the link.
 - **Understands voice notes and documents.** Voice notes become text, and Kaya answers from the PDFs and photos of papers you get, read on your machine.
 - **Works with your Google Calendar, Gmail, Drive and Sheets.** Ask what is on, what came in, to answer a mail, to save a file, or to update a tracker and chart it, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
@@ -274,6 +275,9 @@ erDiagram
     messages ||..o| alerts : "needs DJ, no FK"
     tasks ||..o| alerts : "comes up in, no FK"
     jobs ||--o{ job_runs : "fired as"
+    messages ||..o| work_items : "started, no FK"
+    work_items ||--o{ work_links : "is about"
+    work_items ||--o{ work_messages : "is chased by"
     messages ||..o| documents : "is read into, no FK"
     documents ||--|{ document_chunks : "cut into"
 
@@ -416,6 +420,30 @@ erDiagram
         timestamptz sent_at
         text text "what was sent"
     }
+    work_items {
+        bigint id PK
+        text goal "what has to be done"
+        text next_step "what is left"
+        text waits_on "owner or kaya"
+        timestamptz due_at
+        boolean due_has_time "false means the whole day"
+        boolean due_by_owner "only DJ may move it then"
+        text state "open, done, dropped"
+        bigint source_message_id UK "the message it came from, if any"
+    }
+    work_links {
+        bigint item_id PK "work_items.id"
+        text kind PK "chat, message, mail, file"
+        text ref PK
+    }
+    work_messages {
+        bigint id PK
+        bigint item_id FK "work_items.id"
+        text kind "taken, moved, chase"
+        timestamptz send_at
+        timestamptz sent_at
+        text skipped "why it was not sent"
+    }
     transcripts {
         bigint message_id PK "the voice note, no FK"
         text state "done or failed"
@@ -489,7 +517,9 @@ has read, `tasks` the tasks and reminders it found, and `tagging` where it start
 today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a reminder coming up;
 `alerting` is the `/alerts` switch. `pending_actions` holds what Kaya would do outside your own chat
 until you say yes or no. `jobs` are reminders and scheduled messages, and `job_runs` each time one
-fired, so a time never fires twice. `documents` is the text of a file Kaya read, from a chat or a mail, and
+fired, so a time never fires twice. `work_items` are the tasks Kaya carries until they are done, `work_links` the
+chats, messages, mails and files each is about, and `work_messages` what Kaya has told you or will tell you about
+each one. `documents` is the text of a file Kaya read, from a chat or a mail, and
 `document_chunks` that text in pieces, each embedded, so a file is found by what it is. `pause_state` holds `/pause`. `gateway_events` and
 `send_requests` are the queues between the services; handled and finished rows are deleted after 7
 days.*
@@ -525,6 +555,7 @@ kaya/
 │                       embeddings (Voyage, stub), search (index, search, excerpts), facts,
 │                       tagging (tags and tasks), summary, agent (tool registry and loop), tools,
 │                       alerts, actions (confirm-before-act), jobs (reminders, scheduler),
+│                       work (tasks carried to their deadline),
 │                       voice (transcription), web (SearXNG client), documents (reading files),
                        sheets (a tab read as a table, rows matched, values typed),
 │                       google (OAuth login, sealed tokens)
@@ -787,7 +818,7 @@ Status key: ✅ done · 🟨 in progress · ⬜ not started
 | 6. Sending as you | Messages to contacts and groups after confirmation, with rate limits (built); auto-reply in chosen chats | 🟨 |
 | 7. Web | Web search through SearXNG, reading pages from links or results, research answers comparing two sites (built); maps and directions | 🟨 |
 | 8. Google | Connecting an account by asking, Calendar, Gmail, Drive, reading documents, Sheets with charts and summaries (built) | 🟨 |
-| 8T. Tasks | Work run over days: goals and deadlines, loops closed across channels, an action ledger, decision prompts, autonomy, weekly recap | ⬜ |
+| 8T. Tasks | Work run over days: goals and deadlines, chased until done (built); loops closed across channels, an action ledger, decision prompts, autonomy, weekly recap | 🟨 |
 | 9. Documents | PPT and PDF from a topic or chat, uploaded to Drive | ⬜ |
 | 10. Scheduler | Persistent jobs, plain-language schedules, reminders (built); morning brief | 🟨 |
 | 11. Browser | Logged-in browser profile, browser tools, guardrails | ⬜ |
