@@ -8,8 +8,8 @@ var (
 		Use: "the time in another city or time zone, or turning a time from one zone into another",
 	}
 	tasksGroup = agent.Group{
-		Name: "tasks", Can: "list what is pending from their chats",
-		Use: "what is pending, due or left for them to do",
+		Name: "tasks", Can: "keep track of what they have to get done",
+		Use: "what is pending, due or left for them to do; something they have to do, send, submit or have ready by some time. A message that says what is needed and by when (\"by Friday\", \"kal raat tak\") is that: they have to get it done, they are not asking you to find it, so search is false; news on such a task: part of it done, all of it done, a new deadline, or to drop it",
 	}
 	remindersGroup = agent.Group{
 		Name: "reminders", Can: "set, list and cancel reminders and scheduled messages",

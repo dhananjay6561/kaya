@@ -114,26 +114,26 @@ func TestOpenTasksListsWhatTasksShows(t *testing.T) {
 		{ID: 13, Kind: tagging.KindReminder, Title: "Mom's birthday", Chat: "Family", SentAt: now.Add(-48 * time.Hour)},
 	}
 	clockNow := func() time.Time { return now }
-	got, err := run(t, OpenTasks(book{open: tasks, total: 2}, ist, clockNow), `{}`)
+	got, err := run(t, OpenTasks(&workBook{}, book{open: tasks, total: 2}, ist, clockNow), `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "12. Send the deck, due Sat 28 Nov 10:30 (Work, 27 Nov)\n13. Mom's birthday (Family, 25 Nov)" {
 		t.Fatalf("got %q", got)
 	}
-	if got, err := run(t, OpenTasks(book{}, ist, clockNow), `{}`); err != nil || got != "No open tasks." {
+	if got, err := run(t, OpenTasks(&workBook{}, book{}, ist, clockNow), `{}`); err != nil || got != "No open tasks." {
 		t.Fatalf("got %q, %v", got, err)
 	}
 	var many []tagging.Task
 	for i := range 40 {
 		many = append(many, tagging.Task{ID: int64(i + 1), Title: "t", Chat: "c", SentAt: now})
 	}
-	got, err = run(t, OpenTasks(book{open: many, total: 40}, ist, clockNow), `{}`)
+	got, err = run(t, OpenTasks(&workBook{}, book{open: many, total: 40}, ist, clockNow), `{}`)
 	if err != nil || strings.Count(got, "\n") != 30 || !strings.HasSuffix(got, "(10 more not shown; /tasks lists more.)") {
 		t.Fatalf("got %q, %v", got, err)
 	}
 	away := errors.New("db away")
-	if _, err := run(t, OpenTasks(book{err: away}, ist, clockNow), `{}`); !errors.Is(err, away) {
+	if _, err := run(t, OpenTasks(&workBook{}, book{err: away}, ist, clockNow), `{}`); !errors.Is(err, away) {
 		t.Fatalf("err = %v", err)
 	}
 }
