@@ -404,7 +404,13 @@ func (t *Tagger) next(ctx context.Context) (bool, int, error) {
 	if err != nil {
 		return false, 0, err
 	}
-	known, err := NewTasks(t.o.DB, t.o.Now).OpenIn(ctx, chat, maxKnown)
+	// What a message read again gave before is not on the list: told it is known already, the model
+	// would leave the message out, as if it gave nothing any more.
+	reading := make([]int64, len(batch))
+	for i, l := range batch {
+		reading[i] = l.MessageID
+	}
+	known, err := NewTasks(t.o.DB, t.o.Now).OpenIn(ctx, chat, maxKnown, reading)
 	if err != nil {
 		return false, 0, err
 	}

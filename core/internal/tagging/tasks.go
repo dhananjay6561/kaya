@@ -82,22 +82,25 @@ func collect(rows pgx.Rows, err error) ([]Task, error) {
 // Open returns up to limit open tasks, leaving out those whose message was deleted and reminders
 // that are over: the ones with a due date first, soonest first, then the rest, newest first.
 func (s *Tasks) Open(ctx context.Context, limit int) ([]Task, error) {
-	return s.open(ctx, nil, limit)
+	return s.open(ctx, nil, limit, nil)
 }
 
-// OpenIn is Open for the tasks found in one chat.
-func (s *Tasks) OpenIn(ctx context.Context, chat int64, limit int) ([]Task, error) {
-	return s.open(ctx, &chat, limit)
+// OpenIn is Open for the tasks found in one chat, without those the messages in except gave.
+func (s *Tasks) OpenIn(ctx context.Context, chat int64, limit int, except []int64) ([]Task, error) {
+	return s.open(ctx, &chat, limit, except)
 }
 
-func (s *Tasks) open(ctx context.Context, chat *int64, limit int) ([]Task, error) {
+func (s *Tasks) open(ctx context.Context, chat *int64, limit int, except []int64) ([]Task, error) {
 	var out []Task
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		out, err = collect(tx.Query(ctx, `SELECT `+taskColumns+` FROM tasks t`+taskJoins+`
 			WHERE `+current+` AND (@chat::bigint IS NULL OR t.chat_id = @chat)
+			  AND t.message_id <> ALL(coalesce(@except::bigint[], '{}'))
+			  AND NOT EXISTS (SELECT 1 FROM work_items w JOIN work_links l ON l.item_id = w.id AND l.kind = 'inbox' AND l.ref = t.id::text
+			    WHERE w.source_message_id = ANY(@except::bigint[]))
 			ORDER BY t.due_at IS NULL, t.due_at, t.created_at DESC, t.id DESC
-			LIMIT @limit`, pgx.NamedArgs{"now": s.now(), "limit": limit, "chat": chat}))
+			LIMIT @limit`, pgx.NamedArgs{"now": s.now(), "limit": limit, "chat": chat, "except": except}))
 		return err
 	})
 	return out, err

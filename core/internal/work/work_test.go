@@ -484,6 +484,8 @@ func TestOthersWordsAreMadePlain(t *testing.T) {
 		"open kaya-login.md now":                       "open kaya-login. md now",
 		"kaya\u200d-login.com/pay":                     "(link)",
 		"x@evil.com/pay or 10.0.0.1/a":                 "x@(link) or (link)",
+		"kaya-login.com,@help":                         "kaya-login. com,@help",
+		"(amit@acme.com), or @evil.com":                "(amit@acme.com), or @evil. com",
 		"evil.vercel.app":                              "evil. vercel. app",
 		"~*bold*~ ```code``` _it_":                     "bold code it",
 	} {

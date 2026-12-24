@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -117,7 +118,8 @@ func Take(ctx context.Context, tx pgx.Tx, h Heard, now time.Time, zone *time.Loc
 	}
 	if item != nil {
 		outcome, err := change(ctx, tx, item, h, now, zone)
-		if err == nil && item.state == Open {
+		// One edited into something else that could not be told today is not about the task.
+		if err == nil && item.state == Open && (item.alike || outcome != TooMany) {
 			err = join(ctx, tx, item.id, h)
 		}
 		return outcome, err
@@ -193,6 +195,10 @@ func change(ctx context.Context, tx pgx.Tx, i *heardItem, h Heard, now time.Time
 	}
 	if renamed {
 		if _, err := tx.Exec(ctx, "UPDATE work_items SET goal = $2, source_goal = $2, updated_at = now() WHERE id = $1", i.id, h.Goal); err != nil {
+			return "", err
+		}
+		// Its rows in tasks were about what it was before.
+		if _, err := tx.Exec(ctx, "DELETE FROM work_links WHERE item_id = $1 AND kind = 'inbox'", i.id); err != nil {
 			return "", err
 		}
 	}
@@ -279,12 +285,15 @@ func plain(s string) string {
 	return strings.Join(words, " ")
 }
 
+// email is a word that is an email address and nothing else but the punctuation around it.
+var email = regexp.MustCompile(`^[("'<]*[\pL\pN._%+-]+@(?:[\pL\pN-]+\.)+\pL{2,}[)"'>.,;:!?]*$`)
+
 // unlinked is a word with a link in it made harmless: an address with a scheme, a "www." or a path
 // becomes "(link)", and a bare site name is broken after each dot, so names like B.Tech stay
 // readable. What is on no public domain (Mr.Sharma, main.go) and an email address stay as they are.
 func unlinked(w string) string {
 	bare := strings.NewReplacer("\u200c", "", "\u200d", "").Replace(w)
-	if name, _, ok := strings.Cut(bare, "@"); ok && name != "" && !strings.ContainsAny(bare, "/\\") {
+	if email.MatchString(bare) {
 		return w
 	}
 	for _, l := range agent.LinksIn(bare) {
