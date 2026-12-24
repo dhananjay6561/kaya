@@ -14,7 +14,6 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/channel"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/pause"
-	"github.com/dhananjay6561/kaya/core/internal/text"
 	"github.com/dhananjay6561/kaya/kit/logging"
 	"github.com/dhananjay6561/kaya/kit/store"
 )
@@ -43,8 +42,11 @@ type Options struct {
 const (
 	chaserLock = 5011613
 	sendTTL    = 10 * time.Minute
-	retryAfter = 5 * time.Minute
-	maxTries   = 6
+	// A failed send is tried again after retryAfter, then twice as long each time up to
+	// retryAtMost: a day and more in all, so WhatsApp being away for some hours loses nothing.
+	retryAfter  = 5 * time.Minute
+	retryAtMost = time.Hour
+	maxTries    = 28
 )
 
 // Chaser sends the messages planned about tasks as they come due.
@@ -219,7 +221,7 @@ func (c *Chaser) tidy(ctx context.Context, now time.Time) error {
 }
 
 // send sends one planned message and passes over the others due for its task. One the gateway
-// could not send is tried again five minutes later under a new key, up to six times.
+// could not send is tried again later under a new key, for about a day.
 func (c *Chaser) send(ctx context.Context, p planned, now time.Time) error {
 	var item Item
 	if err := c.o.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -238,12 +240,12 @@ func (c *Chaser) send(ctx context.Context, p planned, now time.Time) error {
 	var failed *channel.SendFailedError
 	switch {
 	case errors.As(err, &failed) && p.tries+1 >= maxTries:
-		c.o.Logger.Error("a message about a task could not be sent after six tries; it is given up", "task", p.item, "kind", p.kind, "error_code", failed.Code)
+		c.o.Logger.Error("a message about a task could not be sent for a day; it is given up", "task", p.item, "kind", p.kind, "error_code", failed.Code)
 		_, err := c.o.DB.Exec(ctx, "UPDATE work_messages SET skipped = $2, tries = tries + 1 WHERE id = $1 AND sent_at IS NULL", p.id, "send_"+failed.Code)
 		return err
 	case errors.As(err, &failed):
-		c.o.Logger.Warn("a message about a task was not sent; trying again in five minutes", "task", p.item, "kind", p.kind, "error_code", failed.Code)
-		_, err := c.o.DB.Exec(ctx, "UPDATE work_messages SET tries = tries + 1, send_at = $2 WHERE id = $1 AND sent_at IS NULL", p.id, now.Add(retryAfter))
+		c.o.Logger.Warn("a message about a task was not sent; trying again later", "task", p.item, "kind", p.kind, "error_code", failed.Code)
+		_, err := c.o.DB.Exec(ctx, "UPDATE work_messages SET tries = tries + 1, send_at = $2 WHERE id = $1 AND sent_at IS NULL", p.id, now.Add(min(retryAfter<<min(p.tries, 10), retryAtMost)))
 		return err
 	case err != nil:
 		return err
@@ -264,9 +266,11 @@ func (c *Chaser) send(ctx context.Context, p planned, now time.Time) error {
 
 // message is what Kaya tells DJ about a task on her own.
 func message(kind string, i Item, zone *time.Location, now time.Time) string {
-	from := ""
-	if i.From != "" {
-		from = " from " + text.Clip(i.From, 60)
+	who, from := i.from(), ""
+	if who != "" {
+		from = " from " + who
+	} else {
+		who = "Someone"
 	}
 	due := ""
 	if i.Due != nil {
@@ -274,7 +278,14 @@ func message(kind string, i Item, zone *time.Location, now time.Time) string {
 	}
 	switch kind {
 	case Taken:
+		if i.Due != nil && i.Due.End(zone).Sub(now) < shortest {
+			return fmt.Sprintf("*New task%s:* %s\n%s. Say \"drop it\" if it isn't one. (#%d)", from, i.Goal, deadline(i.Due, due, zone, now), i.ID)
+		}
 		return fmt.Sprintf("*New task%s:* %s\nDue %s. I'll chase you before that; say \"drop it\" if it isn't one. (#%d)", from, i.Goal, due, i.ID)
+	case Changed:
+		return fmt.Sprintf("*%s changed this task:* %s\nDue %s. Say \"drop it\" if it isn't one. (#%d)", who, i.Goal, due, i.ID)
+	case withdrawn:
+		return fmt.Sprintf("*%s edited the message this came from:* %s\nStill to do? Say \"drop it\" if not. (#%d)", who, i.Goal, i.ID)
 	case Moved:
 		return fmt.Sprintf("*Deadline moved%s:* %s\nNow due %s. (#%d)", from, i.Goal, due, i.ID)
 	}

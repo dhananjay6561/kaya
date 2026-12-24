@@ -976,3 +976,85 @@ func TestADeadlineOf1159IsTheNightsUnlessItSaysAM(t *testing.T) {
 		}
 	}
 }
+
+// hear has one message read, giving a task or a reminder by due, and returns the message.
+func (r *rig) hear(m msg, id int64, task, reminder, due string) int64 {
+	r.t.Helper()
+	if id == 0 {
+		id = r.say(m)
+	} else {
+		r.exec("UPDATE messages SET body = $2, edited_at = now() + interval '1 second' WHERE id = $1", id, m.body)
+	}
+	tag := `"task"`
+	if task == "" {
+		tag = `"reminder"`
+	}
+	if task == "" && reminder == "" {
+		tag = ""
+	}
+	reply := fmt.Sprintf(`{"tagged":[{"line":1,"tags":[%s],"task":%q,"mine":true,"reminder":%q,"due":%q,"alert":"none","note":""}]}`, tag, task, reminder, due)
+	if found, err := r.step(r.tagger((&model{locality: llm.Local}).script(reply), Options{TakeUp: true})); err != nil || !found {
+		r.t.Fatalf("read %v: %v", found, err)
+	}
+	return id
+}
+
+// deadlines is each open carried task with its deadline, by id.
+func (r *rig) deadlines() []string {
+	r.t.Helper()
+	rows, err := r.admin.SQL().QueryContext(bg, `SELECT goal || ' ' || to_char(due_at AT TIME ZONE 'Asia/Kolkata', 'DD HH24:MI') FROM work_items WHERE state = 'open' ORDER BY id`)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			r.t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func TestAMessageMovesOnlyTheTaskItIsAbout(t *testing.T) {
+	r := newRig(t)
+	r.hear(msg{body: "send me the deck by friday 6"}, 0, "Send Rahul the deck", "", "2026-11-27 18:00")
+	r.hear(msg{body: "call me about the budget on monday"}, 0, "", "Call Rahul about the budget", "2026-11-30 17:00")
+	r.hear(msg{body: "call about the budget by 5 dec 8pm"}, 0, "Call Rahul about the budget", "", "2026-12-05 20:00")
+	same(t, r.deadlines(), []string{"Send Rahul the deck 27 18:00", "Call Rahul about the budget 05 20:00"})
+	r.hear(msg{body: "deck by saturday 6"}, 0, "Send Rahul the deck", "", "2026-11-28 18:00")
+	r.hear(msg{body: "deck on saturday"}, 0, "Send Rahul the deck", "", "2026-11-28")
+	same(t, r.deadlines(), []string{"Send Rahul the deck 28 18:00", "Call Rahul about the budget 05 20:00"})
+}
+
+func TestAnotherChatCannotSetTheDeadlineOfAnUndatedTask(t *testing.T) {
+	r := newRig(t)
+	r.hear(msg{body: "submit the project report"}, 0, "Submit the project report", "", "")
+	r.hear(msg{chat: r.group, body: "submit the project report by 20 dec"}, 0, "Submit the project report", "", "2026-12-20")
+	r.hear(msg{body: "report by friday 6pm"}, 0, "Submit the project report", "", "2026-11-27 18:00")
+	same(t, r.deadlines(), []string{"Submit the project report 20 00:00", "Submit the project report 27 18:00"})
+	if n := r.one("SELECT count(*) FROM work_items WHERE source_chat_id = $1 AND due_at < '2026-12-01'", r.direct); n != 1 {
+		t.Fatal("Rahul's deadline is not on Rahul's task")
+	}
+}
+
+func TestAnEditedMessageDoesNotLeaveAWrongTask(t *testing.T) {
+	r := newRig(t)
+	id := r.hear(msg{body: "send me the deck by friday"}, 0, "Send Rahul the deck", "", "2026-11-27 18:00")
+	r.hear(msg{body: "pay priya for the hotel by saturday"}, id, "Pay Priya for the hotel", "", "2026-11-28 18:00")
+	same(t, r.deadlines(), []string{"Pay Priya for the hotel 28 18:00"})
+	r.hear(msg{body: "never mind"}, id, "", "", "")
+	same(t, r.deadlines(), []string{})
+}
+
+func TestADeadlineFromARestatingReminderIsTheNights(t *testing.T) {
+	r := newRig(t)
+	r.say(msg{body: "send the deck by saturday 11:59"})
+	reply := `{"tagged":[{"line":1,"tags":["task","reminder"],"task":"Send Rahul the deck","mine":true,"reminder":"Send the deck","due":"2026-11-28 11:59","alert":"none","note":""}]}`
+	if _, err := r.step(r.tagger((&model{locality: llm.Local}).script(reply), Options{TakeUp: true})); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.deadlines(), []string{"Send Rahul the deck 28 23:59"})
+}

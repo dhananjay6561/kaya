@@ -7,6 +7,7 @@ CREATE TABLE work_items (
   due_at timestamptz,
   due_has_time boolean NOT NULL DEFAULT false,
   due_by_owner boolean NOT NULL DEFAULT false,
+  goal_by_owner boolean NOT NULL DEFAULT false,
   state text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'dropped')),
   source_message_id bigint UNIQUE,
   source_chat_id bigint,
@@ -24,8 +25,9 @@ COMMENT ON COLUMN work_items.next_step IS 'What is still left to do now; empty w
 COMMENT ON COLUMN work_items.waits_on IS 'Whose move it is: owner is DJ';
 COMMENT ON COLUMN work_items.due_at IS 'The deadline; midnight at the start of the day in DJ''s time zone when only the day is known';
 COMMENT ON COLUMN work_items.due_by_owner IS 'DJ set the deadline himself, so no message from anyone else moves it';
-COMMENT ON COLUMN work_items.source_message_id IS 'The message_id of the row in tasks it was made from; NULL when DJ asked for it. Not a foreign key: the chat tables belong to the gateway.';
-COMMENT ON COLUMN work_items.source_chat_id IS 'chats.id of the chat it came from; only that chat can move its deadline';
+COMMENT ON COLUMN work_items.goal_by_owner IS 'DJ worded the goal himself, so an edited message does not reword it';
+COMMENT ON COLUMN work_items.source_message_id IS 'messages.id of the message it was made from; NULL when DJ asked for it. Not a foreign key: the chat tables belong to the gateway.';
+COMMENT ON COLUMN work_items.source_chat_id IS 'chats.id of the chat it came from; only that chat can change it';
 
 CREATE INDEX work_items_open_idx ON work_items (due_at) WHERE state = 'open';
 
@@ -37,13 +39,13 @@ CREATE TABLE work_links (
   PRIMARY KEY (item_id, kind, ref)
 );
 
-COMMENT ON TABLE work_links IS 'The chats, messages, mails and files a task belongs to';
+COMMENT ON TABLE work_links IS 'The chats, messages, mails and files a task belongs to; its messages are also what ties it to its row in tasks';
 COMMENT ON COLUMN work_links.ref IS 'chats.id, messages.id, the Gmail message id or documents.id';
 
 CREATE TABLE work_messages (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   item_id bigint NOT NULL REFERENCES work_items (id) ON DELETE CASCADE,
-  kind text NOT NULL CHECK (kind IN ('taken', 'moved', 'chase')),
+  kind text NOT NULL CHECK (kind IN ('taken', 'moved', 'changed', 'withdrawn', 'chase')),
   send_at timestamptz NOT NULL,
   tries int NOT NULL DEFAULT 0,
   text text,
@@ -52,7 +54,7 @@ CREATE TABLE work_messages (
   CHECK (sent_at IS NULL OR (skipped IS NULL AND text IS NOT NULL))
 );
 
-COMMENT ON TABLE work_messages IS 'What Kaya sends DJ about a task on her own, planned ahead: that she took one up from a chat, that its deadline moved, and the chases before the deadline';
+COMMENT ON TABLE work_messages IS 'What Kaya sends DJ about a task on her own, planned ahead: that she took one up from a chat, that its deadline moved or its message was edited, and the chases before the deadline';
 COMMENT ON COLUMN work_messages.tries IS 'How often the gateway failed to send it; part of the idempotency key, so each try is a new send';
 COMMENT ON COLUMN work_messages.skipped IS 'Why it was never sent (a short code)';
 
