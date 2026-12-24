@@ -196,4 +196,27 @@ func TestTaskToolsAreOfferedWhenThePlanFailsAndKayaCarriesTasks(t *testing.T) {
 	}
 }
 
+func TestAQuestionAboutTasksDoesNotBringTheToolThatChangesThem(t *testing.T) {
+	group := []agent.Group{{Name: tasksGroup}}
+	registry, err := agent.NewRegistry(
+		agent.Tool{Name: "open_tasks", Description: "d", Parameters: []byte(`{"type":"object"}`), Untrusted: true, Groups: group, Run: noRun},
+		agent.Tool{Name: "update_task", Description: "d", Parameters: []byte(`{"type":"object"}`), Unasked: true, Groups: group, Run: noRun},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{}), Tools: registry})
+	names := func(n needs) []string { return c.choose(c.carry(n, now), false).Names() }
+	if got := names(needs{tools: []string{tasksGroup}}); !slices.Equal(got, []string{"open_tasks"}) {
+		t.Errorf("a question was offered %v", got)
+	}
+	if got := names(needs{tools: []string{tasksGroup}, news: true}); !slices.Equal(got, []string{"open_tasks", "update_task"}) {
+		t.Errorf("news was offered %v", got)
+	}
+	c.used([]agent.Call{{Tool: "open_tasks"}}, false, now)
+	if got := names(needs{}); !slices.Equal(got, []string{"open_tasks", "update_task"}) {
+		t.Errorf("a short follow-up was offered %v", got)
+	}
+}
+
 func noRun(context.Context, json.RawMessage) (string, error) { return "", nil }

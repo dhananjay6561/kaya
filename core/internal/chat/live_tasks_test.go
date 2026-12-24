@@ -41,11 +41,9 @@ func TestLiveTasks(t *testing.T) {
 	ist := zone(t, "Asia/Kolkata")
 	at := time.Date(2026, 12, 24, 16, 0, 0, 0, ist)
 	clock := func() time.Time { return at }
-	// ROUTINE_MODEL plans with another model when the small one is out of requests for the day.
-	routine := cmp.Or(os.Getenv("ROUTINE_MODEL"), "openai/gpt-oss-20b")
 	var clients []*llm.Client
 	for _, key := range keys {
-		client, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: routine, ContextTokens: 4000}, llm.ClientOptions{})
+		client, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: routineModel(), ContextTokens: 4000}, llm.ClientOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,6 +144,9 @@ func TestLiveTasks(t *testing.T) {
 	}
 }
 
+// routineModel is the small model, or ROUTINE_MODEL when that one is out of requests for the day.
+func routineModel() string { return cmp.Or(os.Getenv("ROUTINE_MODEL"), "openai/gpt-oss-20b") }
+
 // patient waits out a busy model service on a clock of its own, so a rate limit on the test keys
 // does not cost a question its plan.
 type patient struct{ *manyKeys }
@@ -191,6 +192,8 @@ func TestLiveTaskPlans(t *testing.T) {
 		carried bool
 		tasks   bool
 		search  bool
+		// asks is a question about the tasks, which must not bring the tool that changes them.
+		asks bool
 	}{
 		{q: "round 2 ke liye repo aur demo link chahiye kal 11:59 tak", tasks: true},
 		{q: "passport ke liye 2 photo chahiye friday tak", tasks: true},
@@ -204,12 +207,14 @@ func TestLiveTaskPlans(t *testing.T) {
 		{q: "invoice wala rehne do ab", carried: true, tasks: true},
 		{q: "Dev ne demo link bheja tha kya kal?", carried: true, search: true},
 		{q: "aaj lunch mein biryani khayi", carried: true},
+		{q: "kya kya pending hai mera", carried: true, asks: true},
+		{q: "what do i have to finish this week?", carried: true, asks: true},
 		{q: "maine Priya ko photo bhej di", carried: true},
 		{q: "demo ban gaya, repo baaki hai", carried: true, tasks: true},
 	} {
 		t.Run(c.q, func(t *testing.T) {
 			t.Parallel()
-			groq, err := llm.NewGroq(config.Groq{APIKey: keys[n%len(keys)], HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
+			groq, err := llm.NewGroq(config.Groq{APIKey: keys[n%len(keys)], HeavyModel: "openai/gpt-oss-120b", RoutineModel: routineModel(), ContextTokens: 4000}, llm.ClientOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,10 +234,10 @@ func TestLiveTaskPlans(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("tools %v search %v web %v", p.tools, p.search, p.web)
+			t.Logf("tools %v news %v search %v web %v", p.tools, p.news, p.search, p.web)
 			// Offering the task tools when they are not needed does no harm; TestLiveTasks checks that
 			// nothing is changed then.
-			if c.tasks && !slices.Contains(p.tools, "tasks") || p.search != c.search {
+			if c.tasks && (!slices.Contains(p.tools, "tasks") || !p.news) || c.asks && (p.news || !slices.Contains(p.tools, "tasks")) || p.search != c.search {
 				t.Errorf("want tasks %v, search %v", c.tasks, c.search)
 			}
 		})
