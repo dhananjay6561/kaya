@@ -694,19 +694,27 @@ Folders appear when a phase needs them; empty placeholders are not committed.
 - **Tasks.** A task Kaya carries (`work_items`) has a goal, what is left, a deadline (a time, or a
   whole day), who it waits on, and links to chats, messages, mails and files. DJ makes and changes
   one by saying so: `add_task` (its goal must share a word with what he wrote, like a reminder's) and
-  `update_task` (part done, done, dropped, a new deadline), which is never offered next to chat
-  excerpts. Code settles what models get wrong: a date that is not the weekday he named is refused
-  with the right one, 11:59 is that night unless he said morning, and a task much like an open one is
-  shown to the model before a second is made. The line under the answer is written from what was
-  stored. The planner answers outright whether the message tells of a task, with the names of the
-  open ones (masked) beside it; if the plan fails while tasks are open, the task tools are offered.
-  Tagging also takes a task up from someone else's message, when it is DJ's to do, has a deadline and
-  alerts are on: never one that asks for a code or password, at most 4 a day from a chat and 10 in
-  all, and one much like a task open or closed in the last two weeks is not made again. Such a
-  message can only start a task or move the deadline of one from the same chat, never a deadline DJ
-  set, and never finish, drop or send anything. The chaser, under its own advisory lock, tells DJ of
-  each task it took up ("drop it" removes it) and reminds him a day and 3 hours before a time, or at
-  10:00 the day before and 18:00 on the day; each message has one key (`work:<id>:<tries>`), stale
+  `update_task` (part done, done, dropped, a new deadline). Code settles what models get wrong: a
+  date that is not the weekday he named is refused with the right one, 11:59 is that night unless he
+  said morning, and a task much like an open one is shown to the model before a second is made. The
+  line under the answer is written from what was stored. The planner answers outright whether the
+  message asks about tasks, tells news of one, or neither, with the names of the open ones (masked)
+  beside it. Asking brings `open_tasks`; only news, or a short follow-up, brings `update_task`, since
+  text planted in a task is read when tasks are listed, and it is never offered next to chat
+  excerpts. If the plan fails while tasks are open, the task tools are offered.
+- **Tasks from chats.** Tagging also takes a task up from someone else's message, when it is DJ's to
+  do, has a deadline and alerts are on, and never when it asks for a code or password. A task belongs
+  to the message and the chat it came from: a repeat from that chat may move its deadline, an edit of
+  that message may reword it, and no other chat can touch it. What DJ set himself stays, a day alone
+  never replaces a time on that day, and no message finishes or drops a task he has been told of; when
+  its message is edited and no longer gives it, he is asked whether it still stands. New tasks
+  are capped at 4 a day from a chat and 10 in all, and news of changes at the same again. One he has
+  already for that day, due no later, or closed in the last two weeks, is not made again, but what he
+  dropped from one chat never hides another chat's. Goals and chat names are made plain before Kaya
+  writes them: one line, no formatting or invisible characters, links taken out.
+- **The chaser**, under its own advisory lock, tells DJ of each task taken up ("drop it" removes it)
+  and reminds him a day and 3 hours before a time, or at 10:00 the day before and 18:00 on the day.
+  Each message has one key (`work:<id>:<tries>`), a failed send is tried again for about a day, stale
   ones are passed over, and nothing goes out while Kaya is paused. The last 5 messages of 12 hours
   join the conversation like alerts, so "ho gaya" or "drop it" has its task in context (decision 133).
 - **Voice notes.** One worker in core, under its own advisory lock, every 3 seconds while not

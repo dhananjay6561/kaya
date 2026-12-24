@@ -428,6 +428,7 @@ erDiagram
         timestamptz due_at
         boolean due_has_time "false means the whole day"
         boolean due_by_owner "only DJ may move it then"
+        boolean goal_by_owner "only DJ may reword it then"
         text state "open, done, dropped"
         bigint source_message_id UK "the message it came from, if any"
     }
@@ -439,7 +440,7 @@ erDiagram
     work_messages {
         bigint id PK
         bigint item_id FK "work_items.id"
-        text kind "taken, moved, chase"
+        text kind "taken, moved, changed, withdrawn, chase"
         timestamptz send_at
         timestamptz sent_at
         text skipped "why it was not sent"
