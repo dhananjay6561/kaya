@@ -38,12 +38,13 @@ kaya/
 │       ├── memory/         the conversation (exchanges) and the context package
 │       ├── chat/           system prompt, replies, WhatsApp formatting
 │       ├── agent/          tool calling: the registry of tools and the loop that runs their calls
-│       ├── tools/          the tools the chat model can call (world_clock, open_tasks, reminders,
+│       ├── tools/          the tools the chat model can call (world_clock, tasks, reminders,
 │       │                   send_message, web_search)
 │       ├── web/            the public web: the SearXNG client
 │       ├── alerts/         heads-ups in DJ's own chat: the alerter and the /alerts switch
 │       ├── actions/        confirm-before-act: pending actions, DJ's yes or no, running them
 │       ├── jobs/           reminders and scheduled jobs: the schedule maths, the store, the scheduler
+│       ├── work/           the tasks Kaya carries: the store, what a chat message may start, the chaser
 │       ├── voice/          voice notes: the Groq speech client and the transcribing worker
 │       ├── documents/      files read: the extract client, the store (pieces embedded, found by
 │       │                   meaning and words), the worker that reads the files in the chats
@@ -217,7 +218,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `tasks` and `tagging` (tags on new messages, the tasks they gave, and tagging's state),
   `alerts` and `alerting` (heads-ups for DJ and the `/alerts` switch), `pending_actions` (what
   Kaya would do elsewhere, waiting for DJ's yes; the gateway may only read it), `jobs` and
-  `job_runs` (reminders and scheduled jobs, and each time one fired), `transcripts` and
+  `job_runs` (reminders and scheduled jobs, and each time one fired), `work_items`, `work_links` and
+  `work_messages` (the tasks Kaya carries, what each is about, and what she says about it), `transcripts` and
   `transcribing` (what voice notes said, and where transcribing started), `documents`,
   `document_chunks` and `document_reading` (the text of files read, its embedded pieces, and where
   reading photos started), `pause_state`, and
@@ -607,7 +609,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   package may fill, and every later request stays within the budget too: results share the room it
   leaves (500 tokens each at most), and a call with too little room is answered "not run". Only the answer joins the conversation, not the
   calls. The reading tools are `world_clock` (the time in IANA zones, now or at a given time, and
-  how far each is from DJ's zone), `open_tasks` (what `/tasks` shows, task text marked as data),
+  how far each is from DJ's zone), `open_tasks` (the tasks Kaya carries, then what `/tasks` shows, text marked as data),
   the reminder tools, and `web_search`. A tool marked `Public` (only `web_search`) gives public
   text: its results skip masking, so prices and years stay readable, but they are fenced as data
   like any untrusted result; only an untrusted tool that does not act may be public.
@@ -689,6 +691,24 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   of 12 hours join the conversation like alerts, so "10 min baad" works; DJ lists and stops them by
   asking, through the same tools. Answers that are mostly not words are never shown, and invisible format
   characters are dropped from every answer.
+- **Tasks.** A task Kaya carries (`work_items`) has a goal, what is left, a deadline (a time, or a
+  whole day), who it waits on, and links to chats, messages, mails and files. DJ makes and changes
+  one by saying so: `add_task` (its goal must share a word with what he wrote, like a reminder's) and
+  `update_task` (part done, done, dropped, a new deadline), which is never offered next to chat
+  excerpts. Code settles what models get wrong: a date that is not the weekday he named is refused
+  with the right one, 11:59 is that night unless he said morning, and a task much like an open one is
+  shown to the model before a second is made. The line under the answer is written from what was
+  stored. The planner answers outright whether the message tells of a task, with the names of the
+  open ones (masked) beside it; if the plan fails while tasks are open, the task tools are offered.
+  Tagging also takes a task up from someone else's message, when it is DJ's to do, has a deadline and
+  alerts are on: never one that asks for a code or password, at most 4 a day from a chat and 10 in
+  all, and one much like a task open or closed in the last two weeks is not made again. Such a
+  message can only start a task or move the deadline of one from the same chat, never a deadline DJ
+  set, and never finish, drop or send anything. The chaser, under its own advisory lock, tells DJ of
+  each task it took up ("drop it" removes it) and reminds him a day and 3 hours before a time, or at
+  10:00 the day before and 18:00 on the day; each message has one key (`work:<id>:<tries>`), stale
+  ones are passed over, and nothing goes out while Kaya is paused. The last 5 messages of 12 hours
+  join the conversation like alerts, so "ho gaya" or "drop it" has its task in context (decision 133).
 - **Voice notes.** One worker in core, under its own advisory lock, every 3 seconds while not
   paused, takes new live voice notes stored after `transcribing.started_after` that have no
   transcript, DJ's own commands first: for one whose file is still `remote` it adds a
