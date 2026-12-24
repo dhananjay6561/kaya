@@ -431,10 +431,11 @@ erDiagram
         boolean goal_by_owner "only DJ may reword it then"
         text state "open, done, dropped"
         bigint source_message_id UK "the message it came from, if any"
+        text source_goal "the goal as that message gave it"
     }
     work_links {
         bigint item_id PK "work_items.id"
-        text kind PK "chat, message, mail, file"
+        text kind PK "chat, message, inbox, mail, file"
         text ref PK
     }
     work_messages {
