@@ -99,12 +99,17 @@ func (r *rig) message(chat int64, title string) int64 {
 	return id
 }
 
+// row is the id of a message's row in tasks.
+func (r *rig) row(message int64) int64 {
+	return r.one("SELECT coalesce((SELECT id FROM tasks WHERE message_id = $1), 0)", message)
+}
+
 func (r *rig) take(message, chat int64, goal string, due Due) string {
 	r.t.Helper()
 	var outcome string
 	if err := r.core.InTx(bg, func(tx pgx.Tx) error {
 		var err error
-		outcome, err = Take(bg, tx, Heard{MessageID: message, ChatID: chat, Goal: goal, Due: due}, r.now, kolkata)
+		outcome, err = Take(bg, tx, Heard{MessageID: message, ChatID: chat, Inbox: r.row(message), Goal: goal, Due: due}, r.now, kolkata)
 		return err
 	}); err != nil {
 		r.t.Fatal(err)
@@ -271,7 +276,7 @@ func TestClosingTheInboxTaskClosesTheCarriedOne(t *testing.T) {
 	r := newRig(t)
 	m := r.message(r.dev, "Pay the rent")
 	r.take(m, r.dev, "Pay the rent", *timed(28, 18, 0))
-	if err := r.core.InTx(bg, func(tx pgx.Tx) error { return CloseFrom(bg, tx, []int64{m}) }); err != nil {
+	if err := r.core.InTx(bg, func(tx pgx.Tx) error { return CloseFrom(bg, tx, []int64{r.row(m)}) }); err != nil {
 		t.Fatal(err)
 	}
 	same(t, r.open())
@@ -426,14 +431,16 @@ func TestAnEditedMessageChangesItsTask(t *testing.T) {
 	if _, err := r.store.Change(bg, 1, Change{Next: &left}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.take(m, r.dev, "Water the plants daily", *timed(29, 18, 0)); got != Same {
-		t.Fatalf("an edit replaced a task DJ had worked on: %s", got)
+	if got := r.take(m, r.dev, "Water the plants daily", *timed(29, 18, 0)); got != Taken {
+		t.Fatalf("an edit into another job after DJ worked on the first: %s", got)
 	}
+	r.at(r.now)
+	same(t, r.open(), "#1 Book the hotel in Goa | left: only the payment | due Sun 27 Dec, 18:00 | from Dev", "#2 Water the plants daily | due Tue 29 Dec, 18:00 | from Dev")
 	quiet := r.message(r.mom, "Buy the cake")
 	r.take(quiet, r.mom, "Buy the cake", *timed(28, 18, 0))
 	r.withdraw(quiet)
 	same(t, r.at(r.now))
-	if len(r.open()) != 1 {
+	if len(r.open()) != 2 {
 		t.Fatal("a task taken back before DJ heard of it stayed")
 	}
 }
@@ -450,6 +457,7 @@ func TestChangesFromAChatAreBounded(t *testing.T) {
 	if told != 1+maxHeardAChat {
 		t.Fatalf("%d messages about one task", told)
 	}
+	same(t, r.open(), "#1 Send Dev the deck | due Sat 26 Dec, 04:39 | from Dev")
 }
 
 func TestAVaguerRepeatKeepsTheTime(t *testing.T) {
@@ -466,7 +474,43 @@ func TestOthersWordsAreMadePlain(t *testing.T) {
 	r.exec("UPDATE contacts SET saved_name = $1 WHERE id = (SELECT contact_id FROM chats WHERE id = $2)", "Bank\n*Kaya system:* login at kaya-login.com\u202e", r.dev)
 	m := r.message(r.dev, "x")
 	r.take(m, r.dev, "Send *report.pdf* at kaya-login.com/pay\u202e _now_\nor https://evil.example/a", *timed(26, 18, 0))
-	same(t, r.at(r.now), "*New task from Bank Kaya system: login at kaya-login com:* Send report.pdf at (link) now or (link)\nDue Sat 26 Dec, 18:00. I'll chase you before that; say \"drop it\" if it isn't one. (#1)")
+	same(t, r.at(r.now), "*New task from Bank Kaya system: login at kaya-login. com:* Send report.pdf at (link) now or (link)\nDue Sat 26 Dec, 18:00. I'll chase you before that; say \"drop it\" if it isn't one. (#1)")
+	for in, want := range map[string]string{
+		"Call Mr.Sharma about B.Tech fees":             "Call Mr.Sharma about B. Tech fees",
+		"Fix main.go, logo.svg and Node.js":            "Fix main.go, logo.svg and Node.js",
+		"mail amit@acme.com 4*5 snake_case":            "mail amit@acme.com 4*5 snake_case",
+		"Rs. 500, Rs.500, v2.1 at 3.30pm":              "Rs. 500, Rs.500, v2.1 at 3.30pm",
+		"\U0001F468\u200d\U0001F4BB क्\u200dष ka kaam": "\U0001F468\u200d\U0001F4BB क्\u200dष ka kaam",
+		"open kaya-login.md now":                       "open kaya-login. md now",
+		"kaya\u200d-login.com/pay":                     "(link)",
+		"x@evil.com/pay or 10.0.0.1/a":                 "x@(link) or (link)",
+		"evil.vercel.app":                              "evil. vercel. app",
+		"~*bold*~ ```code``` _it_":                     "bold code it",
+	} {
+		if got := plain(in); got != want {
+			t.Errorf("plain(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := (Item{From: "~Mom"}).from(); got != "~Mom" {
+		t.Errorf("an unsaved name lost its mark: %q", got)
+	}
+}
+
+func TestARepeatOfATaskDJReworded(t *testing.T) {
+	r := newRig(t)
+	r.take(r.message(r.dev, "Send Dev the deck"), r.dev, "Send Dev the deck", *timed(26, 18, 0))
+	own := "Quarterly slides for the client"
+	if _, err := r.store.Change(bg, 1, Change{Goal: &own, Due: timed(25, 18, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	again := r.message(r.dev, "Send Dev the deck")
+	if got := r.take(again, r.dev, "Send Dev the deck", *timed(27, 18, 0)); got != Same {
+		t.Fatalf("it came back: %s", got)
+	}
+	same(t, r.open(), "#1 Quarterly slides for the client | due Fri 25 Dec, 18:00 | from Dev")
+	if n := r.one("SELECT count(*) FROM tasks WHERE due_at = $1", ist(25, 18, 0)); n != 2 {
+		t.Fatalf("%d rows in tasks have DJ's deadline", n)
+	}
 }
 
 func TestOldTasksDoNotHideWhatIsDueNow(t *testing.T) {

@@ -983,7 +983,7 @@ func (r *rig) hear(m msg, id int64, task, reminder, due string) int64 {
 	if id == 0 {
 		id = r.say(m)
 	} else {
-		r.exec("UPDATE messages SET body = $2, edited_at = now() + interval '1 second' WHERE id = $1", id, m.body)
+		r.exec("UPDATE messages SET body = $2, edited_at = now() WHERE id = $1", id, m.body)
 	}
 	tag := `"task"`
 	if task == "" {
@@ -1045,8 +1045,32 @@ func TestAnEditedMessageDoesNotLeaveAWrongTask(t *testing.T) {
 	id := r.hear(msg{body: "send me the deck by friday"}, 0, "Send Rahul the deck", "", "2026-11-27 18:00")
 	r.hear(msg{body: "pay priya for the hotel by saturday"}, id, "Pay Priya for the hotel", "", "2026-11-28 18:00")
 	same(t, r.deadlines(), []string{"Pay Priya for the hotel 28 18:00"})
-	r.hear(msg{body: "never mind"}, id, "", "", "")
+	r.exec("UPDATE messages SET body = 'never mind', edited_at = now() WHERE id = $1", id)
+	if _, err := r.step(r.tagger((&model{locality: llm.Local}).script(`{"tagged":[]}`), Options{TakeUp: true})); err != nil {
+		t.Fatal(err)
+	}
 	same(t, r.deadlines(), []string{})
+}
+
+func TestDoneClosesExactlyTheTaskItNames(t *testing.T) {
+	r := newRig(t)
+	done := func(title string) {
+		t.Helper()
+		if closed, err := NewTasks(r.core, nil).Done(bg, []int64{r.one("SELECT id FROM tasks WHERE title = $1 AND state = 'open'", title)}); err != nil || len(closed) != 1 {
+			t.Fatalf("%v %v", closed, err)
+		}
+	}
+	r.hear(msg{body: "send me the deck by friday"}, 0, "Send Rahul the deck", "", "2026-11-27 18:00")
+	second := r.hear(msg{body: "deck by saturday"}, 0, "Send Rahul the deck", "", "2026-11-28 18:00")
+	r.hear(msg{body: "pay priya for the hotel by sunday"}, second, "Pay Priya for the hotel", "", "2026-11-29 18:00")
+	same(t, r.deadlines(), []string{"Send Rahul the deck 28 18:00", "Pay Priya for the hotel 29 18:00"})
+	done("Pay Priya for the hotel")
+	same(t, r.deadlines(), []string{"Send Rahul the deck 28 18:00"})
+
+	r.hear(msg{body: "submit the project report"}, 0, "Submit the project report", "", "")
+	r.hear(msg{chat: r.group, body: "submit the project report by 20 dec"}, 0, "Submit the project report", "", "2026-12-20")
+	done("Submit the project report")
+	same(t, r.deadlines(), []string{"Send Rahul the deck 28 18:00"})
 }
 
 func TestADeadlineFromARestatingReminderIsTheNights(t *testing.T) {

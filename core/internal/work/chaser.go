@@ -155,8 +155,9 @@ type planned struct {
 }
 
 // Step sends what is due, at most one message a task: the newest, where word that a task was taken
-// up or moved goes before a chase, since it says the deadline too. While alerts are off, only
-// tasks DJ asked for himself are spoken about.
+// up or moved goes before a chase, since it says the deadline too. A task from a message is
+// spoken about only while alerts are on, and chased at most three times a day, however often its
+// deadline is moved.
 func (c *Chaser) Step(ctx context.Context) error {
 	st, err := c.o.Pause.State(ctx)
 	if err != nil || st.Paused {
@@ -171,7 +172,8 @@ func (c *Chaser) Step(ctx context.Context) error {
 		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (w.item_id) w.id, w.item_id, w.kind, w.tries
 			FROM work_messages w JOIN work_items i ON i.id = w.item_id
 			WHERE w.sent_at IS NULL AND w.skipped IS NULL AND w.send_at <= $1 AND i.state = 'open'
-			  AND (i.source_message_id IS NULL OR (SELECT enabled FROM alerting))
+			  AND (i.source_message_id IS NULL OR (SELECT enabled FROM alerting) AND (w.kind <> 'chase' OR
+			    (SELECT count(*) FROM work_messages s WHERE s.item_id = i.id AND s.kind = 'chase' AND s.sent_at > $1::timestamptz - interval '24 hours') < 3))
 			ORDER BY w.item_id, w.kind = 'chase', w.send_at DESC, w.id DESC`, now)
 		if err != nil {
 			return err

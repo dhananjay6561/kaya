@@ -11,12 +11,13 @@ CREATE TABLE work_items (
   state text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'dropped')),
   source_message_id bigint UNIQUE,
   source_chat_id bigint,
+  source_goal text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   closed_at timestamptz,
   CHECK ((state = 'open') = (closed_at IS NULL)),
   CHECK (NOT due_has_time OR due_at IS NOT NULL),
-  CHECK ((source_message_id IS NULL) = (source_chat_id IS NULL))
+  CHECK (source_message_id IS NULL OR source_chat_id IS NOT NULL)
 );
 
 COMMENT ON TABLE work_items IS 'Tasks Kaya carries until they are done: made from DJ''s own words, or from someone''s message that gives him something to do by a deadline. The tasks table stays the inbox of everything tagging found';
@@ -26,21 +27,22 @@ COMMENT ON COLUMN work_items.waits_on IS 'Whose move it is: owner is DJ';
 COMMENT ON COLUMN work_items.due_at IS 'The deadline; midnight at the start of the day in DJ''s time zone when only the day is known';
 COMMENT ON COLUMN work_items.due_by_owner IS 'DJ set the deadline himself, so no message from anyone else moves it';
 COMMENT ON COLUMN work_items.goal_by_owner IS 'DJ worded the goal himself, so an edited message does not reword it';
-COMMENT ON COLUMN work_items.source_message_id IS 'messages.id of the message it was made from; NULL when DJ asked for it. Not a foreign key: the chat tables belong to the gateway.';
+COMMENT ON COLUMN work_items.source_message_id IS 'messages.id of the message it was made from; NULL when DJ asked for it, or made it his own before the message was edited into something else. Not a foreign key: the chat tables belong to the gateway.';
+COMMENT ON COLUMN work_items.source_goal IS 'The goal as the message gave it, so a repeat is known after DJ rewords the task';
 COMMENT ON COLUMN work_items.source_chat_id IS 'chats.id of the chat it came from; only that chat can change it';
 
 CREATE INDEX work_items_open_idx ON work_items (due_at) WHERE state = 'open';
 
 CREATE TABLE work_links (
   item_id bigint NOT NULL REFERENCES work_items (id) ON DELETE CASCADE,
-  kind text NOT NULL CHECK (kind IN ('chat', 'message', 'mail', 'file')),
+  kind text NOT NULL CHECK (kind IN ('chat', 'message', 'inbox', 'mail', 'file')),
   ref text NOT NULL CHECK (char_length(ref) BETWEEN 1 AND 64),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (item_id, kind, ref)
 );
 
-COMMENT ON TABLE work_links IS 'The chats, messages, mails and files a task belongs to; its messages are also what ties it to its row in tasks';
-COMMENT ON COLUMN work_links.ref IS 'chats.id, messages.id, the Gmail message id or documents.id';
+COMMENT ON TABLE work_links IS 'The chats, messages, mails and files a task belongs to, and its row in the inbox, tasks';
+COMMENT ON COLUMN work_links.ref IS 'chats.id, messages.id, tasks.id, the Gmail message id or documents.id';
 
 CREATE TABLE work_messages (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

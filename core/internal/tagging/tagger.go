@@ -719,14 +719,14 @@ func (t *Tagger) save(ctx context.Context, batch []search.ChatLine, out tagged, 
 						night := work.Due{At: *k.due, HasTime: k.timed}.Night().At
 						k.due = &night
 					}
-					added, from, err := keep(ctx, tx, l, k)
+					added, inbox, err := keep(ctx, tx, l, k)
 					if err != nil {
 						return err
 					}
 					if added {
 						tasksFound++
 					}
-					outcome, err := t.takeUp(ctx, tx, l, k, from)
+					outcome, err := t.takeUp(ctx, tx, l, k, inbox)
 					if err != nil {
 						return err
 					}
@@ -735,8 +735,9 @@ func (t *Tagger) save(ctx context.Context, batch []search.ChatLine, out tagged, 
 					}
 					carried = carried || outcome != ""
 				}
-				// A message read again was edited, and may give nothing to do now.
-				if _, read := byMessage[l.MessageID]; read && skipped == "" && !carried {
+				// A message read again was edited, and may give nothing to do now; the model leaves such
+				// lines out.
+				if skipped == "" && !carried {
 					if err := work.Withdraw(ctx, tx, l.MessageID, t.o.Now()); err != nil {
 						return err
 					}
@@ -774,7 +775,7 @@ func Waiting(ctx context.Context, db *store.DB) (int, error) {
 // when the titles are 0.7 alike by trigrams or one is almost wholly inside the other ("Call with
 // Priya" in "Investor call with Priya"), of the other kind only when they are nearly the same
 // text. "Send Rahul the deck" and "Send Rahul the invoice" are 0.54 and 0.75 inside each other.
-const sameItem = `SELECT o.id, CASE WHEN o.kind = $2 AND o.chat_id = $3 THEN o.message_id ELSE 0 END, o.due_at, o.due_has_time FROM tasks o JOIN messages m ON m.id = o.message_id
+const sameItem = `SELECT o.id, o.due_at, o.due_has_time FROM tasks o JOIN messages m ON m.id = o.message_id
 	WHERE o.state = 'open' AND m.deleted_at IS NULL AND (
 	  o.kind = $2 AND (similarity(lower(o.title), lower($1)) >= 0.7
 	    OR greatest(word_similarity(lower(o.title), lower($1)), word_similarity(lower($1), lower(o.title))) >= 0.9)
@@ -783,7 +784,7 @@ const sameItem = `SELECT o.id, CASE WHEN o.kind = $2 AND o.chat_id = $3 THEN o.m
 	LIMIT 1`
 
 // takeUp hands a task with a deadline that someone else's message gave DJ to work, which carries it
-// from then on. inbox is the message of the same chat its row in tasks is on, if any. What asks for a
+// from then on. inbox is its row in tasks, if any. What asks for a
 // code or password, or holds a placeholder the model made up, is never taken up, and "" is returned
 // for it as for what is no task with a deadline. An alert about the same message that
 // can wait is passed over, since word of the task says the same.
@@ -814,28 +815,30 @@ func (t *Tagger) takeUp(ctx context.Context, tx pgx.Tx, l search.ChatLine, k new
 	return outcome, err
 }
 
-// keep stores a task the model found and says whether it is new, and which message of the same chat
-// its row is on, 0 when that is another chat's or a reminder. One that repeats an open task is not
-// stored again; when it gives that task a new time, the open one moves to it.
+// keep stores a task the model found and says whether it is new, and which row in tasks it is on, 0
+// for one DJ closed before the message was edited. One that repeats an open task is not stored again; when it gives that task a new time, the open one moves to it.
 func keep(ctx context.Context, tx pgx.Tx, l search.ChatLine, k newTask) (bool, int64, error) {
-	var id, from int64
+	var id int64
 	var due *time.Time
 	var timed bool
-	err := tx.QueryRow(ctx, sameItem, k.title, k.kind, l.ChatID).Scan(&id, &from, &due, &timed)
+	err := tx.QueryRow(ctx, sameItem, k.title, k.kind).Scan(&id, &due, &timed)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		added, err := tx.Exec(ctx, `INSERT INTO tasks (message_id, chat_id, kind, title, due_at, due_has_time)
-			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id, kind) DO NOTHING`,
-			l.MessageID, l.ChatID, k.kind, k.title, k.due, k.timed)
-		return err == nil && added.RowsAffected() > 0, l.MessageID, err
+		err := tx.QueryRow(ctx, `INSERT INTO tasks (message_id, chat_id, kind, title, due_at, due_has_time)
+			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id, kind) DO NOTHING RETURNING id`,
+			l.MessageID, l.ChatID, k.kind, k.title, k.due, k.timed).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, 0, nil
+		}
+		return err == nil, id, err
 	case err != nil:
 		return false, 0, err
 	// A day alone says less than a time on that day, so the time stays.
 	case k.due == nil || due != nil && (due.Equal(*k.due) || timed && !k.timed && due.In(k.due.Location()).Format(time.DateOnly) == k.due.Format(time.DateOnly)):
-		return false, from, nil
+		return false, id, nil
 	default:
 		_, err := tx.Exec(ctx, "UPDATE tasks SET due_at = $2, due_has_time = $3 WHERE id = $1", id, k.due, k.timed)
-		return false, from, err
+		return false, id, err
 	}
 }
 
