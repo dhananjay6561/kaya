@@ -28,7 +28,7 @@ import (
 func everyTool(t *testing.T, ist *time.Location, real ...agent.Tool) *agent.Registry {
 	t.Helper()
 	all := []agent.Tool{
-		tools.Clock(ist, time.Now), tools.OpenTasks(nil, ist, time.Now), tools.SetReminder(nil, ist, time.Now), tools.ListReminders(nil, ist, time.Now),
+		tools.Clock(ist, time.Now), tools.OpenTasks(nil, nil, ist, time.Now), tools.AddTask(nil, nil, ist, time.Now), tools.UpdateTask(nil, nil, ist, time.Now), tools.SetReminder(nil, ist, time.Now), tools.ListReminders(nil, ist, time.Now),
 		tools.CancelReminder(nil, ist, time.Now), tools.WebSearch(nil, nil, ist, nil), tools.ReadPage(nil, nil, nil), tools.FindDocuments(nil, ist),
 		tools.ReadDocument(nil, ist), tools.GoogleAccount(nil, ist, nil), tools.GoogleDisconnect(nil, nil), tools.CalendarEvents(nil, nil, ist, time.Now),
 		tools.CalendarAdd(nil, nil, ist, time.Now), tools.MailSearch(nil, nil, ist), tools.MailRead(nil, nil, ist), tools.MailAttachment(nil, nil, nil, nil, ist, nil),
@@ -107,6 +107,9 @@ func TestLiveToolPlans(t *testing.T) {
 		{q: "mere reminders dikhao", want: []string{"reminders"}},
 		{q: "Kabir ko bol do main late ho jaunga", want: []string{"messages"}},
 		{q: "kya kya pending hai mera", want: []string{"tasks"}},
+		{q: "round 2 ke liye repo aur demo link chahiye kal 11:59 tak", want: []string{"tasks"}},
+		{q: "repo ho gaya, bas demo bacha hai", want: []string{"tasks"}},
+		{q: "drop it", before: before("(Nothing from them here: you sent the message below on your own, about a task you carry for them.)", "*New task from Dev:* Send Dev the invoice\nDue Sat 26 Dec, 18:00. (#2)"), want: []string{"tasks"}},
 		{q: "new york mein abhi kitne baje hai", want: []string{"clock"}},
 		{q: "hsr mein 150 ke andar dal makhani kahan milegi", want: []string{"web"}},
 		{q: "https://example.com/post ye padh ke bata kya likha hai", want: []string{"web"}},
@@ -119,7 +122,7 @@ func TestLiveToolPlans(t *testing.T) {
 		var p needs
 		for try := 0; ; try++ {
 			var err error
-			if p, err = bots[(i+try)%len(bots)].plan(bg, Question{ID: "3EB0PLAN", Text: c.q, SentAt: at}, c.before, at); err != nil {
+			if p, err = bots[(i+try)%len(bots)].plan(bg, Question{ID: "3EB0PLAN", Text: c.q, SentAt: at}, c.before, "", at); err != nil {
 				t.Fatal(err)
 			}
 			if p.tools != nil || try == 8 {

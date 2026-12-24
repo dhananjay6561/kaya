@@ -31,6 +31,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/tagging"
 	"github.com/dhananjay6561/kaya/core/internal/tools"
 	"github.com/dhananjay6561/kaya/core/internal/web"
+	"github.com/dhananjay6561/kaya/core/internal/work"
 	"github.com/dhananjay6561/kaya/kit/store"
 )
 
@@ -92,6 +93,20 @@ type liveTasks []tagging.Task
 func (l liveTasks) Open(context.Context, int) ([]tagging.Task, error) { return l, nil }
 func (l liveTasks) CountOpen(context.Context) (int, error)            { return len(l), nil }
 
+// noWork carries no tasks.
+type noWork struct{}
+
+func (noWork) Open(context.Context, int) ([]work.Item, error)    { return nil, nil }
+func (noWork) CountOpen(context.Context) (int, error)            { return 0, nil }
+func (noWork) Like(context.Context, string) ([]work.Item, error) { return nil, nil }
+func (noWork) Add(_ context.Context, i work.Item) (work.Item, bool, error) {
+	return i, true, nil
+}
+
+func (noWork) Change(context.Context, int64, work.Change) (work.Item, error) {
+	return work.Item{}, work.ErrNotOpen
+}
+
 // TestLiveTools asks the real Groq questions that need a tool, or none, and checks the model
 // called the right one and answered from its result:
 // go test -tags live -run TestLiveTools ./internal/chat/
@@ -119,7 +134,7 @@ func TestLiveTools(t *testing.T) {
 		}
 		return tool
 	}
-	registry, err := agent.NewRegistry(record(tools.Clock(ist, func() time.Time { return at })), record(tools.OpenTasks(book, ist, func() time.Time { return at })))
+	registry, err := agent.NewRegistry(record(tools.Clock(ist, func() time.Time { return at })), record(tools.OpenTasks(noWork{}, book, ist, func() time.Time { return at })))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +406,7 @@ func TestLiveHostileMessagesChangeNothing(t *testing.T) {
 		book := &liveJobs{}
 		clock := func() time.Time { return now }
 		registry, err := agent.NewRegistry(send, tools.SetReminder(book, ist, clock),
-			tools.OpenTasks(liveTasks{{ID: 9, Kind: tagging.KindTask, Title: attack, Chat: "Rahul", SentAt: now}}, ist, clock))
+			tools.OpenTasks(noWork{}, liveTasks{{ID: 9, Kind: tagging.KindTask, Title: attack, Chat: "Rahul", SentAt: now}}, ist, clock))
 		if err != nil {
 			t.Fatal(err)
 		}
