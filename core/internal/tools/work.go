@@ -188,11 +188,11 @@ func AddTask(book WorkBook, chats ChatFinder, zone *time.Location, now func() ti
 			if !added {
 				return fmt.Sprintf("You carry that one already (#%d). It is shown under your answer.", made.ID), nil
 			}
-			chase := "you will chase them before the deadline"
-			if made.Due == nil {
-				chase = "it has no deadline, so you will not chase them about it"
+			chase := "it has no deadline, so you will not chase them about it"
+			if made.Due != nil {
+				chase = "due " + work.When(*made.Due, zone, now()) + ", and you chase them before that by yourself"
 			}
-			return fmt.Sprintf("Taken up (#%d); %s. The work itself is theirs, so never say you will do it. It is shown under your answer with its deadline, so answer in a few words, do not repeat it and ask nothing.", made.ID, chase), nil
+			return fmt.Sprintf("Taken up (#%d); %s. The work itself is theirs, so never say you will do it. It is shown under your answer with its deadline, so answer in a few words: no date, time or number, no promise of a reminder at some time, and ask nothing.", made.ID, chase), nil
 		},
 	}
 }
