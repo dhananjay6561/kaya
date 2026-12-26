@@ -105,7 +105,7 @@ services:
       start_period: 10s
 
   searxng:
-    image: searxng/searxng:2026.11.30-ac80ddb03@sha256:7d1e975e820c560e7779ed6b6e60d813027211b43114f2cc2b41ce4b065f5f23
+    image: searxng/searxng:2026.12.20-a2522c85b@sha256:28f72cb4c9b3c6d3e9cf597c76ffb73dbb29d17af5bf666a99d8dae41fe06774
     restart: unless-stopped
     stop_grace_period: 15s
     user: "977:977"
