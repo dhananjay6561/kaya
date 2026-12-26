@@ -60,6 +60,9 @@ type Options struct {
 	// what the request leaves, and a call with too little room is not run (its short note may go a
 	// few tokens past). Zero means no limit beyond ResultTokens.
 	Budget int
+	// First names a tool run without arguments before the model is asked, as if the model had called
+	// it, for a question that cannot be answered without what it reads.
+	First string
 }
 
 // Outcomes of a call.
@@ -170,7 +173,13 @@ func Run(ctx context.Context, o Options, r llm.Request) (res Result, err error) 
 	// before it, can give way to tool results.
 	question := len(r.Messages) - 1
 	for round := 0; ; round++ {
-		c, err := o.LLM.Complete(ctx, r)
+		var c llm.Completion
+		var err error
+		if round == 0 && o.First != "" {
+			c.ToolCalls = []llm.ToolCall{{ID: "first", Name: o.First, Arguments: "{}"}}
+		} else {
+			c, err = o.LLM.Complete(ctx, r)
+		}
 		var failed *llm.Error
 		if err != nil && errors.As(err, &failed) && failed.Code == llm.BadToolCall && r.ToolChoice != "" && retried {
 			// A provider refuses an answer given instead of the tool call it was made to make. Asked
