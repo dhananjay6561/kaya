@@ -294,6 +294,22 @@ func TestACallTheProviderCouldNotReadIsAskedAgainOnce(t *testing.T) {
 	}
 }
 
+func TestAToolCanRunBeforeTheModelIsAsked(t *testing.T) {
+	ran := 0
+	list := Tool{Name: "list", Description: "Lists.", Parameters: json.RawMessage(`{"type":"object"}`), Run: func(context.Context, json.RawMessage) (string, error) {
+		ran++
+		return "one thing", nil
+	}}
+	m := &model{locality: llm.Local, steps: []step{failing(llm.BadToolCall), answer("ok")}}
+	res, err := Run(bg, Options{LLM: m, Tools: registry(t, list), Logger: quiet, First: "list"}, question)
+	if err != nil || ran != 1 || len(m.requests) != 2 || res.Completion.Text != "ok" || len(res.Calls) != 1 || res.Calls[0].Outcome != Ran {
+		t.Fatalf("ran %d times, %d requests, result %+v, %v", ran, len(m.requests), res, err)
+	}
+	if got := toolMessages(m.requests[0]); len(got) != 1 || got[0].Content != "one thing" {
+		t.Fatalf("the model was first shown %+v", got)
+	}
+}
+
 // privacy hides one number behind one placeholder.
 type privacy struct{}
 
