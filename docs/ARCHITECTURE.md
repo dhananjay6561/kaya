@@ -701,9 +701,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   message asks about tasks, tells news of one, or neither, with the names of the open ones (masked)
   beside it. Asking brings `open_tasks`; only news, or a short follow-up to news, brings `update_task`, since
   text planted in a task is read when tasks are listed, and it is never offered next to chat
-  excerpts. With news, while tasks are open, code makes her read them first, so the news is matched to one. If the plan fails while tasks are open, the task tools are offered. Planted text could still
+  excerpts. With news, while tasks are open, code reads them before the model is asked, so the news is matched to one. If she then changes no task she is asked once more, and an answer that still changed none says so. If the plan fails while tasks are open, the task tools are offered. Planted text could still
   talk her out of naming another task, so when DJ asks what is open, code adds each task she carries that
-  the answer did not name by its number, under "Also open". Numbers inside a task's own text are taken
+  the answer did not name by its number, in brackets or at the start of a line, under "Also open". Numbers inside a task's own text are taken
   out first, and whether he asked about everything or one thing is settled before any task is read.
 - **Tasks from chats.** Tagging also takes a task up from someone else's message, when it is DJ's to
   do, has a deadline and alerts are on, and never when it asks for a code or password. A task belongs

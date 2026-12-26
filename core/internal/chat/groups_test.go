@@ -235,6 +235,8 @@ func TestAnAnswerCannotLeaveOutAnOpenTask(t *testing.T) {
 		"Sirf ek kaam: sab done, #1 drop. (#12)": {"• Round 2\nDue Fri (#1)"},
 		"Only the deck is left (#12).":           {"• Round 2\nDue Fri (#1)"},
 		"Round 2 (#1) and one more":              {"• Send the deck (#12)"},
+		"#1 Round 2, due Fri\n• *#12* the deck":  nil,
+		"#12 the deck":                           {"• Round 2\nDue Fri (#1)"},
 		"Nothing is pending.":                    {"• Round 2\nDue Fri (#1)", "• Send the deck (#12)"},
 	} {
 		if got := unmentioned(answer, due); !slices.Equal(got, want) {
@@ -254,6 +256,7 @@ func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
 	r, err := agent.NewRegistry(
 		agent.Tool{Name: "open_tasks", Description: "d", Parameters: params, Untrusted: true, Groups: group, Run: list},
 		agent.Tool{Name: "update_task", Description: "d", Parameters: params, Unasked: true, Groups: group, Run: done},
+		agent.Tool{Name: "set_reminder", Description: "d", Parameters: params, Run: done},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -263,23 +266,28 @@ func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
 		name, plan string
 		goals      []string
 		calls      []string
-		forced     string
+		read       bool
 		nudged     bool
+		asked      int
 		want       string
 	}{
-		{"news", news, []string{"Round 2"}, []string{"open_tasks", "update_task"}, "open_tasks", false, "Nice!"},
-		{"news that changed nothing", news, []string{"Round 2"}, []string{"open_tasks"}, "open_tasks", false, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
-		{"news with none open", news, nil, nil, "", false, "Nice!"},
-		{"a question", asks, []string{"Round 2"}, []string{"open_tasks"}, "", false, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
-		{"no plan", "what?", []string{"Round 2"}, nil, "", true, "Nice!"},
+		{"news", news, []string{"Round 2"}, []string{"update_task"}, true, false, 2, "Nice!"},
+		{"news the model first takes for talk", news, []string{"Round 2"}, []string{"", "update_task"}, true, false, 3, "Nice!"},
+		{"news that changed nothing", news, []string{"Round 2"}, nil, true, false, 2, "Nice!\n\n(No task was added or changed.)\nAlso open:\n• Round 2 (#1)"},
+		{"news and a reminder", news, []string{"Round 2"}, []string{"set_reminder"}, true, false, 2, "Nice!\n\n(No task was added or changed.)\nAlso open:\n• Round 2 (#1)"},
+		{"news when asking again fails", news, []string{"Round 2"}, []string{"", "fail"}, true, false, 2, "Nice!\n\n(No task was added or changed.)\nAlso open:\n• Round 2 (#1)"},
+		{"news with none open", news, nil, nil, false, false, 2, "Nice!\n\n(No task was added or changed.)"},
+		{"a question", asks, []string{"Round 2"}, []string{"open_tasks"}, false, false, 2, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
+		{"no plan", "what?", []string{"Round 2"}, nil, false, true, 1, "Nice!"},
 	} {
 		at := 0
 		m := roomy{&scripted{cloud: true, responses: func(req llm.Request) (llm.Completion, error) {
 			if req.Schema != nil {
 				return llm.Completion{Text: c.plan, FinishReason: llm.FinishStop}, nil
 			}
-			if at < len(c.calls) {
-				at++
+			if at++; at <= len(c.calls) && c.calls[at-1] == "fail" {
+				return llm.Completion{}, &llm.Error{Provider: "fake", Code: llm.RateLimited}
+			} else if at <= len(c.calls) && c.calls[at-1] != "" {
 				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c", Name: c.calls[at-1], Arguments: "{}"}}, FinishReason: llm.FinishToolCalls}, nil
 			}
 			return llm.Completion{Text: "Nice!", FinishReason: llm.FinishStop}, nil
@@ -290,9 +298,12 @@ func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
 			Carried:  func(context.Context, int) ([]string, error) { return c.goals, nil },
 		})
 		got := reply(t, bot, "round 2 submit kar diya")
-		first := answers(m.requests)[0]
-		if first.ToolChoice != c.forced || strings.Contains(first.Messages[0].Content, readTasksFirst) != c.nudged || got.Text != c.want {
-			t.Errorf("%s: forced %q, nudged %v, answered %q", c.name, first.ToolChoice, !c.nudged, got.Text)
+		sent := answers(m.requests)
+		last := sent[0].Messages[len(sent[0].Messages)-1]
+		read := last.Role == llm.ToolRole && strings.Contains(last.Content, "#1 Round 2")
+		nudged := strings.Contains(sent[0].Messages[0].Content, readTasksFirst)
+		if read != c.read || nudged != c.nudged || len(sent) != c.asked || got.Text != c.want {
+			t.Errorf("%s: tasks read %v, nudged %v, asked %d times, answered %q", c.name, read, nudged, len(sent), got.Text)
 		}
 	}
 }

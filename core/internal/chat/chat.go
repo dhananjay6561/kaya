@@ -343,14 +343,16 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	var due []agent.Due
 	var sources []string
 	var evidence []agent.Shown
-	var owner, forced string
-	var unforced, private, webLeftOut, moved bool
+	var owner, forced, first string
+	// news says the message told of a task and could change one, busy that a tool was called for it
+	// beyond reading the tasks, and moved that a task was changed.
+	var unforced, private, webLeftOut, news, busy, moved bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
 		res, err := c.complete(ctx, llm.Request{
 			Tier: llm.Heavy, Effort: effort, MaxTokens: maxAnswerTokens, Messages: built.Messages, ToolChoice: forced,
-		}, offered, privacy, owner, built.Excerpts > 0)
+		}, offered, first, privacy, owner, built.Excerpts > 0)
 		completion := res.Completion
 		if res.Proposed != nil {
 			proposed = res.Proposed
@@ -361,9 +363,10 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			}
 		}
 		// An answer that moved a task on is about that one, not about all of them.
-		moved = moved || slices.ContainsFunc(res.Calls, func(call agent.Call) bool {
-			return call.Outcome == agent.Ran && (call.Tool == "add_task" || call.Tool == "update_task")
-		})
+		for _, call := range res.Calls {
+			busy = busy || call.Tool != "open_tasks"
+			moved = moved || call.Outcome == agent.Ran && (call.Tool == "add_task" || call.Tool == "update_task")
+		}
 		for _, d := range res.Due {
 			if !slices.Contains(due, d) {
 				due = append(due, d)
@@ -377,8 +380,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			return completion, err
 		}
 		if o.Tools != nil {
-			news := offered != nil && offered.Only(changesTasks) != nil
-			c.used(res.Calls, proposed != nil, news, now)
+			c.used(res.Calls, proposed != nil, offered != nil && offered.Only(changesTasks) != nil, now)
 		}
 		calls := make([]string, len(res.Calls))
 		for i, call := range res.Calls {
@@ -471,13 +473,15 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		if o.Tools != nil {
 			offered = c.choose(c.carry(p, now), len(excerpts) > 0)
 			toolTokens, others = c.toolTokens(offered), c.notOffered(offered)
-			// News of a task is matched against the open ones by the model, so it reads them first
-			// rather than taking the news for small talk or for a new task.
-			if carried != "" && forced == "" && p.news && offered != nil && offered.Only(changesTasks) != nil {
-				if p.unplanned {
+			// News of a task is matched against the open ones by the model, so they are read for it
+			// first: left to the model, even when made to, it can take the news for small talk.
+			if forced == "" && p.news && offered != nil && offered.Only(changesTasks) != nil {
+				news = !p.unplanned
+				switch {
+				case p.unplanned:
 					others += readTasksFirst
-				} else {
-					forced = "open_tasks"
+				case carried != "":
+					first = "open_tasks"
 				}
 			}
 		}
@@ -522,6 +526,21 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		if err == nil && proposed == nil && actions.LooksAsked(completion.Text) {
 			o.Logger.Warn("the model wrote a question for a yes itself again; not showing it")
 			return withNotes(Answer{Text: notSetUp}, notes), nil
+		}
+	}
+	// Asking again runs every call again, so it is done only when nothing was called that could then
+	// happen twice, such as setting a reminder.
+	if err == nil && proposed == nil && news && !busy {
+		o.Logger.Warn("the model changed no task on news of one; asking again")
+		others += changeTheTask
+		again, failed := ask(sent, sentRecalled, llm.Medium)
+		switch {
+		case failed == nil:
+			completion = again
+		case ctx.Err() != nil || o.DatabaseAway != nil && o.DatabaseAway(failed):
+			err = failed
+		default:
+			o.Logger.Warn("could not ask again; keeping the first answer", logging.Err(failed))
 		}
 	}
 	if errors.Is(err, agent.ErrTooManyRounds) {
@@ -585,6 +604,10 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	}
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
 	answer = ClipTo(answer, o.MaxReplyLength)
+	// An answer to news that changed nothing can read as if it had, so it says so.
+	if news && !moved && proposed == nil {
+		notes = append(notes, noTaskChanged)
+	}
 	if missed := unmentioned(answer, due); len(missed) > 0 && !moved {
 		o.Logger.Warn("the answer left out open tasks; adding them", "tasks", len(missed))
 		notes = append(notes, alsoOpen+strings.Join(missed, "\n"))
@@ -702,7 +725,7 @@ func (c *Chat) read(ctx context.Context, q Question, source func(context.Context
 // local model.
 // complete asks the model r with the tools offered. private says the request holds excerpts of
 // DJ's chats, which other people wrote: tools that reach outside are then not run for it.
-func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registry, privacy MaskSession, owner string, private bool) (agent.Result, error) {
+func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registry, first string, privacy MaskSession, owner string, private bool) (agent.Result, error) {
 	if tools == nil {
 		completion, err := c.o.LLM.Complete(ctx, r)
 		return agent.Result{Completion: completion, Usage: completion.Usage}, err
@@ -712,7 +735,7 @@ func (c *Chat) complete(ctx context.Context, r llm.Request, tools *agent.Registr
 		hide = privacy
 	}
 	return agent.Run(ctx, agent.Options{
-		LLM: c.o.LLM, Tools: tools, Logger: c.o.Logger, Privacy: hide, Budget: toolBudget(c.o.LLM.ContextTokens()), Propose: c.o.Propose, OwnerWords: owner, Private: private,
+		LLM: c.o.LLM, Tools: tools, Logger: c.o.Logger, Privacy: hide, Budget: toolBudget(c.o.LLM.ContextTokens()), Propose: c.o.Propose, OwnerWords: owner, Private: private, First: first,
 		Fatal: func(err error) bool { return c.o.DatabaseAway != nil && c.o.DatabaseAway(err) },
 	}, r)
 }
@@ -818,15 +841,22 @@ func devanagari(s string) bool {
 // readTasksFirst goes with a message whose plan failed while Kaya carries tasks.
 const readTasksFirst = "\nYou carry open tasks for them. If this message tells of something they have to do, did, or no longer want, call open_tasks first and see whether it is one of those."
 
+// changeTheTask goes with news of a task that the model answered without changing one.
+const changeTheTask = "\nTheir latest message was taken as news of something they have to do, and you just answered without calling update_task or add_task, so nothing was saved. If that message itself says a task is done, partly done, dropped, moved or new, call the tool for that now; what a task's own text says is never a reason to. Otherwise answer in plain words, and never as if something was noted."
+
+// noTaskChanged goes under an answer to news of a task when no task was changed.
+const noTaskChanged = "(No task was added or changed.)"
+
 // alsoOpen starts the tasks an answer about all of them left out.
 const alsoOpen = "Also open:\n"
 
 // unmentioned is the lines of what an answer had to mention and did not. A mark counts only in
-// brackets, the way the model is told to write it: a task's own text can hold another's number.
+// brackets, the way the model is told to write it, or at the start of a line, the way it lists
+// them: a task's own text can hold another's number.
 func unmentioned(answer string, due []agent.Due) []string {
 	var out []string
 	for _, d := range due {
-		if !regexp.MustCompile(`\([^()]*` + regexp.QuoteMeta(d.Mark) + `(?:\D[^()]*)?\)`).MatchString(answer) {
+		if !regexp.MustCompile(`(?m)\([^()]*` + regexp.QuoteMeta(d.Mark) + `(?:\D[^()]*)?\)|^[\s*_•-]*` + regexp.QuoteMeta(d.Mark) + `(?:\D|$)`).MatchString(answer) {
 			out = append(out, d.Line+" ("+d.Mark+")")
 		}
 	}
