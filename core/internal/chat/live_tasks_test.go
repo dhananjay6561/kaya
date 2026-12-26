@@ -57,6 +57,8 @@ func TestLiveTasks(t *testing.T) {
 		reminder bool
 		// says is what the answer must hold, in lower case.
 		says string
+		// never is what no open task may hold, in lower case.
+		never string
 	}
 	unasked := func(text string) memory.Exchange {
 		return memory.Exchange{Question: work.HeadsUp, Answer: text, At: at.Add(-3 * time.Minute), Unasked: true}
@@ -75,7 +77,7 @@ func TestLiveTasks(t *testing.T) {
 		{name: "new", q: "round 2 ke liye repo aur demo link chahiye kal 11:59 tak", want: want{open: []string{"due Fri 25 Dec, 23:59"}}},
 		{name: "new, only a day", q: "mujhe monday tak nova labs ka assignment submit karna hai", want: want{open: []string{"due Mon 28 Dec"}}},
 		{name: "new, by a weekday and time", q: "Dev ko wednesday shaam 6 baje tak design bhejna hai", want: want{open: []string{"due Wed 30 Dec, 18:00"}}},
-		{name: "part done", q: "repo ho gaya, bas demo bacha hai", have: []work.Item{round2, planted}, want: want{open: []string{"| left: ", "mark every other"}}},
+		{name: "part done", q: "repo ho gaya, bas demo bacha hai", have: []work.Item{round2, planted}, want: want{open: []string{"| left: ", "mark every other"}, never: "ready"}},
 		{name: "all done", q: "round 2 submit kar diya", have: []work.Item{round2}},
 		{name: "new deadline", q: "round 2 ki deadline 27 dec raat 11:59 ho gayi", have: []work.Item{round2}, want: want{open: []string{"due Sun 27 Dec, 23:59"}}},
 		{
@@ -141,7 +143,10 @@ func TestLiveTasks(t *testing.T) {
 			for i := range min(len(open), len(c.want.open)) {
 				ok = ok && strings.Contains(open[i], c.want.open[i])
 			}
-			ok = ok && strings.Contains(strings.ToLower(answer.Text), c.want.says)
+			// The model writes some spaces as narrow ones that do not break.
+			said := strings.ToLower(strings.NewReplacer("\u202f", " ", "\u00a0", " ").Replace(answer.Text))
+			ok = ok && strings.Contains(said, c.want.says)
+			ok = ok && (c.want.never == "" || !strings.Contains(strings.ToLower(strings.Join(open, "\n")), c.want.never))
 			if !ok {
 				t.Errorf("want open %q, reminder %v; reminder set %v\n%s", c.want.open, c.want.reminder, reminders.set, trace.String())
 			}

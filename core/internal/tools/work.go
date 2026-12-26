@@ -34,7 +34,7 @@ const taskFields = `
 // a new task is always DJ's to do, and add_task goes with every question about the chats, where its
 // room is dear.
 const linkFields = `,
-				"next_step": {"type": "string", "description": "What is still left to do now."},
+				"next_step": {"type": "string", "description": "What is still left to do now, named as the thing itself, never as ready or done: after \"repo ho gaya, bas demo bacha hai\" the demo is what is left, so it is \"demo\"."},
 				"waits_on": {"type": "string", "enum": ["owner", "kaya"], "description": "Whose move it is; kaya only when they left it to you."},
 				"mail": {"type": "string", "pattern": "^[0-9a-fA-F]{6,32}$", "description": "The id of a mail it is about, from gmail_search."},
 				"file": {"type": "integer", "minimum": 1, "description": "The id of a file it is about, from find_documents."}`
