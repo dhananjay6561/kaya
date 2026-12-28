@@ -805,6 +805,8 @@ TEST_DATABASE_URL=postgres://kaya:kaya@localhost:5432/kaya make test
   Unicode character, context packages, system prompts, WhatsApp formatting, masking of a few
   thousand messages and exact Groq requests. The Go tests must still match them exactly, so the
   files are the spec; change one only together with a deliberate change of behaviour.
+- **Evals.** `make eval` scores how Kaya plans messages against a baseline, on recorded answers, with no key. See
+  [`docs/EVALS.md`](docs/EVALS.md).
 - **Live tests.** A few tests ask the real Groq (and, for web search, a real SearXNG) and check
   behaviour no fake can: tools are called when they should be, answers carry the right links and
   times, long answers split into short messages in sensible places, planted messages change

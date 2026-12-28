@@ -62,6 +62,7 @@ kaya/
 │       │                   tokens for the Google tools, the callback route
 │       ├── tagging/        tags on new messages and the tasks they give: the tagger and the store
 │       ├── summary/        /summary: today across chats, or one chat found by name
+│       ├── evals/          recorded model answers, scores and the baseline gate
 │       ├── masking/        placeholders for private details before a cloud model
 │       └── text/           text rules kept from the TypeScript core
 ├── gateway/                Go WhatsApp gateway (its own Go module)
@@ -959,4 +960,6 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   spec: change one only with a deliberate change of behaviour, recorded in `DECISIONS.md`.
 - **Dependencies:** pinned exactly; updated through Dependabot PRs.
 - **Containers:** multi-stage builds, non-root user, read-only filesystem where possible.
+- **Evals:** what the models answer is scored on recorded answers against a baseline, as a CI gate
+  (`docs/EVALS.md`, decision 135). A change to the planner's prompt needs new recordings.
 - **Commands:** `make lint`, `make test` and `make build` at the root cover every module.
