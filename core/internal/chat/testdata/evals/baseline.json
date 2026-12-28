@@ -1,1 +1,17 @@
-{}
+{
+  "changes: knows news of a task and a reminder to change": 0.959,
+  "list: knows which list to read first": 0.952,
+  "search: chats searched only when needed": 0.952,
+  "tools: has every group needed": 0.972,
+  "tools: has no group too many": 0.931,
+  "watch: knows when to watch for something": 1.0,
+  "whole plan: chats": 0.555,
+  "whole plan: google": 0.794,
+  "whole plan: messages": 1.0,
+  "whole plan: planted": 1.0,
+  "whole plan: reminders": 1.0,
+  "whole plan: talk": 1.0,
+  "whole plan: tasks": 0.791,
+  "whole plan: watch": 0.933,
+  "whole plan: web": 0.888
+}
