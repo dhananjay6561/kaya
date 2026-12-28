@@ -374,7 +374,7 @@ func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
 		{"news and a reminder", news, []string{"Round 2"}, []string{"set_reminder"}, true, false, 2, "Nice!\n\n(No task was added or changed.)\nAlso open:\n• Round 2 (#1)"},
 		{"news when asking again fails", news, []string{"Round 2"}, []string{"", "fail"}, true, false, 2, "Nice!\n\n(No task was added or changed.)\nAlso open:\n• Round 2 (#1)"},
 		{"news with none open", news, nil, nil, false, false, 2, "Nice!\n\n(No task was added or changed.)"},
-		{"a question", asks, []string{"Round 2"}, []string{"open_tasks"}, false, false, 2, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
+		{"a question", asks, []string{"Round 2"}, nil, true, false, 1, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
 		{"no plan", "what?", []string{"Round 2"}, nil, false, true, 1, "Nice!"},
 	} {
 		at := 0
@@ -515,7 +515,43 @@ func TestStoppingAWatchIsOfferedOnlyWhenTheMessageIsAboutWatching(t *testing.T) 
 			t.Errorf("%s: offered %v, want %v", answer, got, want)
 		}
 	}
-	if told, schema := toolPlanning(r.Groups()); !strings.Contains(told, `"watch" if it asks`) || !json.Valid(schema) || !strings.Contains(string(schema), `"news","watch","mail"]`) {
+	if told, schema := toolPlanning(r.Groups()); !strings.Contains(told, `"watch" if it asks`) || !json.Valid(schema) || !strings.Contains(string(schema), `"news","watch","mail"`) {
 		t.Errorf("told %s\nschema %s", told, schema)
+	}
+}
+
+func TestWhatIsKeptIsReadBeforeItIsTold(t *testing.T) {
+	params := json.RawMessage(`{"type":"object"}`)
+	var read []string
+	tool := func(name, group string) agent.Tool {
+		return agent.Tool{Name: name, Description: "d", Parameters: params, Groups: []agent.Group{{Name: group, Use: "d", Can: "d"}}, Run: func(context.Context, json.RawMessage) (string, error) {
+			read = append(read, name)
+			return "ok", nil
+		}}
+	}
+	r, err := agent.NewRegistry(tool("open_tasks", tasksGroup), tool("list_reminders", remindersGroup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for answer, want := range map[string][]string{
+		`{"task":"reminders","tools":[],"search":false}`:                                    {"list_reminders"},
+		`{"task":"asks","tools":[],"search":false}`:                                         {"open_tasks"},
+		`{"task":"none","tools":["reminders"],"search":false}`:                              nil,
+		`{"task":"reminders","tools":["reminders"],"search":false,"changes_reminder":true}`: nil,
+	} {
+		read = nil
+		m := roomy{&scripted{responses: func(req llm.Request) (llm.Completion, error) {
+			switch {
+			case req.Schema != nil && req.Schema.Name == "proposal_note":
+				return llm.Completion{Text: `{"claims_done":false}`, FinishReason: llm.FinishStop}, nil
+			case req.Schema != nil:
+				return llm.Completion{Text: answer, FinishReason: llm.FinishStop}, nil
+			}
+			return llm.Completion{Text: "None are set.", FinishReason: llm.FinishStop}, nil
+		}}}
+		reply(t, newChat(t, Options{LLM: m, Tools: r, Excerpts: found()}), "q")
+		if !slices.Equal(read, want) {
+			t.Errorf("%s: read %v, want %v", answer, read, want)
+		}
 	}
 }

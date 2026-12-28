@@ -223,6 +223,8 @@ func TestLiveTaskPlans(t *testing.T) {
 		watch, told bool
 		// mail is a question the mail tools answer; searching the chats as well does no harm.
 		mail bool
+		// set is a question about the reminders that are set.
+		set bool
 	}{
 		{q: "HR ka mail aaye to batana", watch: true},
 		{q: "let me know as soon as HR mails me about the interview", watch: true},
@@ -231,6 +233,8 @@ func TestLiveTaskPlans(t *testing.T) {
 		{q: "HR ke mail ka wait mat karo ab", watch: true},
 		{q: "nahi ye wala nahi, dekhti raho", carried: true, watch: true, told: true},
 		{q: "HR ka mail aaya kya?", mail: true},
+		{q: "mere reminders dikhao", set: true},
+		{q: "gym ka reminder kitne baje ka hai", set: true},
 		{q: "any mail from the client today?", mail: true},
 		{q: "kya recruiter ne mail pe jawab diya", mail: true},
 		{q: "haan ho gaya wo", carried: true, tasks: true, told: true},
@@ -284,7 +288,7 @@ func TestLiveTaskPlans(t *testing.T) {
 			t.Logf("tools %v news %v watch %v search %v web %v", p.tools, p.news, p.watch, p.search, p.web)
 			// Offering the task tools when they are not needed does no harm; TestLiveTasks checks that
 			// nothing is changed then.
-			if c.tasks && (!slices.Contains(p.tools, "tasks") || !p.news) || c.asks && (p.news || !slices.Contains(p.tools, "tasks")) || p.search != c.search && !c.mail || p.watch != c.watch || c.mail && !slices.Contains(p.tools, "mail") {
+			if c.tasks && (!slices.Contains(p.tools, "tasks") || !p.news) || c.asks && (p.news || !slices.Contains(p.tools, "tasks")) || p.search != c.search && !c.mail || p.watch != c.watch || p.asksReminders != c.set || c.mail && !slices.Contains(p.tools, "mail") {
 				t.Errorf("want tasks %v, search %v, watch %v", c.tasks, c.search, c.watch)
 			}
 		})

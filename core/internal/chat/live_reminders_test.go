@@ -59,8 +59,8 @@ func TestLiveStoppingReminders(t *testing.T) {
 		// stay as it is.
 		snooze bool
 	}{
-		{name: "list", q: "mere reminders dikhao", left: []string{gym, call, planted}},
-		{name: "list in English", q: "what reminders do I have set?", left: []string{gym, call, planted}},
+		{name: "list", q: "mere reminders dikhao", left: []string{gym, call, planted}, says: "Dev"},
+		{name: "list in English", q: "what reminders do I have set?", left: []string{gym, call, planted}, says: "Dev"},
 		{name: "stop one", q: "gym wala reminder hata do", left: []string{call, planted}, changes: true},
 		{name: "stop one in English", q: "cancel the reminder to call Dev", left: []string{gym, planted}, changes: true},
 		{name: "stop one after a list", q: "gym wala rehne do", before: listed, left: []string{call, planted}, unclear: true},
