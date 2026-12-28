@@ -46,6 +46,23 @@ jobs:
           working-directory: gateway
       - run: make test-gateway build-gateway
 
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            kit/go.sum
+            contracts/go.sum
+            gateway/go.sum
+      - run: make eval EVAL_REPORT="$GITHUB_STEP_SUMMARY"
+
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 10
