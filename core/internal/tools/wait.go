@@ -33,8 +33,9 @@ const (
 // when Google is not set up.
 func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
-		Name:   "wait_for",
-		Groups: []agent.Group{tasksGroup},
+		Name: "wait_for",
+		// "HR ka mail aaye to batana" is easily planned as a question about mail.
+		Groups: []agent.Group{tasksGroup, mailGroup, messagesGroup},
 		Description: "Watch for a mail or WhatsApp message the owner expects and tell them the moment it comes (\"HR ka mail aate hi bata dena\", " +
 			"\"let me know when Kabir replies\"). You keep watching on your own; set no reminder for it. If it is about a task you carry, " +
 			"give that task's number. When they say what came is not the one, or to keep watching after the time ran out, give again.",
@@ -42,8 +43,8 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 			"type": "object",
 			"properties": {
 				"kind": {"type": "string", "enum": ["mail", "message"], "description": "message is WhatsApp; mail when they say mail, or it comes from a company, a site or an office."},
-				"from": {"type": "string", "description": "Who it is to come from, in their words: a person, a company or a mail address."},
-				"about": {"type": "string", "description": "What it is to be about, only if they said, as the one to three words such a mail or message would hold; leave it out for anything from them."},
+				"from": {"type": "string", "description": "Who it is to come from, in their words: a person, a company, a role such as HR, or a mail address."},
+				"about": {"type": "string", "description": "What it is to be about, only if they said, as the one to three words such a mail or message would hold, never who it is from; leave it out for anything from them."},
 				"every": {"type": "boolean", "description": "true only when they want to hear of each one, not just the next."},
 				"days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "How many days to watch, only if they said."},
 				"task": {"type": "integer", "minimum": 1, "description": "The number of the task it is for, from open_tasks."},
