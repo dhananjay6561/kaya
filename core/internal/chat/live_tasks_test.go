@@ -110,7 +110,7 @@ func TestLiveTasks(t *testing.T) {
 			bot, err := New(Options{
 				LLM: patient{groq}, Logger: slog.New(slog.NewTextHandler(&trace, nil)), Zone: ist, Now: clock, DatabaseAway: func(error) bool { return false },
 				NewMaskSession: realMasking, ActionTTL: 10 * time.Minute,
-				Tools: everyTool(t, ist, tools.OpenTasks(book, liveTasks{}, ist, clock), tools.AddTask(book, nobody{}, ist, clock),
+				Tools: everyTool(t, ist, tools.OpenTasks(book, liveTasks{}, nil, ist, clock), tools.AddTask(book, nobody{}, ist, clock),
 					tools.UpdateTask(book, nobody{}, ist, clock), reminders.tool(ist, clock)),
 				Carried:  book.Goals,
 				History:  func(context.Context, Question) ([]memory.Exchange, error) { return c.before, nil },

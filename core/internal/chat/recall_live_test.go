@@ -56,7 +56,7 @@ func coreTools(t *testing.T, groq llm.Provider, zone *time.Location, called *[]s
 	private := func(s string) bool { return realMasking().Mask(s, "") != s }
 	at := func() time.Time { return recallNow }
 	set := []agent.Tool{
-		tools.Clock(zone, at), tools.OpenTasks(noWork{}, liveTasks{}, zone, at),
+		tools.Clock(zone, at), tools.OpenTasks(noWork{}, liveTasks{}, nil, zone, at),
 		tools.SetReminder(&liveJobs{}, zone, at), tools.ListReminders(&liveJobs{}, zone, at), tools.CancelReminder(&liveJobs{}, zone, at),
 		tools.WebSearch(noWeb{}, private, zone, nil), tools.ReadPage(web.NewFetcher(web.FetchOptions{}), groq, private),
 		tools.SendMessage(nil, nil),
