@@ -99,15 +99,19 @@ const tasksGroup = "tasks"
 // watchGroup is the group of tools that watch for a mail or message DJ expects.
 const watchGroup = "watch"
 
+// mailGroup is the group of tools that read and send mail.
+const mailGroup = "mail"
+
 // remindersGroup is the group of tools for reminders and scheduled messages.
 const remindersGroup = "reminders"
 
-// What the planner answers about tasks: the message asks about them, tells of one, or asks to be
-// told when something comes.
+// What the planner answers about tasks: the message asks about them, tells of one, asks to be
+// told when something comes, or asks about their mail, which is easily taken for the one before.
 const (
 	taskAsks  = "asks"
 	taskNews  = "news"
 	taskWatch = "watch"
+	taskMail  = "mail"
 )
 
 // toolExamples teach the planner which groups a message needs; one naming a group Kaya has no
@@ -166,7 +170,11 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 		if slices.Contains(names, watchGroup) {
 			kinds = append(kinds, taskWatch)
 			watching = "- \"watch\" if it asks you to tell them when a mail, message or reply comes (\"HR ka mail aaye to batana\", \"let me know when Kabir replies\"), to stop watching or waiting for one (\"ab Kabir ka wait mat karo\"), " +
-				"or, after you told them one came, says it is not the one or to keep looking. It has not come yet, so search is false, and it is no reminder: they name no time. Asking whether a mail has come already (\"bank ka mail aa gaya?\") is \"none\": tools has mail and search is false.\n"
+				"or, after you told them one came, says it is not the one or to keep looking. It has not come yet, so search is false, and it is no reminder: they name no time.\n"
+		}
+		if slices.Contains(names, mailGroup) {
+			kinds = append(kinds, taskMail)
+			watching += "- \"mail\" if it asks whether a mail has come already or what is in their mail (\"bank ka mail aa gaya?\"); that is looked up now, in their mail, so search is false.\n"
 		}
 		task, taskRequired = `"task":{"type":"string","enum":`+jsonList(kinds)+`},`, `"task",`
 		b.WriteString("\n\nAnswer with task first:\n" +
@@ -303,6 +311,9 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	}
 	if (raw.Task == taskNews || raw.Task == taskAsks) && !slices.Contains(p.tools, tasksGroup) {
 		p.tools = append(p.tools, tasksGroup)
+	}
+	if raw.Task == taskMail && !slices.Contains(p.tools, mailGroup) {
+		p.tools = append(p.tools, mailGroup)
 	}
 	if p.watch && !slices.Contains(p.tools, watchGroup) {
 		p.tools = append(p.tools, watchGroup)
