@@ -483,3 +483,38 @@ func TestAPromiseToWatchNeedsAWatch(t *testing.T) {
 		}
 	}
 }
+
+func TestStoppingAWatchIsOfferedOnlyWhenTheMessageIsAboutWatching(t *testing.T) {
+	params := json.RawMessage(`{"type":"object"}`)
+	watch, tasks, mail := agent.Group{Name: watchGroup, Use: "d", Can: "watch"}, agent.Group{Name: tasksGroup, Use: "d", Can: "keep tasks"}, agent.Group{Name: "mail", Use: "d", Can: "read mail"}
+	r, err := agent.NewRegistry(
+		agent.Tool{Name: "open_tasks", Description: "d", Parameters: params, Groups: []agent.Group{tasks, watch}, Run: noRun},
+		agent.Tool{Name: "update_task", Description: "d", Parameters: params, Unasked: true, Groups: []agent.Group{tasks}, Run: noRun},
+		agent.Tool{Name: "wait_for", Description: "d", Parameters: params, Groups: []agent.Group{watch, tasks, mail}, Run: noRun},
+		agent.Tool{Name: "stop_waiting", Description: "d", Parameters: params, Unasked: true, Groups: []agent.Group{watch, tasks}, Run: noRun},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{}), Tools: r})
+	for answer, want := range map[string][]string{
+		`{"task":"watch","tools":[]}`:            {"open_tasks", "stop_waiting", "wait_for"},
+		`{"task":"watch","tools":["reminders"]}`: {"open_tasks", "stop_waiting", "wait_for"},
+		`{"task":"news","tools":[]}`:             {"open_tasks", "stop_waiting", "update_task", "wait_for"},
+		`{"task":"asks","tools":[]}`:             {"open_tasks", "wait_for"},
+		`{"task":"none","tools":["mail"]}`:       {"wait_for"},
+	} {
+		n, ok := c.parse(answer)
+		if !ok {
+			t.Fatalf("%s was not read", answer)
+		}
+		got := c.choose(n, false).Names()
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: offered %v, want %v", answer, got, want)
+		}
+	}
+	if told, schema := toolPlanning(r.Groups()); !strings.Contains(told, `"watch" if it asks`) || !json.Valid(schema) || !strings.Contains(string(schema), `"news","watch"]`) {
+		t.Errorf("told %s\nschema %s", told, schema)
+	}
+}

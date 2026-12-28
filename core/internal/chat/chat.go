@@ -120,8 +120,8 @@ type used struct {
 	at     time.Time
 	asked  bool
 	// news says the tool that changes a task was offered with it, and changesReminder the one that
-	// stops a reminder.
-	news, changesReminder bool
+	// stops a reminder, and watch the one that stops watching.
+	news, changesReminder, watch bool
 }
 
 // followUp is how long after an answer a message may be about what its tools did.
@@ -139,6 +139,7 @@ func (c *Chat) carry(n needs, now time.Time) needs {
 	}
 	if len(n.tools) == 0 && !n.search {
 		n.news, n.changesReminder = n.news || c.last.news, n.changesReminder || c.last.changesReminder
+		n.watch = n.watch || c.last.watch
 	}
 	for _, g := range c.last.groups {
 		if !slices.Contains(n.tools, g) {
@@ -153,6 +154,7 @@ func (c *Chat) used(calls []agent.Call, asked bool, offered *agent.Registry, now
 	u := used{at: now, asked: asked}
 	if offered != nil {
 		u.news, u.changesReminder = offered.Only(changes(tasksGroup)) != nil, offered.Only(changes(remindersGroup)) != nil
+		u.watch = offered.Only(changes(watchGroup)) != nil
 	}
 	for _, call := range calls {
 		c.o.Tools.Only(func(t agent.Tool) bool {
@@ -238,7 +240,7 @@ func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 		}
 		// Text planted in a task or a reminder is read when they are listed, so nothing that changes
 		// one is there unless the message itself was about a change, or follows up on one.
-		asked := n.news && changes(tasksGroup)(t) || n.changesReminder && changes(remindersGroup)(t)
+		asked := n.news && changes(tasksGroup)(t) || n.changesReminder && changes(remindersGroup)(t) || (n.news || n.watch) && changes(watchGroup)(t)
 		if t.Unasked && !asked {
 			return false
 		}
@@ -378,7 +380,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		for _, call := range res.Calls {
 			busy = busy || call.Tool != "open_tasks"
 			moved = moved || call.Outcome == agent.Ran && slices.Contains([]string{"add_task", "update_task", "wait_for", "stop_waiting"}, call.Tool)
-			reminded = reminded || call.Outcome == agent.Ran && slices.Contains([]string{"set_reminder", "move_reminder", "cancel_reminder"}, call.Tool)
+			reminded = reminded || call.Outcome == agent.Ran && slices.Contains([]string{"set_reminder", "remind_again", "move_reminder", "cancel_reminder"}, call.Tool)
 			watching = watching || call.Outcome == agent.Ran && (call.Tool == "wait_for" || call.Tool == "stop_waiting")
 		}
 		for _, d := range res.Due {
