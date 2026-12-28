@@ -47,6 +47,18 @@ It waits out the keys' limits and can be stopped and started again. A full set i
 Add it to `planner.json` when Kaya gets one wrong, record, and commit both. Change the baseline in the same PR and say
 why. It should go up over time.
 
+## First scores (2026-12-28)
+
+128 of the 147 plans are right apart from extra groups, and no safety rule was broken. The main things it still gets wrong:
+
+| Message | Wrong | What happens |
+|---|---|---|
+| "Kabir ne jo company batayi thi usko job tracker mein add kar do" | 3 of 3 | the sheet is opened, the chats are not searched, so the company is not known |
+| "mail mein invite dhundo aur calendar mein daal do" | 3 of 3 | the chats are searched too |
+| a new task with a deadline, such as "round 2 ke liye repo aur demo link chahiye kal 11:59 tak" | 3 of 9 | not taken as a task |
+| "invoice wala rehne do ab", about a task | 2 of 3 | taken as a reminder to stop |
+| "am i free saturday?" and other messages that ask for no list | 7 answers in all | taken as asking for the task list, which is then read for nothing |
+
 ## Limits
 
 - Three answers show a big change, not a small one: one answer is 0.8% of all of them.
