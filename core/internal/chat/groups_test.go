@@ -95,7 +95,8 @@ func TestToolsLeftOutMakeRoomForTheConversation(t *testing.T) {
 			LLM: model, History: history(past...), Tools: groupedTools(t),
 			Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
 		}), "hi")
-		return len(model.requests[len(model.requests)-1].Messages)
+		sent := answers(model.requests)
+		return len(sent[len(sent)-1].Messages)
 	}
 	if none, all := sent(toolPlan(false, false)), sent(toolPlan(false, false, "web", "mail", "sheets")); none <= all {
 		t.Fatalf("%d messages with no group offered, %d with every one", none, all)
@@ -419,7 +420,11 @@ func TestAnAnswerCannotClaimAReminderItDidNotChange(t *testing.T) {
 	}
 	const about, other = `{"search":false,"tools":["reminders"],"changes_reminder":true}`, `{"search":false,"tools":["web"],"changes_reminder":false}`
 	const said = "Dev wala cancel kar diya."
+	const talk, list = `{"search":false,"tools":[],"changes_reminder":false}`, `{"task":"reminder_list","search":false,"tools":["reminders"],"changes_reminder":false}`
 	for _, c := range []struct{ name, plan, call, check, want string }{
+		{"taken for talk", talk, "", `{"claims_done":true}`, said + "\n\n" + noReminderChanged},
+		{"talk that could not be checked", talk, "", "", said},
+		{"asking which are set", list, "", `{"claims_done":true}`, said},
 		{"nothing was called", about, "", `{"claims_done":true}`, said + "\n\n" + noReminderChanged},
 		{"only the list was read", about, "list_reminders", `{"claims_done":true}`, said + "\n\n" + noReminderChanged},
 		{"it was cancelled", about, "cancel_reminder", `{"claims_done":true}`, said},
@@ -440,7 +445,12 @@ func TestAnAnswerCannotClaimAReminderItDidNotChange(t *testing.T) {
 			}
 			return llm.Completion{Text: said, FinishReason: llm.FinishStop}, nil
 		}}}
-		bot := newChat(t, Options{LLM: m, NewMaskSession: realMasking, Tools: r, Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil }})
+		bot := newChat(t, Options{
+			LLM: m, NewMaskSession: realMasking, Tools: r, Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
+			DatabaseAway: func(error) bool { return false }, History: func(context.Context, Question) ([]memory.Exchange, error) {
+				return []memory.Exchange{{Question: "mere reminders dikhao", Answer: "Gym 18:00, Dev 19:00.", At: now.Add(-time.Minute)}}, nil
+			},
+		})
 		if got := reply(t, bot, "gym wala rehne do"); got.Text != c.want {
 			t.Errorf("%s: answered %q, want %q", c.name, got.Text, c.want)
 		}

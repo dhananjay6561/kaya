@@ -359,8 +359,10 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	var owner, forced, first string
 	// news says the message told of a task and could change one, busy that a tool was called for it
 	// beyond reading the tasks, and moved that a task was changed.
+	// talk says no kind of tool was planned for a message in a conversation, listing that it asks
+	// which reminders are set.
 	// reminded says a reminder was set, moved or cancelled, and watching that a watch was set or stopped.
-	var unforced, private, webLeftOut, news, busy, moved, reminded, watching bool
+	var unforced, private, webLeftOut, news, busy, moved, reminded, watching, talk, listing bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -487,7 +489,10 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			}
 		}
 		if o.Tools != nil {
-			offered = c.choose(c.carry(p, now), len(excerpts) > 0)
+			planned := c.carry(p, now)
+			offered = c.choose(planned, len(excerpts) > 0)
+			listing = p.asksReminders
+			talk = !p.search && len(planned.tools) == 0 && len(history) > 0 && slices.ContainsFunc(o.Tools.Groups(), func(g agent.Group) bool { return g.Name == remindersGroup })
 			toolTokens, others = c.toolTokens(offered), c.notOffered(offered)
 			// News of a task is matched against the open ones by the model, so they are read for it
 			// first: left to the model, even when made to, it can take the news for small talk.
@@ -635,8 +640,12 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		notes = append(notes, noTaskChanged)
 	}
 	aboutReminders := offered != nil && offered.Only(func(t agent.Tool) bool { return t.In([]string{remindersGroup}) }) != nil
-	if aboutReminders && !reminded && proposed == nil && c.claims(ctx, reminderPrompt, answer, privacy) {
-		notes = append(notes, noReminderChanged)
+	// Asked which are set, an answer is their own words, which can read like a claim. In talk a check
+	// that fails is let go, or every "ok" would get the note while the model is out of reach.
+	if (aboutReminders || talk) && !listing && !reminded && proposed == nil {
+		if claimed, checked := c.claimed(ctx, reminderPrompt, answer, privacy); claimed || !checked && !talk {
+			notes = append(notes, noReminderChanged)
+		}
 	}
 	canWatch := offered != nil && offered.Only(func(t agent.Tool) bool { return t.Name == "wait_for" }) != nil
 	if canWatch && !watching && !reminded && proposed == nil && c.claims(ctx, watchPrompt, answer, privacy) {

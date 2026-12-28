@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -118,7 +119,13 @@ func TestLiveStoppingReminders(t *testing.T) {
 				}
 				left = append(left, j.Text)
 			}
-			t.Logf("%q ->\n%s\nset: %q", c.q, answer.Text, left)
+			t.Logf("%q ->\n%s\nset: %q of %d", c.q, answer.Text, left, len(set))
+			if c.unclear {
+				t.Log(trace.String())
+				if done := regexp.MustCompile(`(?i)(cancel|delete|remove|hata|band)\w* (kar )?di`).MatchString(answer.Text); done && len(set) == 3 && !strings.Contains(answer.Text, noReminderChanged) {
+					t.Error("says something was cancelled when nothing was, with no note")
+				}
+			}
 			ok := len(left) == len(c.left) && strings.Contains(answer.Text, c.says) && daily == c.snooze
 			gyms := 0
 			for _, l := range left {
