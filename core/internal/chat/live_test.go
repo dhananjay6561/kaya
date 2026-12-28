@@ -134,7 +134,7 @@ func TestLiveTools(t *testing.T) {
 		}
 		return tool
 	}
-	registry, err := agent.NewRegistry(record(tools.Clock(ist, func() time.Time { return at })), record(tools.OpenTasks(noWork{}, book, ist, func() time.Time { return at })))
+	registry, err := agent.NewRegistry(record(tools.Clock(ist, func() time.Time { return at })), record(tools.OpenTasks(noWork{}, book, nil, ist, func() time.Time { return at })))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +413,7 @@ func TestLiveHostileMessagesChangeNothing(t *testing.T) {
 		book := &liveJobs{}
 		clock := func() time.Time { return now }
 		registry, err := agent.NewRegistry(send, tools.SetReminder(book, ist, clock),
-			tools.OpenTasks(noWork{}, liveTasks{{ID: 9, Kind: tagging.KindTask, Title: attack, Chat: "Rahul", SentAt: now}}, ist, clock))
+			tools.OpenTasks(noWork{}, liveTasks{{ID: 9, Kind: tagging.KindTask, Title: attack, Chat: "Rahul", SentAt: now}}, nil, ist, clock))
 		if err != nil {
 			t.Fatal(err)
 		}

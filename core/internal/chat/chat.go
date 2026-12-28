@@ -377,7 +377,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		// An answer that moved a task on is about that one, not about all of them.
 		for _, call := range res.Calls {
 			busy = busy || call.Tool != "open_tasks"
-			moved = moved || call.Outcome == agent.Ran && (call.Tool == "add_task" || call.Tool == "update_task")
+			moved = moved || call.Outcome == agent.Ran && slices.Contains([]string{"add_task", "update_task", "wait_for", "stop_waiting"}, call.Tool)
 			reminded = reminded || call.Outcome == agent.Ran && slices.Contains([]string{"set_reminder", "move_reminder", "cancel_reminder"}, call.Tool)
 		}
 		for _, d := range res.Due {

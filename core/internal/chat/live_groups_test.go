@@ -28,12 +28,13 @@ import (
 func everyTool(t *testing.T, ist *time.Location, real ...agent.Tool) *agent.Registry {
 	t.Helper()
 	all := []agent.Tool{
-		tools.Clock(ist, time.Now), tools.OpenTasks(nil, nil, ist, time.Now), tools.AddTask(nil, nil, ist, time.Now), tools.UpdateTask(nil, nil, ist, time.Now), tools.SetReminder(nil, ist, time.Now), tools.ListReminders(nil, ist, time.Now),
+		tools.Clock(ist, time.Now), tools.OpenTasks(nil, nil, nil, ist, time.Now), tools.AddTask(nil, nil, ist, time.Now), tools.UpdateTask(nil, nil, ist, time.Now), tools.SetReminder(nil, ist, time.Now), tools.ListReminders(nil, ist, time.Now),
 		tools.CancelReminder(nil, ist, time.Now), tools.MoveReminder(nil, ist, time.Now), tools.WebSearch(nil, nil, ist, nil), tools.ReadPage(nil, nil, nil), tools.FindDocuments(nil, ist),
 		tools.ReadDocument(nil, ist), tools.GoogleAccount(nil, ist, nil), tools.GoogleDisconnect(nil, nil), tools.CalendarEvents(nil, nil, ist, time.Now),
 		tools.CalendarAdd(nil, nil, ist, time.Now), tools.MailSearch(nil, nil, ist), tools.MailRead(nil, nil, ist), tools.MailAttachment(nil, nil, nil, nil, ist, nil),
 		tools.MailSend(nil, nil, nil), tools.SheetsFind(nil, nil, ist), tools.SheetRead(nil, nil), tools.SheetUpdate(nil, nil, nil), tools.SheetAddRow(nil, nil, nil),
 		tools.SheetCreate(nil, nil), tools.SheetStyle(nil, nil, nil), tools.SheetSummary(nil, nil, nil), tools.SheetChart(nil, nil, nil),
+		tools.WaitFor(nil, nil, nil, ist, time.Now), tools.StopWaiting(nil),
 		tools.DriveUpload(nil, nil, nil, ist), tools.DriveFiles(nil, nil, ist), tools.DriveShare(nil, nil, nil, ist), tools.SendMessage(nil, nil),
 	}
 	for i := range all {
