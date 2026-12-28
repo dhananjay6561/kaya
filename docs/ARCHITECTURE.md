@@ -697,7 +697,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `cancel_reminder` or `move_reminder` offered: text planted in a reminder or a mail is read by messages that ask for
   neither. If the plan fails neither is offered. When reminder tools were offered and none was set, moved or cancelled, the routine model checks whether the answer claims otherwise; if it does, or cannot be checked, "(No reminder was set or changed.)" goes under it. `move_reminder` keeps the text and the repeat; `jobs.Move`
   stops the old one and sets the new one in one transaction, only if the old one has not fired or changed since it was read
-  (decision 134). One that repeats moves for good, so "10 min baad" is a reminder of its own, and code gives it the words of the one that just went off (`again`), since DJ does not repeat them. Answers that are mostly not words are never shown, and invisible format
+  (decision 134). One that repeats moves for good, so "10 min baad" is a reminder of its own, set with `remind_again`: the model gives only the time and code the words of the one that went off last, so text from anyone else can never pick them. Answers that are mostly not words are never shown, and invisible format
   characters are dropped from every answer.
 - **Tasks.** A task Kaya carries (`work_items`) has a goal, what is left, a deadline (a time, or a
   whole day), who it waits on, and links to chats, messages, mails and files. DJ makes and changes
@@ -750,7 +750,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   when its calls for the day are spent, and when more mail matches than is read; and when a wait's time is up. That is for a message only after WhatsApp has been connected, and Kaya awake, for 5 minutes, and for mail
   only once it could be read, so an account that stays refused keeps its waits open. The message is written by code; what others wrote stands in quotes on one line, without formatting, links or
   `#`. Which rows go in one message is stored before it is sent, so a repeat after a crash is the same message. When the wait is for a task it asks whether that is
-  done and never closes it: only his answer does. Closing the task ends the wait, and "not this one" goes on with it (`again`). `wait_for` also comes with the mail and messages tools, since "HR ka mail aaye to batana" is easily planned as a question about mail; and an answer that promises to watch when no watch was set is caught like a false reminder claim and says so (decision 135).
+  done and never closes it: only his answer does. Closing the task ends the wait, and "not this one" goes on with it (`again`). The planner answers outright whether a message asks to watch (`task` is `watch`), and `stop_waiting` comes only then or with news of a task; `wait_for` also comes with the mail and messages tools, in case it is planned as a question about mail; and an answer that promises to watch when no watch was set is caught like a false reminder claim and says so (decision 135).
 - **Voice notes.** One worker in core, under its own advisory lock, every 3 seconds while not
   paused, takes new live voice notes stored after `transcribing.started_after` that have no
   transcript, DJ's own commands first: for one whose file is still `remote` it adds a
