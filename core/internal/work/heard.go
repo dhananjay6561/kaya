@@ -255,6 +255,9 @@ func capped(ctx context.Context, tx pgx.Tx, count string, now time.Time, chat in
 	return all >= maxHeardADay || fromChat >= maxHeardAChat, err
 }
 
+// Plain makes words someone else wrote safe to stand in a message from Kaya, as plain does.
+func Plain(s string) string { return plain(s) }
+
 // plain makes words someone else wrote safe to stand in a message from Kaya: one line, nothing
 // invisible, no WhatsApp formatting and nothing WhatsApp would make a link of.
 func plain(s string) string {
