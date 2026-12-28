@@ -129,14 +129,17 @@ const followUp = 10 * time.Minute
 
 // carry adds the tools the last answer used to what a question was planned to need: always after
 // one that asked for a yes, since a short "no, make it 14" is easily planned wrong, and otherwise
-// when the plan names none.
+// when the plan names none. What changes a task or a reminder at once comes along only when the plan
+// names nothing at all, so a question about something else, or a plan that failed, never brings it.
 func (c *Chat) carry(n needs, now time.Time) needs {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.o.Unattended || now.Sub(c.last.at) > followUp || !c.last.asked && len(n.tools) > 0 {
 		return n
 	}
-	n.news, n.changesReminder = n.news || c.last.news, n.changesReminder || c.last.changesReminder
+	if len(n.tools) == 0 && !n.search {
+		n.news, n.changesReminder = n.news || c.last.news, n.changesReminder || c.last.changesReminder
+	}
 	for _, g := range c.last.groups {
 		if !slices.Contains(n.tools, g) {
 			n.tools = append(n.tools, g)
