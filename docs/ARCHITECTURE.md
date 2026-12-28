@@ -693,8 +693,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   asking, through the same tools. The planner says outright whether the message itself asks to stop or
   change one (`changes_reminder`), and only then, or on a short follow-up to such a message, is
   `cancel_reminder` or `move_reminder` offered: text planted in a reminder or a mail is read by messages that ask for
-  neither. If the plan fails neither is offered. `move_reminder` keeps the text and the repeat, and code
-  sets the new one before it stops the old one (decision 134). Answers that are mostly not words are never shown, and invisible format
+  neither. If the plan fails neither is offered. `move_reminder` keeps the text and the repeat; `jobs.Move`
+  stops the old one and sets the new one in one transaction, only if the old one has not fired or changed since it was read
+  (decision 134). One that repeats moves for good, so "10 min baad" is a reminder of its own. Answers that are mostly not words are never shown, and invisible format
   characters are dropped from every answer.
 - **Tasks.** A task Kaya carries (`work_items`) has a goal, what is left, a deadline (a time, or a
   whole day), who it waits on, and links to chats, messages, mails and files. DJ makes and changes
