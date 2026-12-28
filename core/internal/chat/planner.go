@@ -67,6 +67,8 @@ type plan struct {
 	Web    bool     `json:"web"`
 	Tools  []string `json:"tools"`
 	Task   string   `json:"task"`
+	// ChangesReminder is whether the message asks to stop or change a reminder that is set.
+	ChangesReminder bool `json:"changes_reminder"`
 }
 
 // needs is what a question was planned to need: a search of DJ's chats, the web, and the groups of
@@ -79,6 +81,9 @@ type needs struct {
 	unplanned bool
 	// news says the message itself tells of a task, so a tool that changes one may be offered.
 	news bool
+	// changesReminder says the message itself asks to stop or change a reminder, so the tool that
+	// stops one may be offered.
+	changesReminder bool
 }
 
 // webGroup is the group of tools that reach the web, offered whenever the plan asks for the web or
@@ -88,6 +93,9 @@ const webGroup = "web"
 // tasksGroup is the group of tools for the tasks Kaya carries, offered whenever the plan says the
 // message is about them.
 const tasksGroup = "tasks"
+
+// remindersGroup is the group of tools for reminders and scheduled messages.
+const remindersGroup = "reminders"
 
 // What the planner answers about tasks: the message asks about them, or tells of one.
 const (
@@ -153,7 +161,13 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 			"- \"asks\" if it asks what they have to do, what is pending or due, or how a task stands.\n" +
 			"- \"none\" for anything else, and when they ask to be reminded or to have a message sent.")
 	}
-	return b.String(), json.RawMessage(fmt.Sprintf(planSchema, task, `,"tools":{"type":"array","items":{"type":"string","enum":`+jsonList(names)+`}}`, taskRequired, `,"tools"`))
+	var reminder, reminderRequired string
+	if slices.Contains(names, remindersGroup) {
+		reminder, reminderRequired = `,"changes_reminder":{"type":"boolean"}`, `,"changes_reminder"`
+		b.WriteString("\n\nAnswer changes_reminder true only when their latest message itself asks to stop, remove, move or change a reminder or scheduled message that is already set, " +
+			"says they no longer want one, or says which one they meant after you asked; tools then has reminders. It is false when they set a new one, ask which are set, or talk of anything else.")
+	}
+	return b.String(), json.RawMessage(fmt.Sprintf(planSchema, task, `,"tools":{"type":"array","items":{"type":"string","enum":`+jsonList(names)+`}}`+reminder, taskRequired, `,"tools"`+reminderRequired))
 }
 
 // holdsLink says whether text has a link in it; an email address is not one.
@@ -218,7 +232,7 @@ func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, 
 	}
 	c.o.Logger.Info("the search was planned",
 		"search", p.search, "people", len(p.People), "groups", len(p.Groups), "newest", p.Newest,
-		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", p.web, "tools", p.tools, "task_news", p.news, "ms", time.Since(started).Milliseconds())
+		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", p.web, "tools", p.tools, "task_news", p.news, "changes_reminder", p.changesReminder, "ms", time.Since(started).Milliseconds())
 	return p, nil
 }
 
@@ -262,7 +276,7 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	}
 	p := needs{
 		Plan:   search.Plan{Query: raw.Query, People: raw.People, Groups: raw.Groups, Newest: raw.Newest},
-		search: raw.Search, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews,
+		search: raw.Search, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews, changesReminder: raw.ChangesReminder,
 	}
 	day := func(s string) time.Time {
 		t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(s), c.o.Zone)
@@ -273,6 +287,9 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	}
 	if (raw.Task == taskNews || raw.Task == taskAsks) && !slices.Contains(p.tools, tasksGroup) {
 		p.tools = append(p.tools, tasksGroup)
+	}
+	if raw.ChangesReminder && !slices.Contains(p.tools, remindersGroup) {
+		p.tools = append(p.tools, remindersGroup)
 	}
 	p.From, p.To = day(raw.From), day(raw.To)
 	if !p.To.IsZero() {

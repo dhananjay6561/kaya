@@ -119,8 +119,9 @@ type used struct {
 	groups []string
 	at     time.Time
 	asked  bool
-	// news says the tool that changes a task was offered with it.
-	news bool
+	// news says the tool that changes a task was offered with it, and changesReminder the one that
+	// stops a reminder.
+	news, changesReminder bool
 }
 
 // followUp is how long after an answer a message may be about what its tools did.
@@ -135,7 +136,7 @@ func (c *Chat) carry(n needs, now time.Time) needs {
 	if c.o.Unattended || now.Sub(c.last.at) > followUp || !c.last.asked && len(n.tools) > 0 {
 		return n
 	}
-	n.news = n.news || c.last.news
+	n.news, n.changesReminder = n.news || c.last.news, n.changesReminder || c.last.changesReminder
 	for _, g := range c.last.groups {
 		if !slices.Contains(n.tools, g) {
 			n.tools = append(n.tools, g)
@@ -144,9 +145,12 @@ func (c *Chat) carry(n needs, now time.Time) needs {
 	return n
 }
 
-// used notes what an answer called, for carry.
-func (c *Chat) used(calls []agent.Call, asked, news bool, now time.Time) {
-	u := used{at: now, asked: asked, news: news}
+// used notes what an answer called and was offered, for carry.
+func (c *Chat) used(calls []agent.Call, asked bool, offered *agent.Registry, now time.Time) {
+	u := used{at: now, asked: asked}
+	if offered != nil {
+		u.news, u.changesReminder = offered.Only(changes(tasksGroup)) != nil, offered.Only(changes(remindersGroup)) != nil
+	}
 	for _, call := range calls {
 		c.o.Tools.Only(func(t agent.Tool) bool {
 			if t.Name == call.Tool && len(t.Groups) > 0 && !slices.Contains(u.groups, t.Groups[0].Name) {
@@ -229,9 +233,10 @@ func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 		if excerpts && (t.Outbound || t.Unasked) {
 			return false
 		}
-		// Text planted in a task is read when the tasks are listed, so nothing that changes one is
-		// there unless the message itself was about a change, or follows up on one.
-		if changesTasks(t) && !n.news {
+		// Text planted in a task or a reminder is read when they are listed, so nothing that changes
+		// one is there unless the message itself was about a change, or follows up on one.
+		asked := n.news && changes(tasksGroup)(t) || n.changesReminder && changes(remindersGroup)(t)
+		if t.Unasked && !asked {
 			return false
 		}
 		return t.In(n.tools) || len(t.Groups) == 0 && !n.search
@@ -245,9 +250,9 @@ func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 	return chosen
 }
 
-// changesTasks says whether a tool changes the tasks Kaya carries.
-func changesTasks(t agent.Tool) bool {
-	return t.Unasked && len(t.Groups) > 0 && t.Groups[0].Name == tasksGroup
+// changes tells the tools that change what a group keeps, such as tasks, with no yes.
+func changes(group string) func(agent.Tool) bool {
+	return func(t agent.Tool) bool { return t.Unasked && len(t.Groups) > 0 && t.Groups[0].Name == group }
 }
 
 // notOffered tells the model what it can do with tools this message came without, so it never says
@@ -261,8 +266,11 @@ func (c *Chat) notOffered(offered *agent.Registry) string {
 	}
 	var can []string
 	for _, g := range c.o.Tools.Groups() {
-		if offered == nil || offered.Only(own(g)) == nil {
+		switch changing := changes(remindersGroup); {
+		case offered == nil || offered.Only(own(g)) == nil:
 			can = append(can, g.Can)
+		case g.Name == remindersGroup && c.o.Tools.Only(changing) != nil && offered.Only(changing) == nil:
+			can = append(can, "stop or change a reminder that is set")
 		}
 	}
 	if len(can) == 0 {
@@ -380,7 +388,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			return completion, err
 		}
 		if o.Tools != nil {
-			c.used(res.Calls, proposed != nil, offered != nil && offered.Only(changesTasks) != nil, now)
+			c.used(res.Calls, proposed != nil, offered, now)
 		}
 		calls := make([]string, len(res.Calls))
 		for i, call := range res.Calls {
@@ -475,7 +483,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			toolTokens, others = c.toolTokens(offered), c.notOffered(offered)
 			// News of a task is matched against the open ones by the model, so they are read for it
 			// first: left to the model, even when made to, it can take the news for small talk.
-			if forced == "" && p.news && offered != nil && offered.Only(changesTasks) != nil {
+			if forced == "" && p.news && offered != nil && offered.Only(changes(tasksGroup)) != nil {
 				news = !p.unplanned
 				switch {
 				case p.unplanned:

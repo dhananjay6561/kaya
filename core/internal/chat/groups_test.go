@@ -158,7 +158,7 @@ func TestAFollowUpGetsTheToolsTheLastAnswerUsed(t *testing.T) {
 		at := now
 		stub := llm.NewStub(llm.StubOptions{Reply: planning(c.plan, "ok")})
 		chat := newChat(t, Options{LLM: stub, Tools: groupedTools(t), Excerpts: found(), Now: func() time.Time { return at }})
-		chat.used([]agent.Call{{Tool: "sheet_read"}}, c.asked, false, at)
+		chat.used([]agent.Call{{Tool: "sheet_read"}}, c.asked, nil, at)
 		at = at.Add(c.later)
 		reply(t, chat, "no, 14")
 		var got []string
@@ -218,9 +218,82 @@ func TestAQuestionAboutTasksDoesNotBringTheToolThatChangesThem(t *testing.T) {
 		if news {
 			want = append(want, "update_task")
 		}
-		c.used([]agent.Call{{Tool: "open_tasks"}}, false, news, now)
+		c.used([]agent.Call{{Tool: "open_tasks"}}, false, c.choose(needs{tools: []string{tasksGroup}, news: news}, false), now)
 		if got := names(needs{}); !slices.Equal(got, want) {
 			t.Errorf("a short follow-up to a message with news %v was offered %v", news, got)
+		}
+	}
+}
+
+func TestAReminderIsStoppedOnlyWhenTheMessageAsksForIt(t *testing.T) {
+	group := []agent.Group{{Name: remindersGroup, Use: "a reminder", Can: "set reminders"}}
+	params := json.RawMessage(`{"type":"object"}`)
+	registry, err := agent.NewRegistry(
+		agent.Tool{Name: "list_reminders", Description: "d", Parameters: params, Untrusted: true, Groups: group, Run: noRun},
+		agent.Tool{Name: "cancel_reminder", Description: "d", Parameters: params, Unasked: true, Groups: group, Run: noRun},
+		agent.Tool{Name: "gmail_search", Description: "d", Parameters: params, Untrusted: true, Groups: []agent.Group{mailTools}, Run: noRun},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const held = "stop or change a reminder that is set"
+	plan := func(changes bool, groups ...string) string {
+		return fmt.Sprintf(`{"search":false,"tools":%s,"changes_reminder":%t}`, jsonList(append([]string{}, groups...)), changes)
+	}
+	for _, c := range []struct {
+		name  string
+		plans []string
+		want  []string
+		held  bool
+	}{
+		{"asking which are set", []string{plan(false, "reminders")}, []string{"list_reminders"}, true},
+		{"asking to stop one", []string{plan(true, "reminders")}, []string{"cancel_reminder", "list_reminders"}, false},
+		{"asking to stop one, no group named", []string{plan(true)}, []string{"cancel_reminder", "list_reminders"}, false},
+		{"mail and reminders", []string{plan(false, "mail", "reminders")}, []string{"gmail_search", "list_reminders"}, true},
+		{"a plan that failed", []string{"not json"}, nil, false},
+		{"a short follow-up to a list", []string{plan(false, "reminders"), plan(false)}, []string{"list_reminders"}, true},
+		{"a short follow-up to stopping one", []string{plan(true, "reminders"), plan(false)}, []string{"cancel_reminder", "list_reminders"}, false},
+		{"a list after stopping one", []string{plan(true, "reminders"), plan(false, "reminders")}, []string{"list_reminders"}, true},
+	} {
+		var offered []string
+		var system string
+		asked := -1
+		m := roomy{&scripted{responses: func(r llm.Request) (llm.Completion, error) {
+			if r.Schema != nil {
+				asked++
+				return llm.Completion{Text: c.plans[asked], FinishReason: llm.FinishStop}, nil
+			}
+			if r.Messages[len(r.Messages)-1].Role == llm.ToolRole {
+				return llm.Completion{Text: "ok", FinishReason: llm.FinishStop}, nil
+			}
+			offered, system = nil, r.Messages[0].Content
+			for _, s := range r.Tools {
+				offered = append(offered, s.Name)
+			}
+			if asked < len(c.plans)-1 {
+				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c", Name: "list_reminders", Arguments: "{}"}}, FinishReason: llm.FinishToolCalls}, nil
+			}
+			return llm.Completion{Text: "ok", FinishReason: llm.FinishStop}, nil
+		}}}
+		bot := newChat(t, Options{LLM: m, Tools: registry, Excerpts: found()})
+		for range c.plans {
+			reply(t, bot, "q")
+		}
+		slices.Sort(offered)
+		if !slices.Equal(offered, c.want) || strings.Contains(system, held) != c.held {
+			t.Errorf("%s: offered %v, want %v; told it can stop one later %v", c.name, offered, c.want, strings.Contains(system, held))
+		}
+	}
+}
+
+func TestThePlannerIsAskedAboutRemindersOnlyWhenThereAreTools(t *testing.T) {
+	for _, c := range []struct {
+		groups []agent.Group
+		want   bool
+	}{{[]agent.Group{mailTools}, false}, {[]agent.Group{mailTools, reminderTools}, true}} {
+		told, schema := toolPlanning(c.groups)
+		if !json.Valid(schema) || strings.Contains(told, "changes_reminder") != c.want || strings.Contains(string(schema), `"tools","changes_reminder"]`) != c.want {
+			t.Errorf("%d groups: told %s\nschema %s", len(c.groups), told, schema)
 		}
 	}
 }
