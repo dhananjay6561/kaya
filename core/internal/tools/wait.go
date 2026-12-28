@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/google"
@@ -81,6 +82,9 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 				return watching(ctx, w, zone), nil
 			}
 			w := watch.Wait{Kind: args.Kind, Who: strings.TrimSpace(args.From), About: strings.TrimSpace(args.About), Every: args.Every, Item: args.Task}
+			if repeats(w.About, w.Who, w.Kind) {
+				w.About = ""
+			}
 			if w.Who == "" && (w.Kind == watch.Message || w.About == "") {
 				return "", agent.Problemf("say who it is to come from; ask them if they did not say")
 			}
@@ -285,6 +289,22 @@ func (m WatchedMail) pages(ctx context.Context, email, query string) ([]google.M
 
 // queryWords are the words of s with only letters, digits and what an address holds, so none is read
 // as a filter or an operator.
+// repeats says whether about only says again who it is from ("HR ka mail" from HR): kept, it would
+// make anything that mentions them fit.
+func repeats(about, who, kind string) bool {
+	names := strings.Fields(strings.ToLower(who))
+	again, more := false, false
+	for _, word := range strings.Fields(strings.ToLower(about)) {
+		switch {
+		case slices.Contains(names, word):
+			again = true
+		case word != kind && utf8.RuneCountInString(word) > 2:
+			more = true
+		}
+	}
+	return again && !more
+}
+
 func queryWords(s string) []string {
 	words := strings.FieldsFunc(s, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && !strings.ContainsRune("@._+", r)

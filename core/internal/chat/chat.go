@@ -500,6 +500,16 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 					first = "open_tasks"
 				}
 			}
+			// What is kept is read before it is told: left to the model, it once said no reminder was
+			// set, without looking, when three were.
+			if forced == "" && first == "" && offered != nil {
+				switch {
+				case p.asksReminders && slices.Contains(offered.Names(), "list_reminders"):
+					first = "list_reminders"
+				case p.asksTasks && slices.Contains(offered.Names(), "open_tasks"):
+					first = "open_tasks"
+				}
+			}
 		}
 	}
 	// A question about their chats is answered from what the search found, never from an old
