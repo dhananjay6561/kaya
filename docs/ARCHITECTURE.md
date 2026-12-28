@@ -707,7 +707,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   said morning, and a task much like an open one is shown to the model before a second is made. The
   line under the answer is written from what was stored. The planner answers outright whether the
   message asks about tasks, tells news of one, or neither, with the names of the open ones (masked)
-  beside it. Asking brings `open_tasks`; only news, or a short follow-up to news, brings `update_task`, since
+  beside it. Asking brings `open_tasks`, which code runs before the model answers, as it runs `list_reminders` when DJ asks what is set: left to the model, it once said none were set without looking; only news, or a short follow-up to news, brings `update_task`, since
   text planted in a task is read when tasks are listed, and it is never offered next to chat
   excerpts. With news, while tasks are open, code reads them before the model is asked, so the news is matched to one. If she then changes no task she is asked once more, and an answer that still changed none says so. If the plan fails while tasks are open, the task tools are offered. Planted text could still
   talk her out of naming another task, so when DJ asks what is open, code adds each task she carries that
@@ -736,7 +736,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
 - **Waiting for a mail or a message.** "HR ka mail aate hi bata dena" makes a wait (`wait_for`, table
   `waits`): a mail or a WhatsApp chat, from whom, about what, the next one or every one, for 30 days
   unless DJ says otherwise, and the task it is for. Every word of three letters or more in who and what must be his own, so nothing he
-  only read can pick whom to watch. What came since he sent the message counts. `open_tasks` lists the waits, and `stop_waiting` is offered like
+  only read can pick whom to watch. A subject that only repeats the sender ("HR ka mail" from HR) is dropped, or every advert that mentions HR would fit. What came since he sent the message counts. `open_tasks` lists the waits, and `stop_waiting` is offered like
   `update_task`, only with news. The watcher, under its own advisory lock, looks at the chats
   every 30 seconds and at Gmail every 2 minutes, in each account Kaya may read; one that fails holds up neither the others nor the other waits.
   Each thing that came is kept once in `wait_news`. Only a mail from the very address or site DJ named, or a message in a chat with no
