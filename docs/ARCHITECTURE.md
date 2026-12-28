@@ -44,6 +44,7 @@ kaya/
 │       ├── alerts/         heads-ups in DJ's own chat: the alerter and the /alerts switch
 │       ├── actions/        confirm-before-act: pending actions, DJ's yes or no, running them
 │       ├── jobs/           reminders and scheduled jobs: the schedule maths, the store, the scheduler
+│       ├── watch/          what DJ asked to be told of when it comes: the waits, the watcher, the judge
 │       ├── work/           the tasks Kaya carries: the store, what a chat message may start, the chaser
 │       ├── voice/          voice notes: the Groq speech client and the transcribing worker
 │       ├── documents/      files read: the extract client, the store (pieces embedded, found by
@@ -219,7 +220,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `alerts` and `alerting` (heads-ups for DJ and the `/alerts` switch), `pending_actions` (what
   Kaya would do elsewhere, waiting for DJ's yes; the gateway may only read it), `jobs` and
   `job_runs` (reminders and scheduled jobs, and each time one fired), `work_items`, `work_links` and
-  `work_messages` (the tasks Kaya carries, what each is about, and what she says about it), `transcripts` and
+  `work_messages` (the tasks Kaya carries, what each is about, and what she says about it), `waits` and
+  `wait_news` (the mails and messages she watches for, and what came), `transcripts` and
   `transcribing` (what voice notes said, and where transcribing started), `documents`,
   `document_chunks` and `document_reading` (the text of files read, its embedded pieces, and where
   reading photos started), `pause_state`, and
@@ -731,6 +733,21 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   chat is chased at most 3 times a day, however often it moves. Each message has one key (`work:<id>:<tries>`), a failed send is tried again for about a day, stale
   ones are passed over, and nothing goes out while Kaya is paused. The last 5 messages of 12 hours
   join the conversation like alerts, so "ho gaya" or "drop it" has its task in context (decision 133).
+- **Waiting for a mail or a message.** "HR ka mail aate hi bata dena" makes a wait (`wait_for`, table
+  `waits`): a mail or a WhatsApp chat, from whom, about what, the next one or every one, for 30 days
+  unless DJ says otherwise, and the task it is for. Who and what must be his own words, so nothing he
+  only read can pick whom to watch. `open_tasks` lists the waits, and `stop_waiting` is offered like
+  `update_task`, only with news. The watcher, under its own advisory lock, looks at the chats
+  every 30 seconds and at Gmail every 2 minutes, in every account that can be read, with the read scope
+  Kaya already has. Each thing that came is kept once in `wait_news`. One from the right sender with
+  no subject asked for is told at once; otherwise the routine model judges it, masked and as data:
+  mails one by one, since their senders are strangers to each other, messages of a chat up to 20 a call. If the
+  model fails it is left alone for 5 minutes, and what is still unjudged after 15 is told as a maybe
+  while the wait goes on. Each look at mail starts 10 minutes before the last one that was read
+  and settled in full, so nothing is missed when Kaya was off, paused or offline. DJ hears when mail
+  cannot be read (after an hour, or at once when an account must be connected again; once a day) and
+  when the time is up. The message is written by code. When the wait is for a task it asks whether that is
+  done and never closes it: only his answer does. Closing the task ends the wait (decision 135).
 - **Voice notes.** One worker in core, under its own advisory lock, every 3 seconds while not
   paused, takes new live voice notes stored after `transcribing.started_after` that have no
   transcript, DJ's own commands first: for one whose file is still `remote` it adds a
