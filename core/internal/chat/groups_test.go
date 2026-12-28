@@ -534,10 +534,10 @@ func TestWhatIsKeptIsReadBeforeItIsTold(t *testing.T) {
 		t.Fatal(err)
 	}
 	for answer, want := range map[string][]string{
-		`{"task":"reminders","tools":[],"search":false}`:                                    {"list_reminders"},
-		`{"task":"asks","tools":[],"search":false}`:                                         {"open_tasks"},
-		`{"task":"none","tools":["reminders"],"search":false}`:                              nil,
-		`{"task":"reminders","tools":["reminders"],"search":false,"changes_reminder":true}`: nil,
+		`{"task":"reminder_list","tools":[],"search":false}`:                                    {"list_reminders"},
+		`{"task":"asks","tools":[],"search":false}`:                                             {"open_tasks"},
+		`{"task":"none","tools":["reminders"],"search":false}`:                                  nil,
+		`{"task":"reminder_list","tools":["reminders"],"search":false,"changes_reminder":true}`: nil,
 	} {
 		read = nil
 		m := roomy{&scripted{responses: func(req llm.Request) (llm.Completion, error) {
