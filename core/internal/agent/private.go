@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 type privateKey struct{}
@@ -138,6 +139,19 @@ func OwnerWrote(ctx context.Context, link string) bool {
 // WithOwnerWords returns ctx carrying what DJ wrote, for running a tool outside the loop.
 func WithOwnerWords(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
+}
+
+type askedKey struct{}
+
+// WithAskedAt returns ctx carrying when DJ sent the message being answered.
+func WithAskedAt(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, askedKey{}, at)
+}
+
+// AskedAt is when DJ sent the message being answered, zero when that is not known.
+func AskedAt(ctx context.Context) time.Time {
+	at, _ := ctx.Value(askedKey{}).(time.Time)
+	return at
 }
 
 // StrangeLinks is the links in text that DJ did not write and that are not among known, each

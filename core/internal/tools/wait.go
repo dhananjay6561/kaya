@@ -18,7 +18,8 @@ import (
 
 // WaitBook keeps what DJ asked Kaya to watch for.
 type WaitBook interface {
-	Add(ctx context.Context, w watch.Wait) (watch.Wait, bool, error)
+	Add(ctx context.Context, w watch.Wait, asked time.Time) (watch.Wait, bool, error)
+	Again(ctx context.Context, id int64, until time.Time) (watch.Wait, bool, error)
 	Waiting(ctx context.Context) ([]watch.Wait, error)
 	Stop(ctx context.Context, id int64) (watch.Wait, bool, error)
 }
@@ -36,16 +37,17 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 		Groups: []agent.Group{tasksGroup},
 		Description: "Watch for a mail or WhatsApp message the owner expects and tell them the moment it comes (\"HR ka mail aate hi bata dena\", " +
 			"\"let me know when Kabir replies\"). You keep watching on your own; set no reminder for it. If it is about a task you carry, " +
-			"give that task's number.",
+			"give that task's number. When they say what came is not the one, or to keep watching after the time ran out, give again.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"kind": {"type": "string", "enum": ["mail", "message"], "description": "message is WhatsApp; mail when they say mail, or it comes from a company, a site or an office."},
 				"from": {"type": "string", "description": "Who it is to come from, in their words: a person, a company or a mail address."},
-				"about": {"type": "string", "description": "What it is to be about, only if they said; leave it out for anything from them."},
+				"about": {"type": "string", "description": "What it is to be about, only if they said, as the one to three words such a mail or message would hold; leave it out for anything from them."},
 				"every": {"type": "boolean", "description": "true only when they want to hear of each one, not just the next."},
 				"days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "How many days to watch, only if they said."},
-				"task": {"type": "integer", "minimum": 1, "description": "The number of the task it is for, from open_tasks."}
+				"task": {"type": "integer", "minimum": 1, "description": "The number of the task it is for, from open_tasks."},
+				"again": {"type": "integer", "minimum": 1, "description": "Go on with a watch that ended: its number (w3 is 3) from what you told them."}
 			},
 			"required": ["kind"],
 			"additionalProperties": false
@@ -57,10 +59,25 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 				Kind, From, About string
 				Every             bool
 				Days              int
-				Task              int64
+				Task, Again       int64
 			}
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
+			}
+			days := waitDays
+			if args.Days > 0 {
+				days = args.Days
+			}
+			until := now().AddDate(0, 0, days)
+			if args.Again > 0 {
+				w, ok, err := book.Again(ctx, args.Again, until)
+				if err != nil {
+					return "", err
+				}
+				if !ok {
+					return "", agent.Problemf("there is no watch w%d to go on with; set a new one", args.Again)
+				}
+				return watching(ctx, w, zone), nil
 			}
 			w := watch.Wait{Kind: args.Kind, Who: strings.TrimSpace(args.From), About: strings.TrimSpace(args.About), Every: args.Every, Item: args.Task}
 			if w.Who == "" && (w.Kind == watch.Message || w.About == "") {
@@ -68,8 +85,8 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 			}
 			// Whom to watch is only ever the owner's choice, never one read in someone's message.
 			for _, said := range []string{w.Who, w.About} {
-				if said != "" && !ownerSaid(ctx, said) {
-					return "", agent.Problemf("%q is not in what they wrote; use their own words for who and what to watch for", said)
+				if word := agent.NotOwnerWord(ctx, said); word != "" {
+					return "", agent.Problemf("they did not write %q; use only their own words for who and what to watch for", word)
 				}
 			}
 			switch w.Kind {
@@ -97,31 +114,30 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 			if len(on) >= maxWaits {
 				return "", agent.Problemf("you already watch for %d things; ask them which to stop first", len(on))
 			}
-			days := waitDays
-			if args.Days > 0 {
-				days = args.Days
+			w.Until = until
+			asked := agent.AskedAt(ctx)
+			if asked.IsZero() {
+				asked = now()
 			}
-			w.Until = now().AddDate(0, 0, days)
-			made, added, err := book.Add(ctx, w)
+			made, added, err := book.Add(ctx, w, asked)
 			if errors.Is(err, work.ErrNotOpen) {
 				return "", agent.Problemf("no open task #%d is carried; leave task out, or use open_tasks to find the number", args.Task)
 			}
 			if err != nil {
 				return "", err
 			}
-			agent.AddNote(ctx, "👀 Watching for "+made.What()+", till "+made.Until.In(zone).Format("Mon 2 Jan"))
 			if !added {
+				watching(ctx, made, zone)
 				return "You watch for that already. It is shown under your answer.", nil
 			}
-			return "Watching. You will tell them by yourself when it comes, and if the time runs out. It is shown under your answer, so answer in a few words.", nil
+			return watching(ctx, made, zone), nil
 		},
 	}
 }
 
-// ownerSaid says whether DJ wrote one of the words of s himself, short ones like HR included.
-func ownerSaid(ctx context.Context, s string) bool {
-	return slices.ContainsFunc(strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) }),
-		func(w string) bool { return len([]rune(w)) > 1 && agent.OwnerWroteToken(ctx, w) }) || agent.OwnerWroteAddress(ctx, s)
+func watching(ctx context.Context, w watch.Wait, zone *time.Location) string {
+	agent.AddNote(ctx, "👀 Watching for "+w.What()+", till "+w.Until.In(zone).Format("Mon 2 Jan"))
+	return "Watching. You will tell them by yourself when it comes, and if the time runs out. It is shown under your answer, so answer in a few words."
 }
 
 func canReadMail(ctx context.Context, accounts GoogleLister) error {
@@ -191,7 +207,10 @@ type WatchedMail struct {
 	Accounts GoogleLister
 }
 
-const watchedMails = 25
+const (
+	watchedMails = 25
+	watchedPages = 8
+)
 
 // Since looks in every account that can be read. One that was connected and is refused now fails the
 // look, since what DJ waits for may be there, but the others are looked at all the same.
@@ -204,18 +223,17 @@ func (m WatchedMail) Since(ctx context.Context, who, about string, since time.Ti
 	var failed error
 	left, read := false, 0
 	for _, a := range all {
+		if !a.Has(google.ScopeMailRead) {
+			continue
+		}
 		if a.Broken {
 			failed = watch.ErrNoMail
 			continue
 		}
-		if !a.Has(google.ScopeMailRead) {
-			continue
-		}
 		read++
-		found, more, err := m.Mail.Search(ctx, a.Email, watchQuery(who, about, since), watchedMails)
-		if err != nil {
+		found, more, err := m.pages(ctx, a.Email, watchQuery(who, about, since))
+		if err != nil && failed == nil {
 			failed = err
-			continue
 		}
 		left = left || more
 		for _, f := range found {
@@ -223,8 +241,8 @@ func (m WatchedMail) Since(ctx context.Context, who, about string, since time.Ti
 				continue
 			}
 			out = append(out, watch.Found{
-				Ref: a.Email + ":" + f.ID, At: f.At, Unsure: !fromWho(f.From, who),
-				Line: sender(f.From) + mark(f) + "\n" + cmpOr(shown(f.Subject, 120), "(no subject)") + "\n" + shown(f.Snippet, 200),
+				Ref: a.Email + ":" + f.ID, At: f.At, Unsure: !sentBy(f.From, who), Forged: f.Unconfirmed,
+				Line: watch.Theirs(sender(f.From), 160) + mark(f) + ": “" + cmpOr(watch.Theirs(f.Subject, 120), "(no subject)") + "”, “" + watch.Theirs(f.Snippet, 200) + "”",
 			})
 		}
 	}
@@ -233,6 +251,35 @@ func (m WatchedMail) Since(ctx context.Context, who, about string, since time.Ti
 	}
 	slices.SortStableFunc(out, func(a, b watch.Found) int { return b.At.Compare(a.At) })
 	return out, left, failed
+}
+
+// pages are the mails that match, newest first, up to watchedPages searches; more says older ones
+// are left.
+func (m WatchedMail) pages(ctx context.Context, email, query string) ([]google.MailSummary, bool, error) {
+	var out []google.MailSummary
+	seen := map[string]bool{}
+	page := query
+	for range watchedPages {
+		found, more, err := m.Mail.Search(ctx, email, page, watchedMails)
+		if err != nil {
+			return out, false, err
+		}
+		fresh := false
+		for _, f := range found {
+			if !seen[f.ID] {
+				seen[f.ID], fresh = true, true
+				out = append(out, f)
+			}
+		}
+		if !more {
+			return out, false, nil
+		}
+		if !fresh {
+			break
+		}
+		page = fmt.Sprintf("%s before:%d", query, out[len(out)-1].At.Unix()+1)
+	}
+	return out, true, nil
 }
 
 // queryWords are the words of s with only letters, digits and what an address holds, so none is read
@@ -244,13 +291,12 @@ func queryWords(s string) []string {
 	return slices.DeleteFunc(words, func(w string) bool { return w == "OR" || w == "AND" || w == "AROUND" || strings.Trim(w, "@._+") == "" })
 }
 
-// fromWho says whether every word of who is a word of a mail's From.
-func fromWho(from, who string) bool {
-	split := func(s string) []string {
-		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) })
-	}
-	in, wanted := split(from), split(who)
-	return len(wanted) > 0 && !slices.ContainsFunc(wanted, func(w string) bool { return !slices.Contains(in, w) })
+// sentBy says whether who is the very address a mail came from, or its site. A name settles nothing:
+// anyone can call themselves HR.
+func sentBy(from, who string) bool {
+	address := google.Address(from)
+	who = strings.ToLower(strings.TrimSpace(who))
+	return address != "" && (who == address || strings.Contains(who, ".") && who == address[strings.LastIndex(address, "@")+1:])
 }
 
 // watchQuery is the Gmail search for a wait. A name may stand only in the mail itself ("HR" in how it
@@ -260,5 +306,5 @@ func watchQuery(who, about string, since time.Time) string {
 	if from := strings.Join(queryWords(who), " "); from != "" {
 		return query + "{from:(" + from + ") (" + from + ")}"
 	}
-	return query + "{" + strings.Join(queryWords(about), " ") + "}"
+	return query + "(" + strings.Join(queryWords(about), " ") + ")"
 }
