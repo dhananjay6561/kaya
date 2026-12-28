@@ -201,7 +201,7 @@ func TestAnExpectedMailIsToldOnceAndItsTaskIsOnlyAskedAbout(t *testing.T) {
 		t.Error("the task was closed without a yes")
 	}
 	past, err := Recent(bg, r.core, r.now.Add(-time.Hour), 5)
-	if err != nil || len(past) != 1 || !past[0].Unasked || !strings.Contains(past[0].Answer, "Mail came") {
+	if err != nil || len(past) != 1 || !past[0].Unasked || !strings.Contains(past[0].Answer, "Mail came") || !strings.Contains(past[0].Question, fmt.Sprintf("wait_for with again %d", w.ID)) {
 		t.Errorf("in the conversation: %+v, %v", past, err)
 	}
 
