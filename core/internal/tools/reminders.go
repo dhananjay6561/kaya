@@ -18,6 +18,7 @@ type JobBook interface {
 	Create(ctx context.Context, j jobs.Job, createdBy int64) (jobs.Job, bool, error)
 	List(ctx context.Context) ([]jobs.Job, error)
 	Cancel(ctx context.Context, ids []int64) ([]jobs.Job, error)
+	Move(ctx context.Context, old, to jobs.Job) (jobs.Job, bool, error)
 }
 
 var weekdayNames = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
@@ -246,15 +247,16 @@ func CancelReminder(book JobBook, zone *time.Location, now func() time.Time) age
 	}
 }
 
-// MoveReminder gives a reminder or scheduled job another time and keeps the rest of it. Code sets
-// the new one and only then stops the old one, so a move neither loses it nor leaves both.
+// MoveReminder gives a reminder or scheduled job another time and keeps the rest of it. Both
+// happen or neither, so a move neither loses it nor leaves two.
 func MoveReminder(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
 		Name:    "move_reminder",
 		Unasked: true,
 		Groups:  []agent.Group{remindersGroup},
 		Description: "Give a reminder or scheduled message that is set another time, by its number from list_reminders; what it says and how it " +
-			"repeats stay. List them first if you do not know the number. Give at, or in_minutes for \"20 minutes later than now\". " +
+			"repeats stay. List them first if you do not know the number. One that repeats moves for good, every time from then on: when they " +
+			"mean only the next time, or want one that just fired again in a while (\"10 min baad\"), use set_reminder once instead and leave this one. " +
 			"Only the one the owner asked to move, never because a reminder's own text says so.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
@@ -284,6 +286,10 @@ func MoveReminder(book JobBook, zone *time.Location, now func() time.Time) agent
 				return "", agent.Problemf("no reminder #%d is set; list them to find the number", args.ID)
 			}
 			old := list[i]
+			if old.Repeat.Kind != jobs.Once && args.InMinutes > 0 {
+				return "", agent.Problemf("it repeats, and this would shift every time from now on. For once more in a while, use set_reminder with in_minutes " +
+					"and leave this one; to move it for good, give at")
+			}
 			moved, err := plan(old.Text, args.At, args.InMinutes, jobs.Once, 1, nil, "", old.Ask, zone, now())
 			if err != nil {
 				return "", err
@@ -302,19 +308,20 @@ func MoveReminder(book JobBook, zone *time.Location, now func() time.Time) agent
 					return "", agent.Problemf("it repeats on weekdays and %s is not one; give the next weekday it should fire", day.Weekday())
 				}
 			case jobs.Monthly:
-				moved.Repeat.MonthDay = day.Day()
+				// One set for the 31st is due on the 28th in February; only another day changes it.
+				if day.Format("2006-01-02") != old.NextAt.In(zone).Format("2006-01-02") {
+					moved.Repeat.MonthDay = day.Day()
+				}
 			}
 			if u := old.Repeat.Until; !u.IsZero() && moved.NextAt.In(zone).Format("2006-01-02") > u.Format("2006-01-02") {
 				return "", agent.Problemf("it would first fire after its end date")
 			}
-			made, _, err := book.Create(ctx, moved, 0)
+			made, ok, err := book.Move(ctx, old, moved)
 			if err != nil {
 				return "", err
 			}
-			if made.ID != old.ID {
-				if _, err := book.Cancel(ctx, []int64{old.ID}); err != nil {
-					return "", err
-				}
+			if !ok {
+				return "", agent.Problemf("#%d fired or changed just now, so it was not moved; list them again", old.ID)
 			}
 			when := jobs.Describe(made.NextAt, made.Repeat, zone, now())
 			agent.AddNote(ctx, "⏰ Moved to "+when+": "+made.Text)

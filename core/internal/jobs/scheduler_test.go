@@ -280,3 +280,44 @@ func TestAJobWithinAMinuteOfTheSameOneIsTheSame(t *testing.T) {
 		t.Fatalf("a different repeat was taken for the same job: %v %+v %v", made, other, err)
 	}
 }
+
+func TestAMoveReplacesTheJobOrChangesNothing(t *testing.T) {
+	r := newRig(t)
+	s := NewStore(r.db)
+	old := r.create(Job{Text: "Gym", Repeat: Repeat{Kind: Daily, Every: 1}, Clock: "18:00", NextAt: r.now.Add(time.Hour)})
+	to := old
+	to.Clock, to.NextAt = "21:00", r.now.Add(4*time.Hour)
+	list := func(want ...Job) {
+		t.Helper()
+		got, err := s.List(bg)
+		if err != nil || len(got) != len(want) {
+			t.Fatalf("jobs %+v, %v", got, err)
+		}
+		for i := range want {
+			if got[i].ID != want[i].ID || !got[i].NextAt.Equal(want[i].NextAt) || got[i].Clock != want[i].Clock {
+				t.Fatalf("job %+v, want %+v", got[i], want[i])
+			}
+		}
+	}
+	broken := to
+	broken.Repeat.Kind = "never"
+	if _, ok, err := s.Move(bg, old, broken); err == nil || ok {
+		t.Fatalf("a job that cannot be stored: moved %v, %v", ok, err)
+	}
+	list(old)
+	made, ok, err := s.Move(bg, old, to)
+	if err != nil || !ok || made.ID == old.ID {
+		t.Fatalf("moved %v to %+v, %v", ok, made, err)
+	}
+	list(made)
+	if _, ok, err := s.Move(bg, old, to); err != nil || ok {
+		t.Fatalf("one already moved: moved %v, %v", ok, err)
+	}
+	list(made)
+	stale := made
+	stale.NextAt = made.NextAt.Add(-24 * time.Hour)
+	if _, ok, err := s.Move(bg, stale, to); err != nil || ok {
+		t.Fatalf("one that fired since it was read: moved %v, %v", ok, err)
+	}
+	list(made)
+}

@@ -13,7 +13,22 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/jobs"
 )
 
-type jobBook struct{ jobs []jobs.Job }
+type jobBook struct {
+	jobs []jobs.Job
+	// fired says every job fires between being read and being moved.
+	fired bool
+}
+
+func (b *jobBook) Move(ctx context.Context, old, to jobs.Job) (jobs.Job, bool, error) {
+	if b.fired {
+		return jobs.Job{}, false, nil
+	}
+	if _, err := b.Cancel(ctx, []int64{old.ID}); err != nil {
+		return jobs.Job{}, false, err
+	}
+	b.jobs = append(b.jobs, to)
+	return to, true, nil
+}
 
 func (b *jobBook) Create(_ context.Context, j jobs.Job, _ int64) (jobs.Job, bool, error) {
 	for _, have := range b.jobs {
@@ -147,12 +162,13 @@ func TestMovingAReminderKeepsTheRestOfItAndLeavesOnlyOne(t *testing.T) {
 		repeat jobs.Repeat
 		args   string
 	}{
-		"no such reminder":       {jobs.Repeat{Kind: jobs.Once}, `{"id":8,"at":"2026-12-29 21:00"}`},
-		"no time":                {jobs.Repeat{Kind: jobs.Once}, `{"id":7}`},
-		"a time gone by":         {jobs.Repeat{Kind: jobs.Once}, `{"id":7,"at":"2026-12-28 09:00"}`},
-		"a day it does not have": {weekly(time.Tuesday, time.Friday), `{"id":7,"at":"2026-12-30 07:00"}`},
-		"a weekend for weekdays": {jobs.Repeat{Kind: jobs.Weekdays}, `{"id":7,"at":"2027-01-02 07:00"}`},
-		"past its end":           {jobs.Repeat{Kind: jobs.Daily, Until: at(30, 0)}, `{"id":7,"at":"2026-12-31 07:00"}`},
+		"no such reminder":             {jobs.Repeat{Kind: jobs.Once}, `{"id":8,"at":"2026-12-29 21:00"}`},
+		"no time":                      {jobs.Repeat{Kind: jobs.Once}, `{"id":7}`},
+		"a time gone by":               {jobs.Repeat{Kind: jobs.Once}, `{"id":7,"at":"2026-12-28 09:00"}`},
+		"a day it does not have":       {weekly(time.Tuesday, time.Friday), `{"id":7,"at":"2026-12-30 07:00"}`},
+		"a weekend for weekdays":       {jobs.Repeat{Kind: jobs.Weekdays}, `{"id":7,"at":"2027-01-02 07:00"}`},
+		"minutes for one that repeats": {jobs.Repeat{Kind: jobs.Daily}, `{"id":7,"in_minutes":10}`},
+		"past its end":                 {jobs.Repeat{Kind: jobs.Daily, Until: at(30, 0)}, `{"id":7,"at":"2026-12-31 07:00"}`},
 	} {
 		book := &jobBook{jobs: []jobs.Job{{ID: 7, Text: "Gym", Repeat: c.repeat, NextAt: at(29, 18)}}}
 		_, _, err := noted(t, MoveReminder(book, ist, clock), c.args)
@@ -161,9 +177,16 @@ func TestMovingAReminderKeepsTheRestOfItAndLeavesOnlyOne(t *testing.T) {
 			t.Errorf("%s: %v, jobs %+v", name, err, book.jobs)
 		}
 	}
-	book := &jobBook{jobs: []jobs.Job{{ID: 7, Text: "Gym", Repeat: jobs.Repeat{Kind: jobs.Once}, NextAt: at(28, 21)}}}
-	if _, _, err := noted(t, MoveReminder(book, ist, clock), `{"id":7,"at":"2026-12-28 21:00"}`); err != nil || len(book.jobs) != 1 {
-		t.Fatalf("moved to the time it has: %v, jobs %+v", err, book.jobs)
+	book := &jobBook{fired: true, jobs: []jobs.Job{{ID: 7, Text: "Gym", Repeat: jobs.Repeat{Kind: jobs.Once}, NextAt: at(28, 21)}}}
+	var problem *agent.Problem
+	if _, notes, err := noted(t, MoveReminder(book, ist, clock), `{"id":7,"at":"2026-12-28 22:00"}`); !errors.As(err, &problem) || len(notes) != 0 {
+		t.Fatalf("one that fired meanwhile: notes %q, %v", notes, err)
+	}
+	for args, day := range map[string]int{`{"id":7,"at":"2027-02-28 10:00"}`: 31, `{"id":7,"at":"2027-02-20 09:00"}`: 20} {
+		book := &jobBook{jobs: []jobs.Job{{ID: 7, Text: "Rent", Repeat: jobs.Repeat{Kind: jobs.Monthly, MonthDay: 31}, NextAt: time.Date(2027, 2, 28, 9, 0, 0, 0, ist)}}}
+		if _, _, err := noted(t, MoveReminder(book, ist, clock), args); err != nil || book.jobs[0].Repeat.MonthDay != day {
+			t.Errorf("%s: %v, jobs %+v", args, err, book.jobs)
+		}
 	}
 }
 

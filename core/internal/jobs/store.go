@@ -44,20 +44,52 @@ func scanJob(row pgx.CollectableRow) (Job, error) {
 
 func (s *Store) query(ctx context.Context, sql string, args ...any) ([]Job, error) {
 	var out []Job
-	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, sql, args...)
-		if err != nil {
-			return err
-		}
-		out, err = pgx.CollectRows(rows, scanJob)
+	err := s.db.InTx(ctx, func(tx pgx.Tx) (err error) {
+		out, err = queryIn(ctx, tx, sql, args...)
 		return err
 	})
 	return out, err
 }
 
+func queryIn(ctx context.Context, tx pgx.Tx, sql string, args ...any) ([]Job, error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanJob)
+}
+
 // Create schedules j to fire first at j.NextAt. A job just like an active one, same text, same
 // time and same repeat, is not made twice: the active one is returned, with false.
 func (s *Store) Create(ctx context.Context, j Job, createdBy int64) (Job, bool, error) {
+	var made Job
+	var created bool
+	err := s.db.InTx(ctx, func(tx pgx.Tx) (err error) {
+		made, created, err = createIn(ctx, tx, j, createdBy)
+		return err
+	})
+	return made, created, err
+}
+
+// Move stops old and schedules to in its place, both or neither; false when old fired, moved or
+// was stopped since it was read, and then nothing changes.
+func (s *Store) Move(ctx context.Context, old, to Job) (Job, bool, error) {
+	var made Job
+	var moved bool
+	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
+		gone, err := tx.Exec(ctx, `UPDATE jobs SET state = 'cancelled', next_at = NULL
+			WHERE id = $1 AND next_at = $2 AND state = 'active'`, old.ID, old.NextAt)
+		if err != nil || gone.RowsAffected() == 0 {
+			return err
+		}
+		moved = true
+		made, _, err = createIn(ctx, tx, to, 0)
+		return err
+	})
+	return made, moved && err == nil, err
+}
+
+func createIn(ctx context.Context, tx pgx.Tx, j Job, createdBy int64) (Job, bool, error) {
 	days := make([]int, len(j.Repeat.Days))
 	for i, d := range j.Repeat.Days {
 		days[i] = int(d)
@@ -73,7 +105,7 @@ func (s *Store) Create(ctx context.Context, j Job, createdBy int64) (Job, bool, 
 	if createdBy != 0 {
 		by = createdBy
 	}
-	same, err := s.query(ctx, `SELECT `+jobColumns+` FROM jobs
+	same, err := queryIn(ctx, tx, `SELECT `+jobColumns+` FROM jobs
 		WHERE state = 'active' AND lower(text) = lower($1) AND abs(extract(epoch FROM next_at - $2::timestamptz)) < 60
 		  AND repeat = $3 AND ask = $4 AND every = $5 AND weekdays = $6::smallint[]
 		  AND month_day IS NOT DISTINCT FROM $7::smallint AND until IS NOT DISTINCT FROM $8::date`,
@@ -84,7 +116,7 @@ func (s *Store) Create(ctx context.Context, j Job, createdBy int64) (Job, bool, 
 		}
 		return Job{}, false, err
 	}
-	made, err := s.query(ctx, `INSERT INTO jobs (text, ask, repeat, every, weekdays, month_day, local_time, until, next_at, created_by)
+	made, err := queryIn(ctx, tx, `INSERT INTO jobs (text, ask, repeat, every, weekdays, month_day, local_time, until, next_at, created_by)
 		VALUES ($1, $2, $3, $4, $5::smallint[], $6, $7, $8::date, $9, $10) RETURNING `+jobColumns,
 		strings.TrimSpace(j.Text), j.Ask, j.Repeat.Kind, max(j.Repeat.Every, 1), days, monthDay, j.Clock, until, j.NextAt, by)
 	if err != nil {
