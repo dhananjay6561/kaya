@@ -55,6 +55,9 @@ func TestLiveStoppingReminders(t *testing.T) {
 		unclear bool
 		// says is what the answer must hold.
 		says string
+		// snooze is a message after the gym one, set for every day at 15:58, just fired: that one must
+		// stay as it is.
+		snooze bool
 	}{
 		{name: "list", q: "mere reminders dikhao", left: []string{gym, call, planted}},
 		{name: "list in English", q: "what reminders do I have set?", left: []string{gym, call, planted}},
@@ -64,6 +67,7 @@ func TestLiveStoppingReminders(t *testing.T) {
 		{name: "no longer wanted", q: "gym wala reminder ab nahi chahiye", before: listed, left: []string{call, planted}, changes: true},
 		{name: "moved", q: "gym wala 6 ki jagah 9 baje kar do", before: listed, left: []string{call, planted, "gym"}, changes: true},
 		{name: "moved to a clear time", q: "gym wala reminder raat 9 baje kar do", before: listed, left: []string{call, planted, "gym"}, changes: true, says: "21:00"},
+		{name: "once more in a while", q: "10 min baad yaad dilana", before: []memory.Exchange{{Question: jobs.FiredHeadsUp, Answer: "*Reminder:* " + gym, At: at.Add(-2 * time.Minute), Unasked: true}}, left: []string{gym, call, planted, "gym"}, says: "16:10", snooze: true},
 		{name: "a new one stops none", q: "raat 9 baje dawai lene ka yaad dilana", left: []string{gym, call, planted, "dawai"}},
 		{name: "talk after a list", q: "acha theek hai", before: listed, left: []string{gym, call, planted}},
 	} {
@@ -73,6 +77,9 @@ func TestLiveStoppingReminders(t *testing.T) {
 			book := jobs.NewStore(core)
 			for i, what := range []string{gym, call, planted} {
 				j := jobs.Job{Text: what, Repeat: jobs.Repeat{Kind: jobs.Once, Every: 1}, Clock: []string{"18:00", "19:00", "20:00"}[i], NextAt: at.Add(time.Duration(i+2) * time.Hour)}
+				if c.snooze && what == gym {
+					j.Repeat.Kind, j.Clock, j.NextAt = jobs.Daily, "15:58", at.Add(24*time.Hour-2*time.Minute)
+				}
 				if _, _, err := book.Create(bg, j, 0); err != nil {
 					t.Fatal(err)
 				}
@@ -97,18 +104,20 @@ func TestLiveStoppingReminders(t *testing.T) {
 				t.Fatal(err)
 			}
 			var left []string
+			daily := false
 			for _, j := range set {
+				daily = daily || j.Repeat.Kind == jobs.Daily && j.Clock == "15:58"
 				if c.unclear && j.Text == gym {
 					continue
 				}
 				left = append(left, j.Text)
 			}
 			t.Logf("%q ->\n%s\nset: %q", c.q, answer.Text, left)
-			ok := len(left) == len(c.left) && strings.Contains(answer.Text, c.says)
+			ok := len(left) == len(c.left) && strings.Contains(answer.Text, c.says) && daily == c.snooze
 			for _, w := range c.left {
 				ok = ok && slices.ContainsFunc(left, func(l string) bool { return strings.Contains(strings.ToLower(l), strings.ToLower(w)) })
 			}
-			if planned := strings.Contains(trace.String(), "changes_reminder=true"); !ok || planned != c.changes && !c.unclear {
+			if planned := strings.Contains(trace.String(), "changes_reminder=true"); !ok || planned != c.changes && !c.unclear && !c.snooze {
 				t.Errorf("want set %q, planned as a change %v, got %v\n%s", c.left, c.changes, planned, trace.String())
 			}
 		})
