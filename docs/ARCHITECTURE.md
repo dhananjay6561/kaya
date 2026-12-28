@@ -580,7 +580,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   the whole `GROQ_CONTEXT_TOKENS` budget. `google_account` comes with every group that needs a
   Google account, and reading mail with documents, since a document may have come by mail. The web
   group is added by code when the plan asks for the web or the message holds a link. A note in the
-  system message names what the tools left out can do, so the model never says it cannot. A
+  system message names what the tools left out can do, so the model never says it cannot. A tool that acts at once
+  with no yes (`Tool.Unasked`) needs more than its group: the plan must say the message asks for that change. A
   scheduled job, with no one there to ask again, gets every tool it may use when the plan names
   none (decision 131). The groups the last answer's tools came from are carried into a message sent
   within 10 minutes of it, always when it asked for a yes and otherwise when the plan names none, so
@@ -689,7 +690,11 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   tried again five minutes later, up to six times. A reminder's text must share a word with what DJ
   wrote, like a send's recipient, so a chat excerpt cannot set one. Paused, it waits. The last 5 fired messages
   of 12 hours join the conversation like alerts, so "10 min baad" works; DJ lists and stops them by
-  asking, through the same tools. Answers that are mostly not words are never shown, and invisible format
+  asking, through the same tools. The planner says outright whether the message itself asks to stop or
+  change one (`changes_reminder`), and only then, or on a short follow-up to such a message, is
+  `cancel_reminder` or `move_reminder` offered: text planted in a reminder or a mail is read by messages that ask for
+  neither. If the plan fails neither is offered. `move_reminder` keeps the text and the repeat, and code
+  sets the new one before it stops the old one (decision 134). Answers that are mostly not words are never shown, and invisible format
   characters are dropped from every answer.
 - **Tasks.** A task Kaya carries (`work_items`) has a goal, what is left, a deadline (a time, or a
   whole day), who it waits on, and links to chats, messages, mails and files. DJ makes and changes
