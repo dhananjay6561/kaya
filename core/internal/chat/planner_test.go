@@ -97,6 +97,19 @@ func TestThePlannerKnowsTheTasksKayaCarries(t *testing.T) {
 	}
 }
 
+func TestAThingSomeoneToldThemOfIsLookedForInTheChats(t *testing.T) {
+	bot := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{})})
+	for plan, want := range map[string]bool{
+		`{"told_by_someone":true,"search":false,"tools":["sheets"]}`:  true,
+		`{"told_by_someone":false,"search":false,"tools":["sheets"]}`: false,
+		`{"told_by_someone":false,"search":true,"tools":[]}`:          true,
+	} {
+		if p, ok := bot.parse(plan); !ok || p.search != want {
+			t.Errorf("%s: search %v", plan, p.search)
+		}
+	}
+}
+
 func TestNewsOfATaskBringsTheTaskTools(t *testing.T) {
 	bot := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{})})
 	for _, c := range []struct {
@@ -104,9 +117,9 @@ func TestNewsOfATaskBringsTheTaskTools(t *testing.T) {
 		want []string
 		news bool
 	}{
-		{`{"task":"news","search":true,"tools":["messages"]}`, []string{"messages", "tasks"}, true},
-		{`{"task":"news","tools":["tasks"]}`, []string{"tasks"}, true},
-		{`{"task":"asks","tools":[]}`, []string{"tasks"}, false},
+		{`{"task":"task_news","search":true,"tools":["messages"]}`, []string{"messages", "tasks"}, true},
+		{`{"task":"task_news","tools":["tasks"]}`, []string{"tasks"}, true},
+		{`{"task":"task_list","tools":[]}`, []string{"tasks"}, false},
 		{`{"task":"none","tools":["mail"]}`, []string{"mail"}, false},
 		{`{"task":"none","tools":["tasks"]}`, []string{"tasks"}, false},
 	} {
