@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,8 +16,6 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/channel"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/pause"
-	"github.com/dhananjay6561/kaya/core/internal/text"
-	"github.com/dhananjay6561/kaya/core/internal/work"
 	"github.com/dhananjay6561/kaya/kit/logging"
 	"github.com/dhananjay6561/kaya/kit/store"
 )
@@ -28,13 +25,15 @@ type Sender interface {
 	Send(ctx context.Context, m channel.OutgoingMessage, o channel.SendOptions) (channel.SentMessage, error)
 }
 
-// Found is a mail that may be one DJ waits for. Line says who it is from and how it starts, made
-// safe to stand in a message from Kaya.
+// Found is something that came and may be what DJ waits for. Line says who it is from and how it
+// starts, as he is told, with what others wrote made safe by Theirs.
 type Found struct {
 	Ref, Line string
 	At        time.Time
-	// Unsure says only its words match who DJ named, not its sender, so it is judged first.
+	// Unsure says who it is from does not settle that it is from whom DJ named, so it is judged.
 	Unsure bool
+	// Forged says it may not be from who it says, so it never ends a wait.
+	Forged bool
 }
 
 // ErrNoMail says no connected Google account lets Kaya read mail.
@@ -72,16 +71,24 @@ const (
 	maxTries    = 28
 	// overlap is how far back each look at mail goes over what was seen, since mail can show up in a
 	// search a little after it came.
-	overlap   = 10 * time.Minute
-	maxLines  = 10
+	overlap  = 10 * time.Minute
+	maxLines = 10
+	// maxPassed is the most messages of one chat looked at in a step; the next step goes on.
 	maxPassed = 200
 	// maxJudged is the most messages of one chat judged in a call. Mails, whose senders are
 	// strangers to each other, are judged one by one.
 	maxJudged = 20
-	// judgeAgain is how long nothing is judged after the model failed, and judgeWithin how old what
-	// came may get unjudged before DJ is told that it may be the one.
-	judgeAgain  = 5 * time.Minute
-	judgeWithin = 15 * time.Minute
+	// maxAsked is the most calls to the judge in a day.
+	maxAsked = 150
+	// judgeAgain is how long a wait is not judged after the model failed for it, and judgeDown how
+	// long that may go on before DJ is told.
+	judgeAgain = 5 * time.Minute
+	judgeDown  = 15 * time.Minute
+	// settling is how long WhatsApp must have been connected, and Kaya awake, before a wait for a
+	// message may be over: what came meanwhile arrives a little after.
+	settling = 5 * time.Minute
+	// unheard is how long a voice note may go without its words before it is judged without them.
+	unheard = 15 * time.Minute
 )
 
 // Watcher looks for what DJ waits for and tells him.
@@ -90,11 +97,14 @@ type Watcher struct {
 	lock *store.Lock
 
 	mailAt, mailDown time.Time
-	// told is the day DJ was last told that mail cannot be read, and tries how often telling failed.
-	told  string
-	tries int
-	// judgeAt is when the judge may be asked again after a failure.
-	judgeAt time.Time
+	// failing is since when the judge fails for a wait, and next when it may be asked again.
+	failing, next map[int64]time.Time
+	// told is the day each notice last went out, and tries how often sending it failed.
+	told  map[string]string
+	tries map[string]int
+	// last is when the watcher last looked, and awake since when it has without a gap.
+	last, awake time.Time
+	turn        int
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -118,7 +128,10 @@ func NewWatcher(o Options) (*Watcher, error) {
 			*d.d = d.fallback
 		}
 	}
-	return &Watcher{o: o, lock: store.NewLock(o.DB, watcherLock)}, nil
+	return &Watcher{
+		o: o, lock: store.NewLock(o.DB, watcherLock), failing: map[int64]time.Time{}, next: map[int64]time.Time{},
+		told: map[string]string{}, tries: map[string]int{},
+	}, nil
 }
 
 // Start runs the watcher until Stop.
@@ -198,6 +211,10 @@ func (w *Watcher) Step(ctx context.Context) error {
 		return err
 	}
 	now := w.o.Now()
+	if w.last.IsZero() || now.Sub(w.last) > 2*time.Minute+w.o.RetryMax {
+		w.awake = now
+	}
+	w.last = now
 	// A wait for a task that was closed is over.
 	if _, err := w.o.DB.Exec(ctx, `UPDATE waits w SET state = 'stopped', ended_at = $1 FROM work_items i
 		WHERE w.state = 'waiting' AND i.id = w.item_id AND i.state <> 'open'`, now); err != nil {
@@ -227,6 +244,9 @@ func (w *Watcher) Step(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := w.stuck(ctx, waits, now); err != nil {
+		return err
+	}
 	if err := w.expire(ctx, now, unsettled); err != nil {
 		return err
 	}
@@ -237,58 +257,79 @@ func (w *Watcher) Step(ctx context.Context) error {
 // whether all of them are settled.
 func (w *Watcher) chat(ctx context.Context, wait Wait, now time.Time) (bool, error) {
 	var found []Found
+	settled, looked := true, 0
 	err := w.o.DB.InTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT m.id, m.sent_at, m.kind, coalesce(m.body, ''), coalesce(nullif(sc.saved_name, ''), nullif(sc.first_name, ''), '~' || nullif(sc.push_name, ''), '')
-			FROM messages m JOIN waits w ON w.id = $1 LEFT JOIN contacts sc ON sc.id = m.sender_id
-			WHERE m.chat_id = w.chat_id AND NOT m.from_me AND m.deleted_at IS NULL AND m.sent_at >= date_trunc('second', w.created_at)
-			  AND NOT EXISTS (SELECT 1 FROM wait_news n WHERE n.wait_id = w.id AND n.ref = m.id::text)
-			ORDER BY m.id LIMIT $2`, wait.ID, maxPassed)
+		rows, err := tx.Query(ctx, `SELECT m.wa_id || coalesce(':' || floor(extract(epoch FROM m.edited_at))::bigint, ''), m.sent_at, m.kind,
+				coalesce(nullif(m.body, ''), t.text, ''), coalesce(nullif(sc.saved_name, ''), nullif(sc.first_name, ''), '~' || nullif(sc.push_name, ''), ''),
+				m.kind IN ('voice', 'audio') AND t.message_id IS NULL AND m.created_at > $3
+			FROM waits w JOIN chats c ON c.id = w.chat_id OR c.contact_id = (SELECT id FROM contacts WHERE w.address IN (lid, pn) LIMIT 1)
+			JOIN messages m ON m.chat_id = c.id
+			LEFT JOIN contacts sc ON sc.id = m.sender_id LEFT JOIN transcripts t ON t.message_id = m.id
+			WHERE w.id = $1 AND NOT m.from_me AND m.deleted_at IS NULL AND m.sent_at >= date_trunc('second', w.created_at)
+			  AND NOT EXISTS (SELECT 1 FROM wait_news n WHERE n.wait_id = w.id AND split_part(n.ref, ':', 1) = m.wa_id
+				AND (n.kind <> 'other' OR n.ref = m.wa_id || coalesce(':' || floor(extract(epoch FROM m.edited_at))::bigint, '')))
+			ORDER BY m.id LIMIT $2`, wait.ID, maxPassed, w.o.Now().Add(-unheard))
 		if err != nil {
 			return err
 		}
-		found, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Found, error) {
-			var id int64
+		_, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Found, error) {
 			var kind, body, sender string
 			var f Found
-			err := row.Scan(&id, &f.At, &kind, &body, &sender)
-			f.Ref = strconv.FormatInt(id, 10)
-			if body = work.Plain(body); body == "" {
-				body = "(" + kind + ")"
+			var unheard bool
+			if err := row.Scan(&f.Ref, &f.At, &kind, &body, &sender, &unheard); err != nil {
+				return f, err
 			}
-			f.Line = cmpOr(work.Plain(sender), "Someone") + ": " + text.Clip(body, 200)
-			return f, err
+			looked++
+			if unheard {
+				settled = false
+				return f, nil
+			}
+			said := "(" + kind + ")"
+			if body = Theirs(body, 200); body != "" {
+				said = "“" + body + "”"
+			}
+			f.Line = cmpOr(Theirs(sender, 60), "Someone") + ": " + said
+			found = append(found, f)
+			return f, nil
 		})
 		return err
 	})
 	if err != nil {
 		return false, err
 	}
-	return w.keep(ctx, wait, found, now)
+	kept, err := w.keep(ctx, wait, found, now)
+	return kept && settled && looked < maxPassed, err
 }
 
 // mails looks for the mails DJ waits for. When mail cannot be read he is told, since a watch that
 // sees nothing would look like nothing came.
 func (w *Watcher) mails(ctx context.Context, waits []Wait, now time.Time) error {
-	var watched []string
+	waits = slices.DeleteFunc(slices.Clone(waits), func(wait Wait) bool { return wait.Kind != Mail })
+	watched := make([]string, len(waits))
+	for n, wait := range waits {
+		watched[n] = wait.What()
+	}
+	// A look that runs out of time starts with another wait next time.
+	w.turn++
+	started := time.Now()
 	var down error
-	for _, wait := range waits {
-		if wait.Kind != Mail {
-			continue
+	for n := range waits {
+		if down != nil && time.Since(started) > time.Minute {
+			break
 		}
-		watched = append(watched, wait.What())
-		if down != nil && !errors.Is(down, ErrNoMail) {
-			continue
-		}
+		wait := waits[(n+w.turn)%len(waits)]
 		var found []Found
 		var more bool
 		failed := ErrNoMail
 		if w.o.Mail != nil {
-			found, more, failed = w.o.Mail.Since(ctx, wait.Who, wait.About, wait.Checked.Add(-overlap))
+			look, cancel := context.WithTimeout(ctx, time.Minute)
+			found, more, failed = w.o.Mail.Since(look, wait.Who, wait.About, wait.Checked.Add(-overlap))
+			cancel()
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if failed != nil {
+		if failed != nil && !errors.Is(down, ErrNoMail) {
 			down = failed
 		}
 		// A mail that came before DJ asked is not what he waits for.
@@ -296,18 +337,15 @@ func (w *Watcher) mails(ctx context.Context, waits []Wait, now time.Time) error 
 		if err := w.o.DB.QueryRow(ctx, "SELECT created_at FROM waits WHERE id = $1", wait.ID).Scan(&created); err != nil {
 			return err
 		}
-		kept := found[:0]
-		for _, f := range found {
-			if !f.At.Before(created.Truncate(time.Second)) {
-				kept = append(kept, f)
-			}
-		}
-		if more && len(kept) == len(found) && len(kept) > 0 {
-			kept[0].Line += "\n(There may be more, check Gmail.)"
-		}
-		settled, err := w.keep(ctx, wait, kept, now)
+		found = slices.DeleteFunc(found, func(f Found) bool { return f.At.Before(created.Truncate(time.Second)) })
+		settled, err := w.keep(ctx, wait, found, now)
 		if err != nil {
 			return err
+		}
+		if more {
+			if err := w.notice(ctx, "more", "*Too many mails match "+wait.What()+"* for me to go through. I looked at the newest; check Gmail for the older ones.", now); err != nil {
+				return err
+			}
 		}
 		if settled && failed == nil {
 			if _, err := w.o.DB.Exec(ctx, "UPDATE waits SET checked_at = $2 WHERE id = $1", wait.ID, now); err != nil {
@@ -320,36 +358,84 @@ func (w *Watcher) mails(ctx context.Context, waits []Wait, now time.Time) error 
 		if !w.mailDown.IsZero() {
 			w.o.Logger.Info("mail can be read again")
 		}
-		w.mailDown, w.tries = time.Time{}, 0
+		w.mailDown = time.Time{}
 		return nil
 	}
 	if w.mailDown.IsZero() {
 		w.mailDown = now
 		w.o.Logger.Warn("mail could not be read for a wait; trying again", logging.Err(down))
 	}
-	if day := now.Format(time.DateOnly); w.told != day && (errors.Is(down, ErrNoMail) || now.Sub(w.mailDown) >= w.o.MailDown) {
-		words := "*I can't read your mail right now,* so I may miss " + list(watched) + ". I'll keep trying."
-		if errors.Is(down, ErrNoMail) {
-			words = "*I can't read all your mail,* so I may miss " + list(watched) + ". A Google account needs connecting again: ask me to, and I'll pick up where I left off."
-		}
-		_, err := w.o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: fmt.Sprintf("watch:mail:%s:%d", day, w.tries), Text: words},
-			channel.SendOptions{TTL: sendTTL, TextMayChange: true})
-		var failed *channel.SendFailedError
-		switch {
-		case errors.As(err, &failed):
-			w.tries++
-		case err != nil:
-			return err
-		default:
-			w.told = day
-		}
+	switch {
+	case errors.Is(down, ErrNoMail):
+		return w.notice(ctx, "mail", "*I can't read all your mail,* so I may miss "+list(watched)+". A Google account needs connecting again: ask me to, and I'll pick up where I left off.", now)
+	case now.Sub(w.mailDown) >= w.o.MailDown:
+		return w.notice(ctx, "mail", "*I can't read all your mail right now,* so I may miss "+list(watched)+". I'll keep trying and go through what came.", now)
 	}
 	return nil
 }
 
-// keep stores what came for a wait, each once, asking the judge first when its sender alone does not
-// settle it, and says whether all of it is settled. While the judge cannot be asked it is left for
-// later; what stays unjudged too long DJ is told of as a maybe, and the wait goes on.
+// notice tells DJ of something that keeps Kaya from watching, once a day for each kind.
+func (w *Watcher) notice(ctx context.Context, kind, words string, now time.Time) error {
+	day := now.UTC().Format(time.DateOnly)
+	if w.told[kind] == day {
+		return nil
+	}
+	_, err := w.o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: fmt.Sprintf("watch:%s:%s:%d", kind, day, w.tries[kind]), Text: words},
+		channel.SendOptions{TTL: sendTTL, TextMayChange: true})
+	var failed *channel.SendFailedError
+	switch {
+	case errors.As(err, &failed):
+		w.tries[kind]++
+		w.o.Logger.Warn("a notice about watching was not sent; trying again", "kind", kind, "error_code", failed.Code)
+		return nil
+	case err != nil:
+		return err
+	}
+	w.told[kind], w.tries[kind] = day, 0
+	return nil
+}
+
+// stuck tells DJ when the judge has failed for a while. What came stays for when it works again.
+func (w *Watcher) stuck(ctx context.Context, waits []Wait, now time.Time) error {
+	var unread []string
+	on := map[int64]bool{}
+	for _, wait := range waits {
+		on[wait.ID] = true
+		if since, ok := w.failing[wait.ID]; ok && now.Sub(since) >= judgeDown {
+			unread = append(unread, wait.What())
+		}
+	}
+	for id := range w.failing {
+		if !on[id] {
+			delete(w.failing, id)
+		}
+	}
+	for id := range w.next {
+		if !on[id] {
+			delete(w.next, id)
+		}
+	}
+	if len(unread) == 0 {
+		return nil
+	}
+	return w.notice(ctx, "judge", "*Something came, but I can't check it right now:* it may be "+list(unread)+". Have a look yourself if it's urgent; I'll go through it once I can.", now)
+}
+
+// ask counts one call to the judge for a wait and returns how many it has had today, or false when
+// the day's calls are spent, which DJ is told.
+func (w *Watcher) ask(ctx context.Context, wait Wait, now time.Time) (int, bool, error) {
+	day := now.UTC().Format(time.DateOnly)
+	var asked int
+	err := w.o.DB.QueryRow(ctx, `UPDATE waits SET asked = CASE WHEN asked_on = $2::date THEN asked ELSE 0 END + 1, asked_on = $2::date
+		WHERE id = $1 AND (SELECT coalesce(sum(asked), 0) FROM waits WHERE asked_on = $2::date) < $3 RETURNING asked`, wait.ID, day, maxAsked).Scan(&asked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, w.notice(ctx, "spent", "*A lot came today for "+wait.What()+",* more than I can check in a day. Have a look yourself if it's urgent; I'll go on tomorrow.", now)
+	}
+	return asked, err == nil, err
+}
+
+// keep stores what came for a wait, each once, and says whether all of it is settled. The judge is
+// asked first unless who sent it settles it; what it cannot be asked about stays for a later look.
 func (w *Watcher) keep(ctx context.Context, wait Wait, found []Found, now time.Time) (bool, error) {
 	fresh := make([]Found, 0, len(found))
 	for _, f := range found {
@@ -366,59 +452,66 @@ func (w *Watcher) keep(ctx context.Context, wait Wait, found []Found, now time.T
 		size = 1
 	}
 	settled := true
+	resting := now.Before(w.next[wait.ID])
 	for batch := range slices.Chunk(fresh, size) {
-		kinds := make([]string, len(batch))
-		for n := range kinds {
-			kinds[n] = "came"
-		}
+		right := slices.Repeat([]bool{true}, len(batch))
 		if wait.About != "" || batch[0].Unsure {
+			if resting {
+				settled = false
+				continue
+			}
+			asked, ok, err := w.ask(ctx, wait, now)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				resting, settled = true, false
+				continue
+			}
 			lines := make([]string, len(batch))
 			for n, f := range batch {
 				lines[n] = f.Line
 			}
-			var right []bool
-			err := errJudgeResting
-			if !now.Before(w.judgeAt) {
-				right, err = w.o.Judge(ctx, wait.What(), lines)
-				if ctx.Err() != nil {
-					return false, ctx.Err()
-				}
-				if err == nil && len(right) != len(batch) {
-					err = errors.New("the judge did not answer for each")
-				}
-				if err != nil {
-					w.o.Logger.Warn("could not judge what came for a wait; trying again later", "wait", wait.ID, logging.Err(err))
-					w.judgeAt = now.Add(judgeAgain)
-				}
+			right, err = w.o.Judge(ctx, wait.What(), lines)
+			if ctx.Err() != nil {
+				return false, ctx.Err()
 			}
-			for n, f := range batch {
-				switch {
-				case err == nil && !right[n]:
-					kinds[n] = "other"
-				case errors.Is(err, errJudgeResting) || err != nil && now.Sub(f.At) < judgeWithin:
-					kinds[n] = ""
-					settled = false
-				case err != nil:
-					kinds[n] = "maybe"
+			if err == nil && len(right) != len(batch) {
+				err = errors.New("the judge did not answer for each")
+			}
+			if err != nil {
+				w.o.Logger.Warn("could not judge what came for a wait; trying again later", "wait", wait.ID, logging.Err(err))
+				if w.failing[wait.ID].IsZero() {
+					w.failing[wait.ID] = now
 				}
+				w.next[wait.ID] = now.Add(judgeAgain)
+				resting, settled = true, false
+				continue
+			}
+			delete(w.failing, wait.ID)
+			// A chat that keeps talking of other things is judged less and less often.
+			if wait.Kind == Message {
+				w.next[wait.ID] = now.Add(time.Duration(asked/2) * w.o.Poll)
 			}
 		}
 		for n, f := range batch {
-			if kinds[n] == "" {
-				continue
+			kind := "came"
+			switch {
+			case !right[n]:
+				kind = "other"
+			case f.Forged:
+				kind = "maybe"
 			}
-			if err := w.note(ctx, wait, f, kinds[n], now); err != nil {
+			if err := w.note(ctx, wait, f, kind, now); err != nil {
 				return false, err
 			}
-			if kinds[n] == "came" && !wait.Every {
+			if kind == "came" && !wait.Every {
 				return true, nil
 			}
 		}
 	}
 	return settled, nil
 }
-
-var errJudgeResting = errors.New("the judge failed a moment ago")
 
 func (w *Watcher) note(ctx context.Context, wait Wait, f Found, kind string, now time.Time) error {
 	if err := w.o.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -443,33 +536,44 @@ func (w *Watcher) note(ctx context.Context, wait Wait, f Found, kind string, now
 	return nil
 }
 
-// expire ends the waits whose time is up, which DJ is told too. One for mail ends only after a look at
-// all of it, and one for messages not while some are unsettled, so nothing that came is lost.
+// expire ends the waits whose time is up, which DJ is told too. One for mail ends only once all mail
+// up to then is settled, and one for a message only when none is unsettled and WhatsApp has been
+// connected long enough to bring what came while Kaya was away.
 func (w *Watcher) expire(ctx context.Context, now time.Time, unsettled []int64) error {
 	_, err := w.o.DB.Exec(ctx, `WITH over AS (UPDATE waits SET state = 'expired', ended_at = $1
-			WHERE state = 'waiting' AND until <= $1 AND id <> ALL($2::bigint[]) AND (kind = 'message' OR checked_at >= until) RETURNING id)
-		INSERT INTO wait_news (wait_id, kind, ref, send_at) SELECT id, 'expired', 'expired', $1 FROM over`, now, unsettled)
+			WHERE state = 'waiting' AND until <= $1 AND id <> ALL($2::bigint[]) AND (kind = 'mail' AND checked_at >= until
+				OR kind = 'message' AND $3 AND EXISTS (SELECT 1 FROM connection_state WHERE state = 'connected' AND occurred_at <= $4)) RETURNING id)
+		INSERT INTO wait_news (wait_id, kind, ref, send_at) SELECT id, 'expired', 'expired:' || extract(epoch FROM $1::timestamptz)::bigint, $1 FROM over`,
+		now, unsettled, now.Sub(w.awake) >= settling, now.Add(-settling))
 	return err
 }
 
 type news struct {
 	id, wait   int64
+	batch      int64
 	kind, line string
 	tries      int
 }
 
-// tell sends DJ what came, one message a wait.
+// tell sends DJ what came, one message for all that came together.
 func (w *Watcher) tell(ctx context.Context, now time.Time) error {
+	// What goes in one message is settled before it is sent, so a repeat after a crash is the same one.
+	if _, err := w.o.DB.Exec(ctx, `UPDATE wait_news n SET batch = b.first FROM (
+			SELECT wait_id, kind, min(id) AS first FROM wait_news
+			WHERE sent_at IS NULL AND skipped IS NULL AND batch IS NULL GROUP BY wait_id, kind) b
+		WHERE n.wait_id = b.wait_id AND n.kind = b.kind AND n.sent_at IS NULL AND n.skipped IS NULL AND n.batch IS NULL`); err != nil {
+		return err
+	}
 	var due []news
 	if err := w.o.DB.InTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, wait_id, kind, line, tries FROM wait_news
-			WHERE sent_at IS NULL AND skipped IS NULL AND send_at <= $1 ORDER BY wait_id, id`, now)
+		rows, err := tx.Query(ctx, `SELECT id, wait_id, batch, kind, line, tries FROM wait_news
+			WHERE sent_at IS NULL AND skipped IS NULL AND send_at <= $1 ORDER BY batch, id`, now)
 		if err != nil {
 			return err
 		}
 		due, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (news, error) {
 			var n news
-			err := row.Scan(&n.id, &n.wait, &n.kind, &n.line, &n.tries)
+			err := row.Scan(&n.id, &n.wait, &n.batch, &n.kind, &n.line, &n.tries)
 			return n, err
 		})
 		return err
@@ -478,7 +582,7 @@ func (w *Watcher) tell(ctx context.Context, now time.Time) error {
 	}
 	for len(due) > 0 {
 		n := 1
-		for n < len(due) && due[n].wait == due[0].wait && due[n].kind == due[0].kind && due[n].tries == due[0].tries {
+		for n < len(due) && due[n].batch == due[0].batch {
 			n++
 		}
 		if err := w.send(ctx, due[:n], now); err != nil {
@@ -494,13 +598,13 @@ func (w *Watcher) send(ctx context.Context, batch []news, now time.Time) error {
 	if err != nil || len(found) == 0 {
 		return err
 	}
-	first, last := batch[0], batch[len(batch)-1]
+	first := batch[0]
 	ids := make([]int64, len(batch))
 	for n, b := range batch {
 		ids[n] = b.id
 	}
 	words := message(found[0], batch)
-	_, err = w.o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: fmt.Sprintf("watch:%d-%d:%d", first.id, last.id, first.tries), Text: words},
+	_, err = w.o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: fmt.Sprintf("watch:%d:%d", first.batch, first.tries), Text: words},
 		channel.SendOptions{TTL: sendTTL, TextMayChange: true})
 	var failed *channel.SendFailedError
 	switch {
@@ -520,17 +624,14 @@ func (w *Watcher) send(ctx context.Context, batch []news, now time.Time) error {
 	return err
 }
 
-// number is a task's number as Kaya writes it; what others wrote may hold none, so it cannot point
-// DJ's answer at another task.
-var number = regexp.MustCompile(`#\s*(\d)`)
-
 // message is what DJ is told. Whether a task is done is asked, never decided.
 func message(w Wait, batch []news) string {
+	id := strconv.FormatInt(w.ID, 10)
 	if batch[0].kind == "expired" {
 		if w.Every || w.Maybe {
-			return "*I've stopped watching for " + w.What() + ".* The time for it is up. Tell me if I should go on."
+			return "*I've stopped watching for " + w.What() + ".* The time for it is up. Tell me if I should go on. (w" + id + ")"
 		}
-		return "*Nothing came:* I was watching for " + w.What() + " and the time is up. Tell me if I should keep watching."
+		return "*Nothing came:* I was watching for " + w.What() + " and the time is up. Tell me if I should keep watching. (w" + id + ")"
 	}
 	var b strings.Builder
 	switch noun := map[string]string{Mail: "Mail", Message: "Message"}[w.Kind]; {
@@ -545,17 +646,20 @@ func message(w Wait, batch []news) string {
 		if len(batch) > 1 {
 			b.WriteString("\n•")
 		}
-		b.WriteString(" " + number.ReplaceAllString(n.line, "$1"))
+		b.WriteString(" " + n.line)
 	}
 	if left := len(batch) - maxLines; left > 0 {
 		fmt.Fprintf(&b, "\n(%d more)", left)
 	}
 	b.WriteString("\nYou asked me to watch for " + w.What() + ".")
-	if batch[0].kind == "maybe" && w.On {
+	switch {
+	case w.On && !w.Every:
 		b.WriteString(" I'm still watching.")
+	case !w.On && !w.Every && w.Kind == Mail:
+		b.WriteString(" Not this one? Say so and I'll keep watching. (w" + id + ")")
 	}
 	if w.Goal != "" {
-		fmt.Fprintf(&b, "\nIs \"%s\" done now? Say so and I'll close it. (#%d)", work.Plain(w.Goal), w.Item)
+		fmt.Fprintf(&b, "\nIs “%s” done now? Say so and I'll close it. (#%d)", Theirs(w.Goal, 300), w.Item)
 	}
 	return b.String()
 }
