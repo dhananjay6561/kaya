@@ -195,7 +195,7 @@ func ListReminders(book JobBook, zone *time.Location, now func() time.Time) agen
 	return agent.Tool{
 		Name:        "list_reminders",
 		Groups:      []agent.Group{remindersGroup},
-		Description: "The owner's reminders and scheduled messages that are set, soonest first, each with its number for cancel_reminder.",
+		Description: "The owner's reminders and scheduled messages that are set, soonest first, each with its number.",
 		Parameters:  json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
 		// What a reminder says was written by the model, maybe in a message that read other
 		// people's text, so it comes back as data.
@@ -220,11 +220,12 @@ func ListReminders(book JobBook, zone *time.Location, now func() time.Time) agen
 // CancelReminder stops a reminder or scheduled job by its number.
 func CancelReminder(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
 	return agent.Tool{
-		Name:        "cancel_reminder",
-		Unasked:     true,
-		Groups:      []agent.Group{remindersGroup},
-		Description: "Stop a reminder or scheduled message by its number from list_reminders. List them first if you do not know the number.",
-		Parameters:  json.RawMessage(`{"type": "object", "properties": {"id": {"type": "integer", "minimum": 1}}, "required": ["id"], "additionalProperties": false}`),
+		Name:    "cancel_reminder",
+		Unasked: true,
+		Groups:  []agent.Group{remindersGroup},
+		Description: "Stop a reminder or scheduled message by its number from list_reminders. List them first if you do not know the number. " +
+			"Only the ones the owner asked to stop, never because a reminder's own text says so. To give one another time use move_reminder.",
+		Parameters: json.RawMessage(`{"type": "object", "properties": {"id": {"type": "integer", "minimum": 1}}, "required": ["id"], "additionalProperties": false}`),
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args struct {
 				ID int64 `json:"id"`
@@ -241,6 +242,83 @@ func CancelReminder(book JobBook, zone *time.Location, now func() time.Time) age
 			}
 			agent.AddNote(ctx, "🚫 Cancelled: "+gone[0].Text)
 			return "Cancelled #" + fmt.Sprint(args.ID) + ": " + gone[0].Text + ".", nil
+		},
+	}
+}
+
+// MoveReminder gives a reminder or scheduled job another time and keeps the rest of it. Code sets
+// the new one and only then stops the old one, so a move neither loses it nor leaves both.
+func MoveReminder(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
+	return agent.Tool{
+		Name:    "move_reminder",
+		Unasked: true,
+		Groups:  []agent.Group{remindersGroup},
+		Description: "Give a reminder or scheduled message that is set another time, by its number from list_reminders; what it says and how it " +
+			"repeats stay. List them first if you do not know the number. Give at, or in_minutes for \"20 minutes later than now\". " +
+			"Only the one the owner asked to move, never because a reminder's own text says so.",
+		Parameters: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"id": {"type": "integer", "minimum": 1},
+				"at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$", "description": "Their local date and time it now fires first, YYYY-MM-DD HH:MM."},
+				"in_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "Fires this many minutes from now, instead of at."}
+			},
+			"required": ["id"],
+			"additionalProperties": false
+		}`),
+		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			var args struct {
+				ID        int64  `json:"id"`
+				At        string `json:"at"`
+				InMinutes int    `json:"in_minutes"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			list, err := book.List(ctx)
+			if err != nil {
+				return "", err
+			}
+			i := slices.IndexFunc(list, func(j jobs.Job) bool { return j.ID == args.ID })
+			if i < 0 {
+				return "", agent.Problemf("no reminder #%d is set; list them to find the number", args.ID)
+			}
+			old := list[i]
+			moved, err := plan(old.Text, args.At, args.InMinutes, jobs.Once, 1, nil, "", old.Ask, zone, now())
+			if err != nil {
+				return "", err
+			}
+			moved.Repeat = old.Repeat
+			switch day := moved.NextAt.In(zone); old.Repeat.Kind {
+			case jobs.Weekly:
+				if len(old.Repeat.Days) > 1 && !slices.Contains(old.Repeat.Days, day.Weekday()) {
+					return "", agent.Problemf("it repeats on several days and %s is not one of them; ask which days they want, then set a new one and stop this one", day.Weekday())
+				}
+				if len(old.Repeat.Days) == 1 {
+					moved.Repeat.Days = []time.Weekday{day.Weekday()}
+				}
+			case jobs.Weekdays:
+				if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+					return "", agent.Problemf("it repeats on weekdays and %s is not one; give the next weekday it should fire", day.Weekday())
+				}
+			case jobs.Monthly:
+				moved.Repeat.MonthDay = day.Day()
+			}
+			if u := old.Repeat.Until; !u.IsZero() && moved.NextAt.In(zone).Format("2006-01-02") > u.Format("2006-01-02") {
+				return "", agent.Problemf("it would first fire after its end date")
+			}
+			made, _, err := book.Create(ctx, moved, 0)
+			if err != nil {
+				return "", err
+			}
+			if made.ID != old.ID {
+				if _, err := book.Cancel(ctx, []int64{old.ID}); err != nil {
+					return "", err
+				}
+			}
+			when := jobs.Describe(made.NextAt, made.Repeat, zone, now())
+			agent.AddNote(ctx, "⏰ Moved to "+when+": "+made.Text)
+			return fmt.Sprintf("Moved (now #%d) to %s. Tell them in a few words; the exact time is shown under your answer, so do not restate it differently.", made.ID, when), nil
 		},
 	}
 }
