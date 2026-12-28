@@ -278,6 +278,8 @@ erDiagram
     messages ||..o| work_items : "started, no FK"
     work_items ||--o{ work_links : "is about"
     work_items ||--o{ work_messages : "is chased by"
+    work_items |o--o{ waits : "waits for"
+    waits ||--o{ wait_news : "is told by"
     messages ||..o| documents : "is read into, no FK"
     documents ||--|{ document_chunks : "cut into"
 
@@ -446,6 +448,25 @@ erDiagram
         timestamptz sent_at
         text skipped "why it was not sent"
     }
+    waits {
+        bigint id PK
+        bigint item_id FK "work_items.id, if it is for a task"
+        text kind "mail or message"
+        text who "who it is to come from"
+        bigint chat_id "the chat, for a message, no FK"
+        text about "what it is to be about, if said"
+        boolean every "each one, not only the next"
+        text state "waiting, met, stopped, expired"
+        timestamptz until
+        timestamptz checked_at
+    }
+    wait_news {
+        bigint id PK
+        bigint wait_id FK "waits.id"
+        text kind "came, maybe, other, expired"
+        text ref UK "the mail or message, once a wait"
+        timestamptz sent_at
+    }
     transcripts {
         bigint message_id PK "the voice note, no FK"
         text state "done or failed"
@@ -521,7 +542,7 @@ today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a re
 until you say yes or no. `jobs` are reminders and scheduled messages, and `job_runs` each time one
 fired, so a time never fires twice. `work_items` are the tasks Kaya carries until they are done, `work_links` the
 chats, messages, mails and files each is about, and `work_messages` what Kaya has told you or will tell you about
-each one. `documents` is the text of a file Kaya read, from a chat or a mail, and
+each one. `waits` are the mails and messages you asked to be told of, and `wait_news` what came for each. `documents` is the text of a file Kaya read, from a chat or a mail, and
 `document_chunks` that text in pieces, each embedded, so a file is found by what it is. `pause_state` holds `/pause`. `gateway_events` and
 `send_requests` are the queues between the services; handled and finished rows are deleted after 7
 days.*
