@@ -166,7 +166,7 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 		if slices.Contains(names, watchGroup) {
 			kinds = append(kinds, taskWatch)
 			watching = "- \"watch\" if it asks you to tell them when a mail, message or reply comes (\"HR ka mail aaye to batana\", \"let me know when Kabir replies\"), to stop watching or waiting for one (\"ab Kabir ka wait mat karo\"), " +
-				"or, after you told them one came, says it is not the one or to keep looking. It has not come yet, so search is false, and it is no reminder: they name no time. Asking whether one has come already is \"none\", and is looked up now: a mail with tools mail (\"bank ka mail aa gaya?\"), a chat with search (\"did Dev reply?\").\n"
+				"or, after you told them one came, says it is not the one or to keep looking. It has not come yet, so search is false, and it is no reminder: they name no time. Asking whether a mail has come already (\"bank ka mail aa gaya?\") is \"none\": tools has mail and search is false.\n"
 		}
 		task, taskRequired = `"task":{"type":"string","enum":`+jsonList(kinds)+`},`, `"task",`
 		b.WriteString("\n\nAnswer with task first:\n" +

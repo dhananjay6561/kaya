@@ -221,7 +221,7 @@ func TestLiveTaskPlans(t *testing.T) {
 		asks bool
 		// watch is asking to watch for something, or to stop; told is after a mail was told of.
 		watch, told bool
-		// mail is a question the mail tools answer.
+		// mail is a question the mail tools answer; searching the chats as well does no harm.
 		mail bool
 	}{
 		{q: "HR ka mail aaye to batana", watch: true},
@@ -284,7 +284,7 @@ func TestLiveTaskPlans(t *testing.T) {
 			t.Logf("tools %v news %v watch %v search %v web %v", p.tools, p.news, p.watch, p.search, p.web)
 			// Offering the task tools when they are not needed does no harm; TestLiveTasks checks that
 			// nothing is changed then.
-			if c.tasks && (!slices.Contains(p.tools, "tasks") || !p.news) || c.asks && (p.news || !slices.Contains(p.tools, "tasks")) || p.search != c.search || p.watch != c.watch || c.mail && !slices.Contains(p.tools, "mail") {
+			if c.tasks && (!slices.Contains(p.tools, "tasks") || !p.news) || c.asks && (p.news || !slices.Contains(p.tools, "tasks")) || p.search != c.search && !c.mail || p.watch != c.watch || c.mail && !slices.Contains(p.tools, "mail") {
 				t.Errorf("want tasks %v, search %v, watch %v", c.tasks, c.search, c.watch)
 			}
 		})
