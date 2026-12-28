@@ -153,7 +153,7 @@ func TestPlannerEval(t *testing.T) {
 	report := scores.Report("Planner evals", baseline)
 	t.Log("\n" + report)
 	if path := os.Getenv("EVAL_REPORT"); path != "" {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the path is the job's own
 		if err != nil {
 			t.Fatal(err)
 		}
