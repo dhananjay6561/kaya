@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -123,6 +124,18 @@ func createIn(ctx context.Context, tx pgx.Tx, j Job, createdBy int64) (Job, bool
 		return Job{}, false, err
 	}
 	return made[0], true, nil
+}
+
+// LastFired is what the reminder that went off last since then says, "" for none. Jobs that do
+// something when they fire do not count.
+func (s *Store) LastFired(ctx context.Context, since time.Time) (string, error) {
+	var text string
+	err := s.db.QueryRow(ctx, `SELECT j.text FROM job_runs r JOIN jobs j ON j.id = r.job_id
+		WHERE r.sent_at > $1 AND NOT j.ask ORDER BY r.sent_at DESC LIMIT 1`, since).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return text, err
 }
 
 // List is the active jobs, soonest first.
