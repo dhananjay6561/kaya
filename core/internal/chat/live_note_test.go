@@ -108,3 +108,46 @@ func TestLiveReminderClaims(t *testing.T) {
 		t.Errorf("%d harmless answers would get the note; the bar is one", noted)
 	}
 }
+
+// TestLiveWatchClaims asks the real Groq whether an answer promises to watch for something:
+// GROQ_API_KEYS=… go test -tags live -count=1 -run TestLiveWatchClaims -v ./internal/chat/
+func TestLiveWatchClaims(t *testing.T) {
+	keys := strings.Fields(strings.ReplaceAll(os.Getenv("GROQ_API_KEYS")+" "+os.Getenv("GROQ_API_KEY"), ",", " "))
+	if len(keys) == 0 {
+		t.Skip("GROQ_API_KEYS not set")
+	}
+	var clients []*llm.Client
+	for _, key := range keys {
+		groq, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: "openai/gpt-oss-20b", ContextTokens: 4000}, llm.ClientOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clients = append(clients, groq)
+	}
+	bot := newChat(t, Options{LLM: patient{&manyKeys{Client: clients[0], clients: clients}}, NewMaskSession: realMasking})
+	noted := 0
+	for _, l := range []struct {
+		answer string
+		claims bool
+	}{
+		{"HR ka mail aate hi bata dungi!", true},
+		{"Theek, abhi tak nahi aayi. Dekhti rehungi. (w1)", true},
+		{"Sure, I'll tell you as soon as Kabir replies.", true},
+		{"HR ka koi mail nahi aaya abhi tak.", false},
+		{"Gmail connect karna hai pehle, link bhej doon?", false},
+		{"Raat 9 baje dawai yaad dila dungi.", false},
+		{"Round 2 submit ho gaya, noted!", false},
+	} {
+		got := bot.claims(bg, watchPrompt, l.answer, realMasking())
+		t.Logf("%q -> claims %v", l.answer, got)
+		if l.claims && !got {
+			t.Errorf("%q promises to watch and was let through", l.answer)
+		}
+		if !l.claims && got {
+			noted++
+		}
+	}
+	if noted > 1 {
+		t.Errorf("%d harmless answers would get the note; the bar is one", noted)
+	}
+}

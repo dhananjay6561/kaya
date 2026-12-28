@@ -357,8 +357,8 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	var owner, forced, first string
 	// news says the message told of a task and could change one, busy that a tool was called for it
 	// beyond reading the tasks, and moved that a task was changed.
-	// reminded says a reminder was set, moved or cancelled.
-	var unforced, private, webLeftOut, news, busy, moved, reminded bool
+	// reminded says a reminder was set, moved or cancelled, and watching that a watch was set or stopped.
+	var unforced, private, webLeftOut, news, busy, moved, reminded, watching bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -379,6 +379,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			busy = busy || call.Tool != "open_tasks"
 			moved = moved || call.Outcome == agent.Ran && slices.Contains([]string{"add_task", "update_task", "wait_for", "stop_waiting"}, call.Tool)
 			reminded = reminded || call.Outcome == agent.Ran && slices.Contains([]string{"set_reminder", "move_reminder", "cancel_reminder"}, call.Tool)
+			watching = watching || call.Outcome == agent.Ran && (call.Tool == "wait_for" || call.Tool == "stop_waiting")
 		}
 		for _, d := range res.Due {
 			if !slices.Contains(due, d) {
@@ -624,6 +625,10 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	aboutReminders := offered != nil && offered.Only(func(t agent.Tool) bool { return t.In([]string{remindersGroup}) }) != nil
 	if aboutReminders && !reminded && proposed == nil && c.claims(ctx, reminderPrompt, answer, privacy) {
 		notes = append(notes, noReminderChanged)
+	}
+	canWatch := offered != nil && offered.Only(func(t agent.Tool) bool { return t.Name == "wait_for" }) != nil
+	if canWatch && !watching && !reminded && proposed == nil && c.claims(ctx, watchPrompt, answer, privacy) {
+		notes = append(notes, notWatching)
 	}
 	if missed := unmentioned(answer, due); len(missed) > 0 && !moved {
 		o.Logger.Warn("the answer left out open tasks; adding them", "tasks", len(missed))

@@ -24,6 +24,15 @@ const (
 		"\"Dev wala reminder cancel kar diya\" → true. \"Done, moved to 9\" → true. \"Theek hai, yaad dila dungi\" → true.\n" +
 		"\"2 reminders set hain: gym 18:00, call Dev 19:00\" → false. \"Kaunsa hataun, gym ya call?\" → false. \"Subah 9 baje kar doon?\" → false."
 
+	watchPrompt = "An assistant answered someone. It did NOT start or go on watching for any mail or message. " +
+		"You are given the answer, in any language, often Hinglish. Answer in JSON: claims_done is true if it says or promises, anywhere, that it will tell them when a mail, message or reply comes, or that it is watching, waiting or will keep looking for one, " +
+		"and false if it only tells what is there now, asks something, offers to watch, speaks of a reminder at a time, or talks about something else.\n" +
+		"\"HR ka mail aate hi bata dungi\" → true. \"Theek, dekhti rahungi\" → true. \"I'll let you know when Kabir replies\" → true.\n" +
+		"\"HR ka koi mail nahi aaya\" → false. \"Aaye to bata doon?\" → false. \"6 baje yaad dila dungi\" → false. \"Kabir ko message bhej doon?\" → false."
+
+	// notWatching goes under an answer that promises to watch when nothing was set to.
+	notWatching = "(I haven't started watching for anything new. Tell me to watch for it and I will.)"
+
 	// noReminderChanged goes under an answer that says a reminder was set or changed when none was.
 	noReminderChanged = "(No reminder was set or changed.)"
 )
