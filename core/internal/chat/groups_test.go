@@ -502,6 +502,7 @@ func TestStoppingAWatchIsOfferedOnlyWhenTheMessageIsAboutWatching(t *testing.T) 
 		`{"task":"watch","tools":["reminders"]}`: {"open_tasks", "stop_waiting", "wait_for"},
 		`{"task":"news","tools":[]}`:             {"open_tasks", "stop_waiting", "update_task", "wait_for"},
 		`{"task":"asks","tools":[]}`:             {"open_tasks", "wait_for"},
+		`{"task":"mail","tools":[]}`:             {"wait_for"},
 		`{"task":"none","tools":["mail"]}`:       {"wait_for"},
 	} {
 		n, ok := c.parse(answer)
@@ -514,7 +515,7 @@ func TestStoppingAWatchIsOfferedOnlyWhenTheMessageIsAboutWatching(t *testing.T) 
 			t.Errorf("%s: offered %v, want %v", answer, got, want)
 		}
 	}
-	if told, schema := toolPlanning(r.Groups()); !strings.Contains(told, `"watch" if it asks`) || !json.Valid(schema) || !strings.Contains(string(schema), `"news","watch"]`) {
+	if told, schema := toolPlanning(r.Groups()); !strings.Contains(told, `"watch" if it asks`) || !json.Valid(schema) || !strings.Contains(string(schema), `"news","watch","mail"]`) {
 		t.Errorf("told %s\nschema %s", told, schema)
 	}
 }
