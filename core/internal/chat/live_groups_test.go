@@ -29,7 +29,7 @@ func everyTool(t *testing.T, ist *time.Location, real ...agent.Tool) *agent.Regi
 	t.Helper()
 	all := []agent.Tool{
 		tools.Clock(ist, time.Now), tools.OpenTasks(nil, nil, nil, ist, time.Now), tools.AddTask(nil, nil, ist, time.Now), tools.UpdateTask(nil, nil, ist, time.Now), tools.SetReminder(nil, ist, time.Now), tools.ListReminders(nil, ist, time.Now),
-		tools.CancelReminder(nil, ist, time.Now), tools.MoveReminder(nil, ist, time.Now), tools.WebSearch(nil, nil, ist, nil), tools.ReadPage(nil, nil, nil), tools.FindDocuments(nil, ist),
+		tools.CancelReminder(nil, ist, time.Now), tools.MoveReminder(nil, ist, time.Now), tools.RemindAgain(nil, ist, time.Now), tools.WebSearch(nil, nil, ist, nil), tools.ReadPage(nil, nil, nil), tools.FindDocuments(nil, ist),
 		tools.ReadDocument(nil, ist), tools.GoogleAccount(nil, ist, nil), tools.GoogleDisconnect(nil, nil), tools.CalendarEvents(nil, nil, ist, time.Now),
 		tools.CalendarAdd(nil, nil, ist, time.Now), tools.MailSearch(nil, nil, ist), tools.MailRead(nil, nil, ist), tools.MailAttachment(nil, nil, nil, nil, ist, nil),
 		tools.MailSend(nil, nil, nil), tools.SheetsFind(nil, nil, ist), tools.SheetRead(nil, nil), tools.SheetUpdate(nil, nil, nil), tools.SheetAddRow(nil, nil, nil),

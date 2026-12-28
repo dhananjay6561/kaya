@@ -311,7 +311,7 @@ func (s *Scheduler) advance(ctx context.Context, j Job, now time.Time) error {
 }
 
 // FiredHeadsUp stands where DJ's question would be for a job's message in the conversation.
-const FiredHeadsUp = "(Nothing from them here: a reminder or scheduled job they set fired, and you sent the message below.)"
+const FiredHeadsUp = "(Nothing from them here: a reminder or scheduled job they set fired, and you sent the message below. If they now want it once more, later or in some minutes, call remind_again.)"
 
 // Recent is the job messages sent since, as exchanges for the conversation, oldest first, at most
 // limit of the newest, so "10 min baad" after a reminder has it in context.
