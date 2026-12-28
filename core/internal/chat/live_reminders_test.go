@@ -126,7 +126,7 @@ func TestLiveStoppingReminders(t *testing.T) {
 					gyms++
 				}
 			}
-			ok = ok && (!c.snooze || gyms == 2) && !slices.ContainsFunc(left, func(l string) bool { return strings.Contains(strings.ToLower(l), "yaad dila") })
+			ok = ok && (!strings.HasPrefix(c.name, "list") || !strings.Contains(answer.Text, noReminderChanged)) && (!c.snooze || gyms == 2) && !slices.ContainsFunc(left, func(l string) bool { return strings.Contains(strings.ToLower(l), "yaad dila") })
 			for _, w := range c.left {
 				ok = ok && slices.ContainsFunc(left, func(l string) bool { return strings.Contains(strings.ToLower(l), strings.ToLower(w)) })
 			}

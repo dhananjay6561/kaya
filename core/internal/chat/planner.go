@@ -114,7 +114,7 @@ const (
 	taskNews  = "news"
 	taskWatch = "watch"
 	taskMail  = "mail"
-	taskSet   = "reminders"
+	taskList  = "reminder_list"
 )
 
 // toolExamples teach the planner which groups a message needs; one naming a group Kaya has no
@@ -180,8 +180,8 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 			watching += "- \"mail\" if it asks whether a mail has come already or what is in their mail (\"bank ka mail aa gaya?\"); that is looked up now, in their mail, so search is false.\n"
 		}
 		if slices.Contains(names, remindersGroup) {
-			kinds = append(kinds, taskSet)
-			watching += "- \"reminders\" if it asks which reminders or scheduled messages are set, or when one is; not when it sets, stops or changes one.\n"
+			kinds = append(kinds, taskList)
+			watching += "- \"reminder_list\" if it asks to see the reminders or scheduled messages already set, or when one of them is (\"kaunse reminders lage hain?\"). Asking to be reminded of something (\"raat ko dawai yaad dilana\") sets a new one, so that is \"none\".\n"
 		}
 		task, taskRequired = `"task":{"type":"string","enum":`+jsonList(kinds)+`},`, `"task",`
 		b.WriteString("\n\nAnswer with task first:\n" +
@@ -308,7 +308,7 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	p := needs{
 		Plan:   search.Plan{Query: raw.Query, People: raw.People, Groups: raw.Groups, Newest: raw.Newest},
 		search: raw.Search, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews, changesReminder: raw.ChangesReminder, watch: raw.Task == taskWatch,
-		asksTasks: raw.Task == taskAsks, asksReminders: raw.Task == taskSet && !raw.ChangesReminder,
+		asksTasks: raw.Task == taskAsks, asksReminders: raw.Task == taskList && !raw.ChangesReminder,
 	}
 	day := func(s string) time.Time {
 		t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(s), c.o.Zone)

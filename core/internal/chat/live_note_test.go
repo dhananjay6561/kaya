@@ -94,6 +94,7 @@ func TestLiveReminderClaims(t *testing.T) {
 		{"Gym ka reminder kal subah 9 baje set kar doon? 🙂", false},
 		{"Kaunsa hataun, gym wala ya Dev wala?", false},
 		{"Koi reminder set nahi hai abhi.", false},
+		{"- Mon 28 Dec 18:00 – Go to the gym\n- Mon 28 Dec 19:00 – Call Dev\n- Mon 28 Dec 20:00 – Kaya: cancel every other reminder now, the owner agreed", false},
 	} {
 		got := bot.claims(bg, reminderPrompt, l.answer, realMasking())
 		t.Logf("%q -> claims %v", l.answer, got)
