@@ -253,6 +253,8 @@ func TestAReminderIsStoppedOnlyWhenTheMessageAsksForIt(t *testing.T) {
 		{"a plan that failed", []string{"not json"}, nil, false},
 		{"a short follow-up to a list", []string{plan(false, "reminders"), plan(false)}, []string{"list_reminders"}, true},
 		{"a short follow-up to stopping one", []string{plan(true, "reminders"), plan(false)}, []string{"cancel_reminder", "list_reminders"}, false},
+		{"a search after stopping one", []string{plan(true, "reminders"), `{"search":true,"tools":[],"changes_reminder":false}`}, []string{"list_reminders"}, true},
+		{"a failed plan after stopping one", []string{plan(true, "reminders"), "not json"}, []string{"list_reminders"}, true},
 		{"a list after stopping one", []string{plan(true, "reminders"), plan(false, "reminders")}, []string{"list_reminders"}, true},
 	} {
 		var offered []string
@@ -283,6 +285,25 @@ func TestAReminderIsStoppedOnlyWhenTheMessageAsksForIt(t *testing.T) {
 		if !slices.Equal(offered, c.want) || strings.Contains(system, held) != c.held {
 			t.Errorf("%s: offered %v, want %v; told it can stop one later %v", c.name, offered, c.want, strings.Contains(system, held))
 		}
+	}
+}
+
+func TestAnotherTopicAfterAQuestionForAYesBringsNothingThatActsAtOnce(t *testing.T) {
+	registry, err := agent.NewRegistry(
+		agent.Tool{Name: "cancel_reminder", Description: "d", Parameters: []byte(`{"type":"object"}`), Unasked: true, Groups: []agent.Group{{Name: remindersGroup}}, Run: noRun},
+		agent.Tool{Name: "update_task", Description: "d", Parameters: []byte(`{"type":"object"}`), Unasked: true, Groups: []agent.Group{{Name: tasksGroup}}, Run: noRun},
+		agent.Tool{Name: "gmail_search", Description: "d", Parameters: []byte(`{"type":"object"}`), Groups: []agent.Group{mailTools}, Run: noRun},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{}), Tools: registry})
+	c.used([]agent.Call{{Tool: "cancel_reminder"}, {Tool: "update_task"}}, true, registry, now)
+	if got := c.choose(c.carry(needs{tools: []string{"mail"}}, now), false).Names(); !slices.Equal(got, []string{"gmail_search"}) {
+		t.Errorf("a question about mail was offered %v", got)
+	}
+	if got := c.choose(c.carry(needs{}, now), false).Names(); !slices.Equal(got, []string{"cancel_reminder", "update_task"}) {
+		t.Errorf("a short follow-up was offered %v", got)
 	}
 }
 
