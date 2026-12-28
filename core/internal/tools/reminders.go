@@ -22,9 +22,6 @@ type JobBook interface {
 	LastFired(ctx context.Context, since time.Time) (string, error)
 }
 
-// snoozable is how long after it went off a reminder may be asked for once more.
-const snoozable = 12 * time.Hour
-
 var weekdayNames = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
 // SetReminder sets a reminder or a scheduled job from what DJ asked. The model only reads his
@@ -52,8 +49,7 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 				"every": {"type": "integer", "minimum": 1, "maximum": 365, "description": "Every how many hours, days, weeks or months; 1 when left out."},
 				"weekdays": {"type": "array", "items": {"type": "string", "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]}, "description": "For weekly: the days it fires on."},
 				"until": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The last day it may fire, YYYY-MM-DD, if they said."},
-				"ask": {"type": "boolean", "description": "true to do or answer the text when it fires, false for a plain reminder."},
-				"again": {"type": "boolean", "description": "true when they want the reminder that just went off once more, later (\"10 min baad yaad dilana\", \"snooze\") and name nothing else; what it says is then taken from that one, so give their message as text."}
+				"ask": {"type": "boolean", "description": "true to do or answer the text when it fires, false for a plain reminder."}
 			},
 			"required": ["text"],
 			"additionalProperties": false
@@ -70,20 +66,9 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 				Weekdays  []string `json:"weekdays"`
 				Until     string   `json:"until"`
 				Ask       bool     `json:"ask"`
-				Again     bool     `json:"again"`
 			}
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
-			}
-			if args.Again {
-				last, err := book.LastFired(ctx, now().Add(-snoozable))
-				if err != nil {
-					return "", err
-				}
-				if last == "" {
-					return "", agent.Problemf("no reminder went off lately; ask them what to remind them of, or leave again out")
-				}
-				args.Text, args.Ask = last, false
 			}
 			// A reminder that asks Kaya to do something runs later with nobody watching, on words
 			// kept now: it is never set in a message that brought in other people's text, which
@@ -108,6 +93,54 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 			}
 			return fmt.Sprintf("Set (#%d) for %s, %s from now. Tell them in a few words; the exact time is shown under your answer, so do not restate it differently.",
 				made.ID, when, untilText(made.NextAt.Sub(now()))), nil
+		},
+	}
+}
+
+// snoozable is how long after it went off a reminder may be asked for once more.
+const snoozable = 12 * time.Hour
+
+// RemindAgain sets the reminder that went off last once more. The model gives only the time: what
+// it says comes from that reminder, so no other text can pick it.
+func RemindAgain(book JobBook, zone *time.Location, now func() time.Time) agent.Tool {
+	return agent.Tool{
+		Name:   "remind_again",
+		Groups: []agent.Group{remindersGroup},
+		Description: "Set the reminder that just went off once more, for later (\"10 min baad yaad dilana\", \"snooze\", \"kal phir se\"), " +
+			"when they name nothing else to be reminded of. It says the same again; for anything they name, use set_reminder.",
+		Parameters: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$", "description": "Their local date and time, YYYY-MM-DD HH:MM."},
+				"in_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "This many minutes from now, instead of at."}
+			},
+			"additionalProperties": false
+		}`),
+		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			var args struct {
+				At        string `json:"at"`
+				InMinutes int    `json:"in_minutes"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			last, err := book.LastFired(ctx, now().Add(-snoozable))
+			if err != nil {
+				return "", err
+			}
+			if last == "" {
+				return "", agent.Problemf("no reminder went off lately; ask them what to remind them of")
+			}
+			j, err := plan(last, args.At, args.InMinutes, jobs.Once, 1, nil, "", false, zone, now())
+			if err != nil {
+				return "", err
+			}
+			made, _, err := book.Create(ctx, j, 0)
+			if err != nil {
+				return "", err
+			}
+			agent.AddNote(ctx, "⏰ "+jobs.Describe(made.NextAt, made.Repeat, zone, now())+": "+made.Text)
+			return "Set. Tell them in a few words; what it says and the exact time are shown under your answer.", nil
 		},
 	}
 }

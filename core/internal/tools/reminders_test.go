@@ -237,12 +237,15 @@ func TestAReminderThatAsksIsNeverSetAfterAPageOrSearchWasReadEither(t *testing.T
 func TestASnoozeKeepsWhatTheReminderSaid(t *testing.T) {
 	now := time.Date(2026, 12, 28, 16, 0, 0, 0, kolkata(t))
 	b := &jobBook{last: "Go to the gym"}
-	tool := SetReminder(b, kolkata(t), func() time.Time { return now })
-	if _, notes, err := noted(t, tool, `{"text":"yaad dilana","in_minutes":10,"again":true}`); err != nil || len(b.jobs) != 1 || b.jobs[0].Text != "Go to the gym" || !strings.Contains(strings.Join(notes, ""), "16:10: Go to the gym") {
+	tool := RemindAgain(b, kolkata(t), func() time.Time { return now })
+	if _, notes, err := noted(t, tool, `{"in_minutes":10}`); err != nil || len(b.jobs) != 1 || b.jobs[0].Text != "Go to the gym" || !strings.Contains(strings.Join(notes, ""), "16:10: Go to the gym") {
 		t.Errorf("set %+v, noted %q, %v", b.jobs, notes, err)
 	}
+	if _, _, err := noted(t, tool, `{}`); err == nil || len(b.jobs) != 1 {
+		t.Errorf("set one with no time: %+v, %v", b.jobs, err)
+	}
 	b.last = ""
-	if _, _, err := noted(t, tool, `{"text":"yaad dilana","in_minutes":10,"again":true}`); err == nil || len(b.jobs) != 1 {
+	if _, _, err := noted(t, tool, `{"in_minutes":10}`); err == nil || len(b.jobs) != 1 {
 		t.Errorf("set one again when none went off: %+v, %v", b.jobs, err)
 	}
 }

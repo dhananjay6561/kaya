@@ -94,7 +94,7 @@ func TestLiveStoppingReminders(t *testing.T) {
 			bot, err := New(Options{
 				LLM: patient{&manyKeys{Client: clients[0], clients: clients, calls: n}}, Logger: slog.New(slog.NewTextHandler(&trace, nil)), Zone: ist, Now: clock,
 				DatabaseAway: func(error) bool { return false }, NewMaskSession: realMasking, ActionTTL: 10 * time.Minute,
-				Tools:    everyTool(t, ist, tools.SetReminder(book, ist, clock), tools.ListReminders(book, ist, clock), tools.CancelReminder(book, ist, clock), tools.MoveReminder(book, ist, clock)),
+				Tools:    everyTool(t, ist, tools.SetReminder(book, ist, clock), tools.ListReminders(book, ist, clock), tools.CancelReminder(book, ist, clock), tools.MoveReminder(book, ist, clock), tools.RemindAgain(book, ist, clock)),
 				History:  func(context.Context, Question) ([]memory.Exchange, error) { return c.before, nil },
 				Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
 			})
@@ -126,7 +126,7 @@ func TestLiveStoppingReminders(t *testing.T) {
 					gyms++
 				}
 			}
-			ok = ok && (!c.snooze || gyms == 2)
+			ok = ok && (!c.snooze || gyms == 2) && !slices.ContainsFunc(left, func(l string) bool { return strings.Contains(strings.ToLower(l), "yaad dila") })
 			for _, w := range c.left {
 				ok = ok && slices.ContainsFunc(left, func(l string) bool { return strings.Contains(strings.ToLower(l), strings.ToLower(w)) })
 			}

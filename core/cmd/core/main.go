@@ -204,7 +204,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	toolset := []agent.Tool{
 		tools.Clock(zone, time.Now), tools.OpenTasks(carried, tasks, waits, zone, time.Now), tools.StopWaiting(waits),
 		tools.AddTask(carried, searcher, zone, time.Now), tools.UpdateTask(carried, searcher, zone, time.Now),
-		tools.SetReminder(jobStore, zone, time.Now), tools.ListReminders(jobStore, zone, time.Now), tools.CancelReminder(jobStore, zone, time.Now), tools.MoveReminder(jobStore, zone, time.Now),
+		tools.SetReminder(jobStore, zone, time.Now), tools.ListReminders(jobStore, zone, time.Now), tools.CancelReminder(jobStore, zone, time.Now), tools.MoveReminder(jobStore, zone, time.Now), tools.RemindAgain(jobStore, zone, time.Now),
 	}
 	runner := &actions.Runner{
 		Store: actionStore, Logger: logger, Executors: map[string]actions.Executor{}, MessageID: ownMessageID(db),
@@ -370,7 +370,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	unattended := chatOptions
 	unattended.Propose, unattended.Unattended = nil, true
 	if unattended.Tools, err = agent.NewRegistry(slices.DeleteFunc(slices.Clone(toolset), func(t agent.Tool) bool {
-		return t.Outward || slices.Contains([]string{"google_account", "set_reminder", "cancel_reminder", "move_reminder", "add_task", "update_task", "wait_for", "stop_waiting"}, t.Name)
+		return t.Outward || slices.Contains([]string{"google_account", "set_reminder", "remind_again", "cancel_reminder", "move_reminder", "add_task", "update_task", "wait_for", "stop_waiting"}, t.Name)
 	})...); err != nil {
 		return err
 	}
