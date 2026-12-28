@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev dev-core dev-gateway lint lint-core lint-gateway lint-kit lint-extract format test test-core \
+.PHONY: help install dev dev-core dev-gateway lint lint-core lint-gateway lint-kit lint-extract format eval eval-record test test-core \
 	test-gateway test-kit test-extract test-extract-tools build build-core build-gateway build-extract check clean \
 	up down db logs ps pair pair-dev media send data-dirs migrate rollback migration test-db check-network searxng-mac searxng-mac-stop
 
@@ -54,6 +54,13 @@ test: test-core test-gateway test-kit test-extract ## run every test suite
 test-core: ## run core tests with the race detector, then its timing tests without it
 	cd core && go test -race -count=1 ./...
 	cd core && go test -count=1 -run StaysFast ./...
+
+eval: ## score the planner on its recorded answers; fails below the baseline
+	cd core && go test -tags evals -count=1 -run '^TestPlannerEval$$' -v ./internal/chat/
+
+eval-record: ## ask the real model for the answers make eval misses (keys in live-test.env, may take hours)
+	@cd core && GROQ_API_KEYS="$$(sed -n 's/^GROQ_API_KEYS=//p' ../live-test.env | tr -d "\"'")" EVAL_RECORD=1 \
+		go test -tags evals -count=1 -timeout 48h -run '^TestPlannerEval$$' -v ./internal/chat/
 
 test-gateway: ## run gateway tests with the race detector
 	cd gateway && go test -race -count=1 ./...
