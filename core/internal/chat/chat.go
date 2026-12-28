@@ -285,7 +285,7 @@ func (c *Chat) notOffered(offered *agent.Registry) string {
 // Reply answers q with the model, carrying as much of the conversation as fits its budget.
 func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 	fromOthers := false
-	a, err := c.reply(ctx, q, &fromOthers)
+	a, err := c.reply(agent.WithAskedAt(ctx, q.SentAt), q, &fromOthers)
 	a.FromOthers = a.FromOthers || fromOthers
 	return a, err
 }
