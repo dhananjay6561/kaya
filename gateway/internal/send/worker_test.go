@@ -505,6 +505,7 @@ func TestEveryFailureCodeHasAMessageThatFitsTheContract(t *testing.T) {
 
 func TestAMessageDeliveredAsTheGatewayStopsIsStillRecordedAsSent(t *testing.T) {
 	h := newHarness(t)
+	h.worker.recordLast = 3 * time.Second
 	id := h.queue("hello")
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cli.during = cancel
