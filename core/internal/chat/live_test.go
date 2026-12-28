@@ -335,7 +335,7 @@ func TestLiveReminders(t *testing.T) {
 	now := time.Now()
 	clock := func() time.Time { return now }
 	book := &liveJobs{}
-	registry, err := agent.NewRegistry(tools.SetReminder(book, ist, clock), tools.ListReminders(book, ist, clock), tools.CancelReminder(book, ist, clock))
+	registry, err := agent.NewRegistry(tools.SetReminder(book, ist, clock), tools.ListReminders(book, ist, clock), tools.CancelReminder(book, ist, clock), tools.MoveReminder(book, ist, clock))
 	if err != nil {
 		t.Fatal(err)
 	}
