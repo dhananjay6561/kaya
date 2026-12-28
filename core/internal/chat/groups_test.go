@@ -135,7 +135,7 @@ func TestThePlannerIsAskedOnlyForGroupsThatExist(t *testing.T) {
 	if !json.Valid(schema) || !strings.Contains(string(schema), `"enum":["mail","sheets"]`) || !strings.Contains(string(schema), `"web","tools"]`) {
 		t.Fatalf("schema %s", schema)
 	}
-	if !strings.Contains(told, "- mail: email") || !strings.Contains(told, "did the bank mail me?") || strings.Contains(told, "calendar") {
+	if !strings.Contains(told, "- mail: email") || !strings.Contains(told, "did the bank mail me?") || strings.Contains(told, `["calendar"]`) {
 		t.Fatalf("told %s", told)
 	}
 	if told, schema := toolPlanning(nil); told != "" || !json.Valid(schema) || strings.Contains(string(schema), "tools") {
@@ -359,7 +359,7 @@ func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const news, asks = `{"task":"news","search":false,"tools":[]}`, `{"task":"asks","search":false,"tools":[]}`
+	const news, asks = `{"task":"task_news","search":false,"tools":[]}`, `{"task":"task_list","search":false,"tools":[]}`
 	for _, c := range []struct {
 		name, plan string
 		goals      []string
@@ -510,8 +510,8 @@ func TestStoppingAWatchIsOfferedOnlyWhenTheMessageIsAboutWatching(t *testing.T) 
 	for answer, want := range map[string][]string{
 		`{"task":"watch","tools":[]}`:            {"open_tasks", "stop_waiting", "wait_for"},
 		`{"task":"watch","tools":["reminders"]}`: {"open_tasks", "stop_waiting", "wait_for"},
-		`{"task":"news","tools":[]}`:             {"open_tasks", "stop_waiting", "update_task", "wait_for"},
-		`{"task":"asks","tools":[]}`:             {"open_tasks", "wait_for"},
+		`{"task":"task_news","tools":[]}`:        {"open_tasks", "stop_waiting", "update_task", "wait_for"},
+		`{"task":"task_list","tools":[]}`:        {"open_tasks", "wait_for"},
 		`{"task":"mail","tools":[]}`:             {"wait_for"},
 		`{"task":"none","tools":["mail"]}`:       {"wait_for"},
 	} {
@@ -525,7 +525,7 @@ func TestStoppingAWatchIsOfferedOnlyWhenTheMessageIsAboutWatching(t *testing.T) 
 			t.Errorf("%s: offered %v, want %v", answer, got, want)
 		}
 	}
-	if told, schema := toolPlanning(r.Groups()); !strings.Contains(told, `"watch" if it asks`) || !json.Valid(schema) || !strings.Contains(string(schema), `"news","watch","mail"`) {
+	if told, schema := toolPlanning(r.Groups()); !strings.Contains(told, `"watch" if it asks`) || !json.Valid(schema) || !strings.Contains(string(schema), `"task_news","watch","mail"`) {
 		t.Errorf("told %s\nschema %s", told, schema)
 	}
 }
@@ -545,7 +545,7 @@ func TestWhatIsKeptIsReadBeforeItIsTold(t *testing.T) {
 	}
 	for answer, want := range map[string][]string{
 		`{"task":"reminder_list","tools":[],"search":false}`:                                    {"list_reminders"},
-		`{"task":"asks","tools":[],"search":false}`:                                             {"open_tasks"},
+		`{"task":"task_list","tools":[],"search":false}`:                                        {"open_tasks"},
 		`{"task":"none","tools":["reminders"],"search":false}`:                                  nil,
 		`{"task":"reminder_list","tools":["reminders"],"search":false,"changes_reminder":true}`: nil,
 	} {

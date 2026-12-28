@@ -88,11 +88,14 @@ func TestPlannerEval(t *testing.T) {
 	live := []llm.Provider{nil}
 	if os.Getenv("EVAL_RECORD") != "" {
 		live = nil
-		for _, key := range strings.Fields(strings.ReplaceAll(os.Getenv("GROQ_API_KEYS"), ",", " ")) {
-			live = append(live, waiting{groq(key)})
-		}
-		if len(live) == 0 {
+		keys := strings.Fields(strings.ReplaceAll(os.Getenv("GROQ_API_KEYS"), ",", " "))
+		if len(keys) == 0 {
 			t.Fatal("EVAL_RECORD needs GROQ_API_KEYS")
+		}
+		ready := make(chan llm.Provider, len(keys))
+		for _, key := range keys {
+			ready <- groq(key)
+			live = append(live, waiting{offline, ready})
 		}
 	}
 	registry := everyTool(t, ist)
@@ -134,6 +137,13 @@ func TestPlannerEval(t *testing.T) {
 			}
 		})
 	}
+	// EVAL_ONLY, the start of case ids with commas between, tries a change on a few cases first.
+	only := strings.FieldsFunc(os.Getenv("EVAL_ONLY"), func(r rune) bool { return r == ',' })
+	if len(only) > 0 {
+		set.Cases = slices.DeleteFunc(set.Cases, func(c planCase) bool {
+			return !slices.ContainsFunc(only, func(start string) bool { return strings.HasPrefix(c.ID, start) })
+		})
+	}
 	for sample := range set.Samples {
 		for _, c := range set.Cases {
 			next <- func(model llm.Provider) { run(c, sample, model) }
@@ -144,7 +154,7 @@ func TestPlannerEval(t *testing.T) {
 	if missing > 0 {
 		t.Fatalf("%d of %d answers are not recorded: the planner's prompt, the tools or the cases changed. Run make eval-record and commit %splanner.jsonl", missing, set.Samples*len(set.Cases), dir)
 	}
-	if os.Getenv("EVAL_RECORD") != "" {
+	if os.Getenv("EVAL_RECORD") != "" && len(only) == 0 {
 		if err := recordings.Save(true); err != nil {
 			t.Fatal(err)
 		}
@@ -161,6 +171,9 @@ func TestPlannerEval(t *testing.T) {
 		if err := errors.Join(err, f.Close()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if len(only) > 0 {
+		t.Skip("only some cases: no gate")
 	}
 	if why := scores.Gate(baseline); len(why) > 0 {
 		t.Fatalf("BELOW BASELINE:\n  %s", strings.Join(why, "\n  "))
@@ -202,28 +215,32 @@ func score(s *evals.Scores, bot *Chat, c planCase, sample int, p needs) {
 	}
 }
 
-// waiting is one key's model, waiting for as long as its limits ask.
-type waiting struct{ llm.Provider }
+// waiting answers with whichever key is ready; one at its limit is put back once it may ask again.
+type waiting struct {
+	llm.Provider
+	ready chan llm.Provider
+}
 
 func (w waiting) Complete(_ context.Context, r llm.Request) (llm.Completion, error) {
-	for try := 1; ; try++ {
+	for try := 1; ; {
+		key := <-w.ready
 		ctx, cancel := context.WithTimeout(bg, 40*time.Second)
-		c, err := w.Provider.Complete(ctx, r)
+		c, err := key.Complete(ctx, r)
 		cancel()
+		wait := time.Duration(0)
 		var failed *llm.Error
-		switch {
-		case err == nil:
-			return c, nil
-		case errors.As(err, &failed) && failed.Code == llm.RateLimited:
-			wait := time.Minute
+		if errors.As(err, &failed) && failed.Code == llm.RateLimited {
+			wait = time.Minute
 			if failed.RetryAfter != nil {
 				wait = *failed.RetryAfter + 2*time.Second
 			}
-			time.Sleep(wait)
-		case try >= 6:
+		} else if err != nil {
+			try++
+			wait = 4 * time.Second
+		}
+		time.AfterFunc(wait, func() { w.ready <- key })
+		if err == nil || try > 6 {
 			return c, err
-		default:
-			time.Sleep(4 * time.Second)
 		}
 	}
 }
