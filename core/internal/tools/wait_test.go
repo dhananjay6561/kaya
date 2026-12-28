@@ -168,8 +168,16 @@ func TestASubjectThatOnlyRepeatsTheSenderIsLeftOut(t *testing.T) {
 		about, who string
 		want       bool
 	}{
-		{"HR", "HR", true}, {"HR ka mail", "HR", true}, {"HR mail", "Nova Labs HR", true}, {"hr", "HR", true},
-		{"HR interview", "HR", false}, {"interview", "HR", false}, {"PR", "Dev", false}, {"HR", "", false}, {"", "HR", false}, {"HR", "Nova Labs", false},
+		{"HR", "HR", true},
+		{"HR ka mail", "HR", true},
+		{"HR mail", "Nova Labs HR", true},
+		{"hr", "HR", true},
+		{"HR interview", "HR", false},
+		{"interview", "HR", false},
+		{"PR", "Dev", false},
+		{"HR", "", false},
+		{"", "HR", false},
+		{"HR", "Nova Labs", false},
 	} {
 		if got := repeats(c.about, c.who, "mail"); got != c.want {
 			t.Errorf("%q from %q: %v", c.about, c.who, got)
