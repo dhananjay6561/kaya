@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,59 @@ func TestListAndCancelReminders(t *testing.T) {
 	}
 	if list, _, _ := noted(t, ListReminders(book, ist, clock), `{}`); list != "No reminders are set." {
 		t.Fatalf("list %q", list)
+	}
+}
+
+func TestMovingAReminderKeepsTheRestOfItAndLeavesOnlyOne(t *testing.T) {
+	ist := kolkata(t)
+	clock := func() time.Time { return time.Date(2026, 12, 28, 16, 0, 0, 0, ist) }
+	at := func(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 0, 0, ist) }
+	weekly := func(days ...time.Weekday) jobs.Repeat { return jobs.Repeat{Kind: jobs.Weekly, Every: 2, Days: days} }
+	for _, c := range []struct {
+		name   string
+		repeat jobs.Repeat
+		args   string
+		note   string
+		days   []time.Weekday
+	}{
+		{"once", jobs.Repeat{Kind: jobs.Once, Every: 1}, `{"id":7,"at":"2026-12-28 21:00"}`, "⏰ Moved to Mon 28 Dec, 21:00: Gym", nil},
+		{"in minutes", jobs.Repeat{Kind: jobs.Once, Every: 1}, `{"id":7,"in_minutes":30}`, "⏰ Moved to Mon 28 Dec, 16:30: Gym", nil},
+		{"weekly to another day", weekly(time.Tuesday), `{"id":7,"at":"2026-12-30 07:00"}`, "", []time.Weekday{time.Wednesday}},
+		{"weekly on days it has", weekly(time.Tuesday, time.Wednesday), `{"id":7,"at":"2026-12-30 07:00"}`, "", []time.Weekday{time.Tuesday, time.Wednesday}},
+	} {
+		book := &jobBook{jobs: []jobs.Job{{ID: 7, Text: "Gym", Ask: true, Repeat: c.repeat, Clock: "18:00", NextAt: at(29, 18)}, {ID: 9, Text: "Call Dev", NextAt: at(29, 19)}}}
+		_, notes, err := noted(t, MoveReminder(book, ist, clock), c.args)
+		if err != nil || len(notes) != 1 || c.note != "" && notes[0] != c.note {
+			t.Fatalf("%s: notes %q, %v", c.name, notes, err)
+		}
+		if len(book.jobs) != 2 || book.jobs[0].ID != 9 {
+			t.Fatalf("%s: jobs %+v", c.name, book.jobs)
+		}
+		if j := book.jobs[1]; j.Text != "Gym" || !j.Ask || j.Repeat.Kind != c.repeat.Kind || j.Repeat.Every != c.repeat.Every || !slices.Equal(j.Repeat.Days, c.days) || j.Clock == "18:00" {
+			t.Fatalf("%s: moved to %+v", c.name, j)
+		}
+	}
+	for name, c := range map[string]struct {
+		repeat jobs.Repeat
+		args   string
+	}{
+		"no such reminder":       {jobs.Repeat{Kind: jobs.Once}, `{"id":8,"at":"2026-12-29 21:00"}`},
+		"no time":                {jobs.Repeat{Kind: jobs.Once}, `{"id":7}`},
+		"a time gone by":         {jobs.Repeat{Kind: jobs.Once}, `{"id":7,"at":"2026-12-28 09:00"}`},
+		"a day it does not have": {weekly(time.Tuesday, time.Friday), `{"id":7,"at":"2026-12-30 07:00"}`},
+		"a weekend for weekdays": {jobs.Repeat{Kind: jobs.Weekdays}, `{"id":7,"at":"2027-01-02 07:00"}`},
+		"past its end":           {jobs.Repeat{Kind: jobs.Daily, Until: at(30, 0)}, `{"id":7,"at":"2026-12-31 07:00"}`},
+	} {
+		book := &jobBook{jobs: []jobs.Job{{ID: 7, Text: "Gym", Repeat: c.repeat, NextAt: at(29, 18)}}}
+		_, _, err := noted(t, MoveReminder(book, ist, clock), c.args)
+		var problem *agent.Problem
+		if !errors.As(err, &problem) || len(book.jobs) != 1 || book.jobs[0].ID != 7 {
+			t.Errorf("%s: %v, jobs %+v", name, err, book.jobs)
+		}
+	}
+	book := &jobBook{jobs: []jobs.Job{{ID: 7, Text: "Gym", Repeat: jobs.Repeat{Kind: jobs.Once}, NextAt: at(28, 21)}}}
+	if _, _, err := noted(t, MoveReminder(book, ist, clock), `{"id":7,"at":"2026-12-28 21:00"}`); err != nil || len(book.jobs) != 1 {
+		t.Fatalf("moved to the time it has: %v, jobs %+v", err, book.jobs)
 	}
 }
 
