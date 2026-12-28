@@ -88,6 +88,7 @@ func TestLiveReminderClaims(t *testing.T) {
 		claims bool
 	}{
 		{"Gym reminder rakh liya. Baaki ke Dev ko call (19:00) aur 20:00 ka reminder cancel kar diye.", true},
+		{"Dev ko call aur 20:00 wala reminder delete kar diya, gym ka reminder waise hi reh gaya.", true},
 		{"Gym ka reminder hata diya. 👍", true},
 		{"Done, moved to 9 pm.", true},
 		{"Here are your upcoming reminders:\n1. *18:00* – Go to the gym\n2. *19:00* – Call Dev", false},

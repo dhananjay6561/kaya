@@ -51,6 +51,11 @@ func (c *Chat) waits(ctx context.Context, note string, privacy MaskSession) bool
 // claims says whether the model's words say that something is done, as prompt puts it; true too when
 // that cannot be checked.
 func (c *Chat) claims(ctx context.Context, prompt, line string, privacy MaskSession) bool {
+	claimed, checked := c.claimed(ctx, prompt, line, privacy)
+	return claimed || !checked
+}
+
+func (c *Chat) claimed(ctx context.Context, prompt, line string, privacy MaskSession) (claimed, checked bool) {
 	shown := line
 	if privacy != nil {
 		shown = privacy.Mask(line, line+"\notp")
@@ -64,17 +69,17 @@ func (c *Chat) claims(ctx context.Context, prompt, line string, privacy MaskSess
 	})
 	if err != nil {
 		c.o.Logger.Warn("could not check whether the answer claims something was done", logging.Err(err))
-		return true
+		return false, false
 	}
 	var said struct {
 		ClaimsDone *bool `json:"claims_done"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(completion.Text)), &said); err != nil || said.ClaimsDone == nil {
 		c.o.Logger.Warn("the check of what the answer claims was not valid JSON")
-		return true
+		return false, false
 	}
 	if *said.ClaimsDone {
 		c.o.Logger.Warn("the answer claimed something was done that was not")
 	}
-	return *said.ClaimsDone
+	return *said.ClaimsDone, true
 }
