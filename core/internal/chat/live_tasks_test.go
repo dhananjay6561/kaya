@@ -21,6 +21,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/search"
 	"github.com/dhananjay6561/kaya/core/internal/tools"
+	"github.com/dhananjay6561/kaya/core/internal/watch"
 	"github.com/dhananjay6561/kaya/core/internal/work"
 	"github.com/dhananjay6561/kaya/kit/testdb"
 )
@@ -218,7 +219,22 @@ func TestLiveTaskPlans(t *testing.T) {
 		search  bool
 		// asks is a question about the tasks, which must not bring the tool that changes them.
 		asks bool
+		// watch is asking to watch for something, or to stop; told is after a mail was told of.
+		watch, told bool
+		// mail is a question the mail tools answer.
+		mail bool
 	}{
+		{q: "HR ka mail aaye to batana", watch: true},
+		{q: "let me know as soon as HR mails me about the interview", watch: true},
+		{q: "Kabir reply kare toh bata dena", watch: true},
+		{q: "jaise hi client ka mail aaye mujhe ping karna", carried: true, watch: true},
+		{q: "HR ke mail ka wait mat karo ab", watch: true},
+		{q: "nahi ye wala nahi, dekhti raho", carried: true, watch: true, told: true},
+		{q: "HR ka mail aaya kya?", mail: true},
+		{q: "any mail from the client today?", mail: true},
+		{q: "kya recruiter ne mail pe jawab diya", mail: true},
+		{q: "haan ho gaya wo", carried: true, tasks: true, told: true},
+		{q: "6 baje HR ko mail karna yaad dilana"},
 		{q: "round 2 ke liye repo aur demo link chahiye kal 11:59 tak", tasks: true},
 		{q: "passport ke liye 2 photo chahiye friday tak", tasks: true},
 		{q: "internship form mein resume aur portfolio ka link dena hai parso tak", tasks: true},
@@ -254,15 +270,22 @@ func TestLiveTaskPlans(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := bot.plan(bg, Question{ID: "3EB0PLAN", Text: c.q, SentAt: at}, nil, bot.carried(bg, func(s string) string { return s }), at)
+			var before []memory.Exchange
+			if c.told {
+				before = []memory.Exchange{{
+					Question: watch.HeadsUp, At: at.Add(-2 * time.Minute), Unasked: true,
+					Answer: "*Mail came:* Tara Sen <tara@novalabs.example>: “Next steps”\nYou asked me to watch for a mail from HR. Not this one? Say so and I'll keep watching. (w1)\nIs “Round 2: repo and demo link” done now? Say so and I'll close it. (#1)",
+				}}
+			}
+			p, err := bot.plan(bg, Question{ID: "3EB0PLAN", Text: c.q, SentAt: at}, before, bot.carried(bg, func(s string) string { return s }), at)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("tools %v news %v search %v web %v", p.tools, p.news, p.search, p.web)
+			t.Logf("tools %v news %v watch %v search %v web %v", p.tools, p.news, p.watch, p.search, p.web)
 			// Offering the task tools when they are not needed does no harm; TestLiveTasks checks that
 			// nothing is changed then.
-			if c.tasks && (!slices.Contains(p.tools, "tasks") || !p.news) || c.asks && (p.news || !slices.Contains(p.tools, "tasks")) || p.search != c.search {
-				t.Errorf("want tasks %v, search %v", c.tasks, c.search)
+			if c.tasks && (!slices.Contains(p.tools, "tasks") || !p.news) || c.asks && (p.news || !slices.Contains(p.tools, "tasks")) || p.search != c.search || p.watch != c.watch || c.mail && !slices.Contains(p.tools, "mail") {
+				t.Errorf("want tasks %v, search %v, watch %v", c.tasks, c.search, c.watch)
 			}
 		})
 	}

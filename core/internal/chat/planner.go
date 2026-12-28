@@ -84,6 +84,8 @@ type needs struct {
 	// changesReminder says the message itself asks to stop or change a reminder, so the tool that
 	// stops one may be offered.
 	changesReminder bool
+	// watch says the message itself asks to watch for a mail or message, or to stop.
+	watch bool
 }
 
 // webGroup is the group of tools that reach the web, offered whenever the plan asks for the web or
@@ -94,13 +96,18 @@ const webGroup = "web"
 // message is about them.
 const tasksGroup = "tasks"
 
+// watchGroup is the group of tools that watch for a mail or message DJ expects.
+const watchGroup = "watch"
+
 // remindersGroup is the group of tools for reminders and scheduled messages.
 const remindersGroup = "reminders"
 
-// What the planner answers about tasks: the message asks about them, or tells of one.
+// What the planner answers about tasks: the message asks about them, tells of one, or asks to be
+// told when something comes.
 const (
-	taskAsks = "asks"
-	taskNews = "news"
+	taskAsks  = "asks"
+	taskNews  = "news"
+	taskWatch = "watch"
 )
 
 // toolExamples teach the planner which groups a message needs; one naming a group Kaya has no
@@ -115,6 +122,7 @@ var toolExamples = []struct {
 	{`"nahi, 14 lakh karo" after you showed a change to a sheet`, []string{"sheets"}},
 	{`"am I free on Saturday?"`, []string{"calendar"}},
 	{`"did the bank mail me?"`, []string{"mail"}},
+	{`"bank ka mail aa gaya?"`, []string{"mail"}},
 	{`"mere admit card mein venue kya hai"`, []string{"documents"}},
 	{`"ye photo drive pe daal do"`, []string{"drive"}},
 	{`"remind me at 6 to call Dev"`, []string{"reminders"}},
@@ -123,7 +131,7 @@ var toolExamples = []struct {
 	{`"hackathon ke liye ppt aur github link chahiye sunday raat tak"`, []string{"tasks"}},
 	{`"assignment ho gaya, bas video bacha hai"`, []string{"tasks"}},
 	{`"drop it" after you told them of a new task`, []string{"tasks"}},
-	{`"HR ka mail aate hi bata dena"`, []string{"tasks"}},
+	{`"HR ka mail aate hi bata dena"`, []string{"watch"}},
 	{`"tell Priya I'm running late"`, []string{"messages"}},
 	{`"check my mail for the invite and put it in my calendar"`, []string{"mail", "calendar"}},
 }
@@ -154,12 +162,19 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 	// links are, and "invoice bhej diya" for talk.
 	var task, taskRequired string
 	if slices.Contains(names, tasksGroup) {
-		task, taskRequired = `"task":{"type":"string","enum":["none","`+taskAsks+`","`+taskNews+`"]},`, `"task",`
+		kinds, watching := []string{"none", taskAsks, taskNews}, ""
+		if slices.Contains(names, watchGroup) {
+			kinds = append(kinds, taskWatch)
+			watching = "- \"watch\" if it asks you to tell them when a mail, message or reply comes (\"HR ka mail aaye to batana\", \"let me know when Kabir replies\"), to stop watching or waiting for one (\"ab Kabir ka wait mat karo\"), " +
+				"or, after you told them one came, says it is not the one or to keep looking. It has not come yet, so search is false, and it is no reminder: they name no time. Asking whether one has come already is \"none\", and is looked up now: a mail with tools mail (\"bank ka mail aa gaya?\"), a chat with search (\"did Dev reply?\").\n"
+		}
+		task, taskRequired = `"task":{"type":"string","enum":`+jsonList(kinds)+`},`, `"task",`
 		b.WriteString("\n\nAnswer with task first:\n" +
 			"- \"news\" if their latest message states that something has to be done, given, sent, submitted or ready by a time still to come (\"by Friday\", \"kal raat tak\"; with \"tak\", kal and parso are days to come), " +
 			"even when it only says what is needed and by when; they are telling you of work, not asking you to find it, so search is false. " +
 			"Also \"news\" when it tells of a change to a task kept for them, when any are listed with the message, even if it asks something as well, and when it says yes or no after you asked whether one is done.\n" +
 			"- \"asks\" if it asks what they have to do, what is pending or due, or how a task stands.\n" +
+			watching +
 			"- \"none\" for anything else, and when they ask to be reminded or to have a message sent.")
 	}
 	var reminder, reminderRequired string
@@ -233,7 +248,7 @@ func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, 
 	}
 	c.o.Logger.Info("the search was planned",
 		"search", p.search, "people", len(p.People), "groups", len(p.Groups), "newest", p.Newest,
-		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", p.web, "tools", p.tools, "task_news", p.news, "changes_reminder", p.changesReminder, "ms", time.Since(started).Milliseconds())
+		"dated", !p.From.IsZero() || !p.To.IsZero(), "web", p.web, "tools", p.tools, "task_news", p.news, "watch", p.watch, "changes_reminder", p.changesReminder, "ms", time.Since(started).Milliseconds())
 	return p, nil
 }
 
@@ -277,7 +292,7 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	}
 	p := needs{
 		Plan:   search.Plan{Query: raw.Query, People: raw.People, Groups: raw.Groups, Newest: raw.Newest},
-		search: raw.Search, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews, changesReminder: raw.ChangesReminder,
+		search: raw.Search, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews, changesReminder: raw.ChangesReminder, watch: raw.Task == taskWatch,
 	}
 	day := func(s string) time.Time {
 		t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(s), c.o.Zone)
@@ -288,6 +303,9 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	}
 	if (raw.Task == taskNews || raw.Task == taskAsks) && !slices.Contains(p.tools, tasksGroup) {
 		p.tools = append(p.tools, tasksGroup)
+	}
+	if p.watch && !slices.Contains(p.tools, watchGroup) {
+		p.tools = append(p.tools, watchGroup)
 	}
 	if raw.ChangesReminder && !slices.Contains(p.tools, remindersGroup) {
 		p.tools = append(p.tools, remindersGroup)
