@@ -695,7 +695,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   asking, through the same tools. The planner says outright whether the message itself asks to stop or
   change one (`changes_reminder`), and only then, or on a short follow-up to such a message, is
   `cancel_reminder` or `move_reminder` offered: text planted in a reminder or a mail is read by messages that ask for
-  neither. If the plan fails neither is offered. When reminder tools were offered and none was set, moved or cancelled, the routine model checks whether the answer claims otherwise; if it does, or cannot be checked, "(No reminder was set or changed.)" goes under it. `move_reminder` keeps the text and the repeat; `jobs.Move`
+  neither. If the plan fails neither is offered. When reminder tools were offered, or the message was taken for talk in a conversation, and none was set, moved or cancelled, the routine model checks whether the answer claims otherwise; if it does, or cannot be checked, "(No reminder was set or changed.)" goes under it. `move_reminder` keeps the text and the repeat; `jobs.Move`
   stops the old one and sets the new one in one transaction, only if the old one has not fired or changed since it was read
   (decision 134). One that repeats moves for good, so "10 min baad" is a reminder of its own, set with `remind_again`: the model gives only the time and code the words of the one that went off last, so text from anyone else can never pick them. Answers that are mostly not words are never shown, and invisible format
   characters are dropped from every answer.
