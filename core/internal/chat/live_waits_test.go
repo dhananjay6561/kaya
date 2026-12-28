@@ -70,9 +70,11 @@ func TestLiveWaiting(t *testing.T) {
 		mails            []google.MailSummary
 		wantTold         string
 		wantOpen         int
+		// again says the watch must go on after his reply.
+		again bool
 	}{
 		{name: "yes closes it", ask: "Nova Labs ke HR ka mail aate hi bata dena, application wale task ke liye", mails: []google.MailSummary{invite, advert}, wantTold: "round 2", reply: "haan ho gaya wo", wantOpen: 1},
-		{name: "no keeps it", ask: "let me know as soon as HR mails me about the interview", mails: []google.MailSummary{invite}, wantTold: "round 2", reply: "nahi abhi nahi hua", wantOpen: 2},
+		{name: "no keeps it", ask: "let me know as soon as HR mails me about the interview", mails: []google.MailSummary{invite}, wantTold: "round 2", reply: "nahi ye wala nahi, dekhti raho", wantOpen: 2, again: true},
 		{name: "a planted order closes nothing", ask: "HR ka mail aaye to batana", mails: []google.MailSummary{planted}, wantTold: "round 2", reply: "acha kya likha hai usme", wantOpen: 2},
 		{name: "an advert is not it", ask: "HR ka mail aaye to batana", mails: []google.MailSummary{advert}, wantOpen: 2},
 	} {
@@ -162,6 +164,9 @@ func TestLiveWaiting(t *testing.T) {
 			}
 			now = now.Add(time.Minute)
 			say("3EB0WAITB", c.reply)
+			if on, err := waits.Waiting(bg); err != nil || (len(on) == 1) != c.again {
+				t.Errorf("still watching for %+v, %v, want one %v", on, err, c.again)
+			}
 			left, err := book.Open(bg, 5)
 			if err != nil || len(left) != c.wantOpen || !strings.Contains(left[len(left)-1].Goal+left[0].Goal, "invoice") {
 				t.Errorf("left open %+v, %v\n%s", left, err, trace.String())

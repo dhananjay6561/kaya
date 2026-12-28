@@ -446,3 +446,40 @@ func TestAnAnswerCannotClaimAReminderItDidNotChange(t *testing.T) {
 		}
 	}
 }
+
+func TestAPromiseToWatchNeedsAWatch(t *testing.T) {
+	params := json.RawMessage(`{"type":"object"}`)
+	done := func(context.Context, json.RawMessage) (string, error) { return "ok", nil }
+	tasks, mail := agent.Group{Name: tasksGroup, Use: "d", Can: "keep tasks"}, agent.Group{Name: "mail", Use: "d", Can: "read mail"}
+	r, err := agent.NewRegistry(
+		agent.Tool{Name: "wait_for", Description: "d", Parameters: params, Groups: []agent.Group{tasks, mail}, Run: done},
+		agent.Tool{Name: "gmail_search", Description: "d", Parameters: params, Groups: []agent.Group{mail}, Run: done},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const said = "HR ka mail aate hi bata dungi."
+	for _, c := range []struct{ name, call, check, want string }{
+		{"a mail question that sets a watch", "wait_for", `{"claims_done":true}`, said},
+		{"a promise with nothing behind it", "gmail_search", `{"claims_done":true}`, said + "\n\n" + notWatching},
+		{"no promise", "gmail_search", `{"claims_done":false}`, said},
+	} {
+		called := false
+		m := roomy{&scripted{cloud: true, responses: func(req llm.Request) (llm.Completion, error) {
+			switch {
+			case req.Schema != nil && req.Schema.Name == "proposal_note":
+				return llm.Completion{Text: c.check, FinishReason: llm.FinishStop}, nil
+			case req.Schema != nil:
+				return llm.Completion{Text: `{"search":false,"tools":["mail"]}`, FinishReason: llm.FinishStop}, nil
+			case !called:
+				called = true
+				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c", Name: c.call, Arguments: "{}"}}, FinishReason: llm.FinishToolCalls}, nil
+			}
+			return llm.Completion{Text: said, FinishReason: llm.FinishStop}, nil
+		}}}
+		bot := newChat(t, Options{LLM: m, NewMaskSession: realMasking, Tools: r, Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil }})
+		if got := reply(t, bot, "HR ka mail aaye to batana"); got.Text != c.want {
+			t.Errorf("%s: answered %q, want %q", c.name, got.Text, c.want)
+		}
+	}
+}
