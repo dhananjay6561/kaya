@@ -49,6 +49,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/tagging"
 	"github.com/dhananjay6561/kaya/core/internal/tools"
 	"github.com/dhananjay6561/kaya/core/internal/voice"
+	"github.com/dhananjay6561/kaya/core/internal/watch"
 	"github.com/dhananjay6561/kaya/core/internal/web"
 	"github.com/dhananjay6561/kaya/core/internal/work"
 	"github.com/dhananjay6561/kaya/kit/envfile"
@@ -199,8 +200,9 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	actionStore := actions.NewStore(db, time.Now, 10*time.Minute)
 	jobStore := jobs.NewStore(db)
 	carried := work.NewStore(db, zone, time.Now)
+	waits := watch.NewStore(db, time.Now)
 	toolset := []agent.Tool{
-		tools.Clock(zone, time.Now), tools.OpenTasks(carried, tasks, zone, time.Now),
+		tools.Clock(zone, time.Now), tools.OpenTasks(carried, tasks, waits, zone, time.Now), tools.StopWaiting(waits),
 		tools.AddTask(carried, searcher, zone, time.Now), tools.UpdateTask(carried, searcher, zone, time.Now),
 		tools.SetReminder(jobStore, zone, time.Now), tools.ListReminders(jobStore, zone, time.Now), tools.CancelReminder(jobStore, zone, time.Now), tools.MoveReminder(jobStore, zone, time.Now),
 	}
@@ -228,6 +230,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	var googleAccounts *google.Accounts
+	var watchedMail watch.Mailbox
+	var mailAccounts tools.GoogleLister
 	if cfg.Google.ClientID != "" {
 		sealer, err := google.NewSealer(cfg.Google.TokenKey[:])
 		if err != nil {
@@ -249,6 +253,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		runner.Executors[tools.GoogleDisconnectKind] = tools.GoogleDisconnectExecutor(googleAccounts)
 		runner.Executors[tools.CalendarAddKind] = tools.CalendarAddExecutor(calendar, zone)
 		mail := &google.Mail{Tokens: googleAccounts}
+		watchedMail, mailAccounts = tools.WatchedMail{Mail: mail, Accounts: googleAccounts}, googleAccounts
 		toolset = append(toolset, tools.MailSearch(mail, googleAccounts, zone), tools.MailRead(mail, googleAccounts, zone))
 		if docReader != nil {
 			toolset = append(toolset, tools.MailAttachment(mail, googleAccounts, docReader, docStore, zone, logger))
@@ -279,6 +284,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		toolset = append(toolset, tools.SendMessage(searcher, db))
 		runner.Executors[tools.SendKind] = tools.SendExecutor(ch, actionStore, cfg.SendsPerHour, time.Now)
 	}
+	toolset = append(toolset, tools.WaitFor(waits, searcher, mailAccounts, zone, time.Now))
 	registry, err := agent.NewRegistry(toolset...)
 	if err != nil {
 		return err
@@ -308,7 +314,11 @@ func run(cfg config.Config, logger *slog.Logger) error {
 				return nil, err
 			}
 			chased, err := work.Recent(ctx, db, time.Now().Add(-12*time.Hour), 5)
-			return memory.Interleave(past, sent, fired, chased), err
+			if err != nil {
+				return nil, err
+			}
+			came, err := watch.Recent(ctx, db, time.Now().Add(-12*time.Hour), 5)
+			return memory.Interleave(past, sent, fired, chased, came), err
 		},
 		Recall: func(ctx context.Context, query string, exclude []int64, before time.Time) ([]memory.Exchange, error) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -331,7 +341,17 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			}
 			return facts.ForPrompt(all, lately, zone), nil
 		},
-		Carried:        carried.Goals,
+		Carried: func(ctx context.Context, limit int) ([]string, error) {
+			kept, err := carried.Goals(ctx, limit)
+			if err != nil {
+				return nil, err
+			}
+			on, err := waits.Waiting(ctx)
+			for _, w := range on[:min(len(on), 4)] {
+				kept = append(kept, "Watching for "+w.What())
+			}
+			return kept, err
+		},
 		DatabaseAway:   databaseAway,
 		NewMaskSession: func() chat.MaskSession { return masking.NewSession() },
 		OwnerName:      func(ctx context.Context) (string, error) { return search.OwnerName(ctx, db) },
@@ -350,7 +370,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	unattended := chatOptions
 	unattended.Propose, unattended.Unattended = nil, true
 	if unattended.Tools, err = agent.NewRegistry(slices.DeleteFunc(slices.Clone(toolset), func(t agent.Tool) bool {
-		return t.Outward || slices.Contains([]string{"google_account", "set_reminder", "cancel_reminder", "move_reminder", "add_task", "update_task"}, t.Name)
+		return t.Outward || slices.Contains([]string{"google_account", "set_reminder", "cancel_reminder", "move_reminder", "add_task", "update_task", "wait_for", "stop_waiting"}, t.Name)
 	})...); err != nil {
 		return err
 	}
@@ -374,6 +394,16 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			answer, err := scheduled.Reply(ctx, chat.Question{ID: "job", Text: text, SentAt: time.Now()})
 			return answer.Text, err
 		},
+	})
+	if err != nil {
+		return err
+	}
+	watcher, err := watch.NewWatcher(watch.Options{
+		DB: db, Channel: ch, Pause: switches, Logger: logger, Mail: watchedMail,
+		Judge: watch.NewJudge(model, func() func(string) string {
+			session := masking.NewSession()
+			return func(s string) string { return session.Mask(s, s) }
+		}, logger),
 	})
 	if err != nil {
 		return err
@@ -507,6 +537,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	defer scheduler.Stop()
 	chaser.Start()
 	defer chaser.Stop()
+	watcher.Start()
+	defer watcher.Stop()
 	if transcriber != nil {
 		transcriber.Start()
 		defer transcriber.Stop()
