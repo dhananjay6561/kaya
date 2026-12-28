@@ -735,19 +735,22 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   join the conversation like alerts, so "ho gaya" or "drop it" has its task in context (decision 133).
 - **Waiting for a mail or a message.** "HR ka mail aate hi bata dena" makes a wait (`wait_for`, table
   `waits`): a mail or a WhatsApp chat, from whom, about what, the next one or every one, for 30 days
-  unless DJ says otherwise, and the task it is for. Who and what must be his own words, so nothing he
-  only read can pick whom to watch. `open_tasks` lists the waits, and `stop_waiting` is offered like
+  unless DJ says otherwise, and the task it is for. Every word of three letters or more in who and what must be his own, so nothing he
+  only read can pick whom to watch. What came since he sent the message counts. `open_tasks` lists the waits, and `stop_waiting` is offered like
   `update_task`, only with news. The watcher, under its own advisory lock, looks at the chats
-  every 30 seconds and at Gmail every 2 minutes, in every account that can be read, with the read scope
-  Kaya already has. Each thing that came is kept once in `wait_news`. One from the right sender with
-  no subject asked for is told at once; otherwise the routine model judges it, masked and as data:
-  mails one by one, since their senders are strangers to each other, messages of a chat up to 20 a call. If the
-  model fails it is left alone for 5 minutes, and what is still unjudged after 15 is told as a maybe
-  while the wait goes on. Each look at mail starts 10 minutes before the last one that was read
-  and settled in full, so nothing is missed when Kaya was off, paused or offline. DJ hears when mail
-  cannot be read (after an hour, or at once when an account must be connected again; once a day) and
-  when the time is up. The message is written by code. When the wait is for a task it asks whether that is
-  done and never closes it: only his answer does. Closing the task ends the wait (decision 135).
+  every 30 seconds and at Gmail every 2 minutes, in each account Kaya may read; one that fails holds up neither the others nor the other waits.
+  Each thing that came is kept once in `wait_news`. Only a mail from the very address or site DJ named, or a message in a chat with no
+  subject asked for, is told unjudged; a name proves nothing, so the rest goes to the routine model, masked and as data:
+  mails one by one, messages of a chat up to 20 a call (so in a group one person's words could sway how another's are judged; one call each would cost too much). A mail Google does not
+  confirm is told as a maybe and never ends a wait. A voice note waits up to 15 minutes for its words, and an edited message is judged again.
+  The judge is asked at most 150 times a day, less and less often for a chat that keeps talking of other things. What it cannot be asked about stays
+  until it can.
+  A look at mail reads up to 200 mails an account and starts 10 minutes before the last look that settled everything, so what came while Kaya was off or paused
+  is still found. DJ is told, once a day each, when mail cannot be read (after an hour, or at once when an account must be connected again), when the judge has failed for 15 minutes,
+  when its calls for the day are spent, and when more mail matches than is read; and when a wait's time is up. That is for a message only after WhatsApp has been connected, and Kaya awake, for 5 minutes, and for mail
+  only once it could be read, so an account that stays refused keeps its waits open. The message is written by code; what others wrote stands in quotes on one line, without formatting, links or
+  `#`. Which rows go in one message is stored before it is sent, so a repeat after a crash is the same message. When the wait is for a task it asks whether that is
+  done and never closes it: only his answer does. Closing the task ends the wait, and "not this one" goes on with it (`again`) (decision 135).
 - **Voice notes.** One worker in core, under its own advisory lock, every 3 seconds while not
   paused, takes new live voice notes stored after `transcribing.started_after` that have no
   transcript, DJ's own commands first: for one whose file is still `remote` it adds a
