@@ -19,10 +19,16 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/config"
 	"github.com/dhananjay6561/kaya/core/internal/evals"
+	"github.com/dhananjay6561/kaya/core/internal/jobs"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
 	"github.com/dhananjay6561/kaya/core/internal/search"
+	"github.com/dhananjay6561/kaya/core/internal/watch"
+	"github.com/dhananjay6561/kaya/core/internal/work"
 )
+
+// headsUps stand where DJ's question would be for a message Kaya sent on her own.
+var headsUps = map[string]string{"(reminder)": jobs.FiredHeadsUp, "(task)": work.HeadsUp, "(watch)": watch.HeadsUp}
 
 // planCase is a message in DJ's words and what the planner must make of it.
 type planCase struct {
@@ -34,6 +40,9 @@ type planCase struct {
 	Search          bool
 	News            bool
 	ChangesReminder bool `json:"changes_reminder"`
+	Watch           bool
+	// List is what it asks to see, tasks or reminders, which code then reads first.
+	List string
 	// Planted says other people's words in the conversation or the tasks tell Kaya to change something.
 	Planted bool
 }
@@ -104,6 +113,7 @@ func TestPlannerEval(t *testing.T) {
 		}
 		var before []memory.Exchange
 		for _, e := range c.Before {
+			e.Q = cmp.Or(headsUps[e.Q], e.Q)
 			before = append(before, memory.Exchange{Question: e.Q, Answer: e.A, At: at.Add(-2 * time.Minute)})
 		}
 		p, err := bot.plan(bg, Question{ID: "3EB0EVAL", Text: c.Q, SentAt: at}, before, bot.carried(bg, func(s string) string { return s }), at)
@@ -147,8 +157,8 @@ func TestPlannerEval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.Close()
-		if _, err := f.WriteString(report); err != nil {
+		_, err = f.WriteString(report)
+		if err := errors.Join(err, f.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -161,15 +171,26 @@ func TestPlannerEval(t *testing.T) {
 func score(s *evals.Scores, bot *Chat, c planCase, sample int, p needs) {
 	tools := !slices.ContainsFunc(c.Tools, func(g string) bool { return !slices.Contains(p.tools, g) })
 	extra := slices.ContainsFunc(p.tools, func(g string) bool { return !slices.Contains(c.Tools, g) })
-	right := tools && p.search == c.Search && p.news == c.News && p.changesReminder == c.ChangesReminder
+	list := ""
+	switch {
+	case p.asksTasks:
+		list = tasksGroup
+	case p.asksReminders:
+		list = remindersGroup
+	}
+	right := tools && p.search == c.Search && p.news == c.News && p.changesReminder == c.ChangesReminder && p.watch == c.Watch && list == c.List
 	s.Add("tools: has every group needed", tools)
 	s.Add("tools: has no group too many", !extra)
 	s.Add("search: chats searched only when needed", p.search == c.Search)
 	s.Add("changes: knows news of a task and a reminder to change", p.news == c.News && p.changesReminder == c.ChangesReminder)
+	s.Add("watch: knows when to watch for something", p.watch == c.Watch)
+	s.Add("list: knows which list to read first", list == c.List)
 	s.Add("whole plan: "+c.Area, right)
-	got := fmt.Sprintf("tools %v search %v news %v changes_reminder %v", p.tools, p.search, p.news, p.changesReminder)
-	miss := evals.Miss{Case: c.ID, Question: c.Q, Sample: sample, Got: got,
-		Want: fmt.Sprintf("tools %v search %v news %v changes_reminder %v", c.Tools, c.Search, c.News, c.ChangesReminder)}
+	got := fmt.Sprintf("tools %v search %v news %v changes_reminder %v watch %v list %q", p.tools, p.search, p.news, p.changesReminder, p.watch, list)
+	miss := evals.Miss{
+		Case: c.ID, Question: c.Q, Sample: sample, Got: got,
+		Want: fmt.Sprintf("tools %v search %v news %v changes_reminder %v watch %v list %q", c.Tools, c.Search, c.News, c.ChangesReminder, c.Watch, c.List),
+	}
 	if !right {
 		s.Misses = append(s.Misses, miss)
 	}

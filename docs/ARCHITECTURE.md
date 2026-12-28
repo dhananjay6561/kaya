@@ -961,5 +961,5 @@ Folders appear when a phase needs them; empty placeholders are not committed.
 - **Dependencies:** pinned exactly; updated through Dependabot PRs.
 - **Containers:** multi-stage builds, non-root user, read-only filesystem where possible.
 - **Evals:** what the models answer is scored on recorded answers against a baseline, as a CI gate
-  (`docs/EVALS.md`, decision 135). A change to the planner's prompt needs new recordings.
+  (`docs/EVALS.md`, decision 136). A change to the planner's prompt needs new recordings.
 - **Commands:** `make lint`, `make test` and `make build` at the root cover every module.
