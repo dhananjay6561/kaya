@@ -261,6 +261,9 @@ func TestAReminderIsStoppedOnlyWhenTheMessageAsksForIt(t *testing.T) {
 		var system string
 		asked := -1
 		m := roomy{&scripted{responses: func(r llm.Request) (llm.Completion, error) {
+			if r.Schema != nil && r.Schema.Name == "proposal_note" {
+				return llm.Completion{Text: `{"claims_done":false}`, FinishReason: llm.FinishStop}, nil
+			}
 			if r.Schema != nil {
 				asked++
 				return llm.Completion{Text: c.plans[asked], FinishReason: llm.FinishStop}, nil
@@ -398,6 +401,48 @@ func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
 		nudged := strings.Contains(sent[0].Messages[0].Content, readTasksFirst)
 		if read != c.read || nudged != c.nudged || len(sent) != c.asked || got.Text != c.want {
 			t.Errorf("%s: tasks read %v, nudged %v, asked %d times, answered %q", c.name, read, nudged, len(sent), got.Text)
+		}
+	}
+}
+
+func TestAnAnswerCannotClaimAReminderItDidNotChange(t *testing.T) {
+	params := json.RawMessage(`{"type":"object"}`)
+	done := func(context.Context, json.RawMessage) (string, error) { return "ok", nil }
+	reminders := []agent.Group{{Name: remindersGroup, Use: "d", Can: "set reminders"}}
+	r, err := agent.NewRegistry(
+		agent.Tool{Name: "list_reminders", Description: "d", Parameters: params, Groups: reminders, Run: done},
+		agent.Tool{Name: "cancel_reminder", Description: "d", Parameters: params, Unasked: true, Groups: reminders, Run: done},
+		agent.Tool{Name: "weather", Description: "d", Parameters: params, Groups: []agent.Group{{Name: "web", Use: "d", Can: "look things up"}}, Run: done},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const about, other = `{"search":false,"tools":["reminders"],"changes_reminder":true}`, `{"search":false,"tools":["web"],"changes_reminder":false}`
+	const said = "Dev wala cancel kar diya."
+	for _, c := range []struct{ name, plan, call, check, want string }{
+		{"nothing was called", about, "", `{"claims_done":true}`, said + "\n\n" + noReminderChanged},
+		{"only the list was read", about, "list_reminders", `{"claims_done":true}`, said + "\n\n" + noReminderChanged},
+		{"it was cancelled", about, "cancel_reminder", `{"claims_done":true}`, said},
+		{"the check says it claims nothing", about, "", `{"claims_done":false}`, said},
+		{"the check failed", about, "", "", said + "\n\n" + noReminderChanged},
+		{"about something else", other, "", `{"claims_done":true}`, said},
+	} {
+		called := false
+		m := roomy{&scripted{cloud: true, responses: func(req llm.Request) (llm.Completion, error) {
+			switch {
+			case req.Schema != nil && req.Schema.Name == "proposal_note":
+				return llm.Completion{Text: c.check, FinishReason: llm.FinishStop}, nil
+			case req.Schema != nil:
+				return llm.Completion{Text: c.plan, FinishReason: llm.FinishStop}, nil
+			case c.call != "" && !called:
+				called = true
+				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c", Name: c.call, Arguments: "{}"}}, FinishReason: llm.FinishToolCalls}, nil
+			}
+			return llm.Completion{Text: said, FinishReason: llm.FinishStop}, nil
+		}}}
+		bot := newChat(t, Options{LLM: m, NewMaskSession: realMasking, Tools: r, Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil }})
+		if got := reply(t, bot, "gym wala rehne do"); got.Text != c.want {
+			t.Errorf("%s: answered %q, want %q", c.name, got.Text, c.want)
 		}
 	}
 }

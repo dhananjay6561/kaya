@@ -18,6 +18,14 @@ const (
 		"(sent, added, updated, set, saved, uploaded, created, shared, removed, done), and false if it only says it was drafted or prepared, will happen on their yes, or talks about something else.\n" +
 		"\"Zomato ka status offer set kar diya\" → true. \"Bhej diya Priya ko\" → true. \"Done, it's in your calendar\" → true. \"Draft ready hai, set kar diya hai\" → true.\n" +
 		"\"Zomato ka status offer karne ka draft bana diya\" → false. \"Priya ke liye message likh diya, dekh lo\" → false. \"Haan bolo to calendar mein daal dungi\" → false. \"Kal baarish ho sakti hai\" → false."
+	reminderPrompt = "An assistant answered someone about their reminders. In this answer it set, changed and cancelled NOTHING. " +
+		"You are given the answer, in any language, often Hinglish. Answer in JSON: claims_done is true if it says or suggests, anywhere, that a reminder was just now set, kept as asked, changed, moved, stopped or cancelled, " +
+		"and false if it only lists or describes the reminders there are, asks something, offers to do it, or talks about something else.\n" +
+		"\"Dev wala reminder cancel kar diya\" → true. \"Done, moved to 9\" → true. \"Theek hai, yaad dila dungi\" → true.\n" +
+		"\"2 reminders set hain: gym 18:00, call Dev 19:00\" → false. \"Kaunsa hataun, gym ya call?\" → false. \"Subah 9 baje kar doon?\" → false."
+
+	// noReminderChanged goes under an answer that says a reminder was set or changed when none was.
+	noReminderChanged = "(No reminder was set or changed.)"
 )
 
 // waits says whether the model's line under a proposed action can be shown: one that claims the
@@ -28,30 +36,36 @@ func (c *Chat) waits(ctx context.Context, note string, privacy MaskSession) bool
 	if note == "" || strings.Contains(note, linkRemoved) {
 		return false
 	}
-	shown := note
+	return !c.claims(ctx, notePrompt, note, privacy)
+}
+
+// claims says whether the model's words say that something is done, as prompt puts it; true too when
+// that cannot be checked.
+func (c *Chat) claims(ctx context.Context, prompt, line string, privacy MaskSession) bool {
+	shown := line
 	if privacy != nil {
-		shown = privacy.Mask(note, note+"\notp")
+		shown = privacy.Mask(line, line+"\notp")
 	}
 	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
 	defer cancel()
 	completion, err := c.o.LLM.Complete(ctx, llm.Request{
 		Tier: llm.Routine, Effort: llm.Low, MaxTokens: 512,
-		Messages: []llm.Message{{Role: llm.System, Content: notePrompt}, {Role: llm.User, Content: "The line:\n" + shown}},
+		Messages: []llm.Message{{Role: llm.System, Content: prompt}, {Role: llm.User, Content: "The line:\n" + shown}},
 		Schema:   &llm.Schema{Name: "proposal_note", Schema: json.RawMessage(noteSchema)},
 	})
 	if err != nil {
-		c.o.Logger.Warn("could not check the line under a proposal; leaving it out", logging.Err(err))
-		return false
+		c.o.Logger.Warn("could not check whether the answer claims something was done", logging.Err(err))
+		return true
 	}
 	var said struct {
 		ClaimsDone *bool `json:"claims_done"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(completion.Text)), &said); err != nil || said.ClaimsDone == nil {
-		c.o.Logger.Warn("the check of the line under a proposal was not valid JSON; leaving it out")
-		return false
+		c.o.Logger.Warn("the check of what the answer claims was not valid JSON")
+		return true
 	}
 	if *said.ClaimsDone {
-		c.o.Logger.Warn("the line under a proposal said it was done; leaving it out")
+		c.o.Logger.Warn("the answer claimed something was done that was not")
 	}
-	return !*said.ClaimsDone
+	return *said.ClaimsDone
 }
