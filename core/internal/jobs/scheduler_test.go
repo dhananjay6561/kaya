@@ -219,6 +219,13 @@ func TestFiredJobsJoinTheConversation(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Answer != "*Reminder:* Call Shaurya" || !got[0].Unasked || got[0].Question != FiredHeadsUp {
 		t.Fatalf("got %+v, %v", got, err)
 	}
+	r.create(Job{Text: "Send me my tasks", Ask: true, Repeat: Repeat{Kind: Once}, NextAt: r.now})
+	r.step(s)
+	for since, want := range map[time.Duration]string{-time.Hour: "Call Shaurya", time.Hour: ""} {
+		if last, err := NewStore(r.db).LastFired(bg, time.Now().Add(since)); err != nil || last != want {
+			t.Errorf("the last reminder since %v: %q, %v, want %q", since, last, err, want)
+		}
+	}
 }
 
 func TestAnAskJobIsAskedOnceEvenWhenItsSendIsRetried(t *testing.T) {

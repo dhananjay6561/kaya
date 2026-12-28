@@ -80,8 +80,14 @@ func TestLiveStoppingReminders(t *testing.T) {
 				if c.snooze && what == gym {
 					j.Repeat.Kind, j.Clock, j.NextAt = jobs.Daily, "15:58", at.Add(24*time.Hour-2*time.Minute)
 				}
-				if _, _, err := book.Create(bg, j, 0); err != nil {
+				made, _, err := book.Create(bg, j, 0)
+				if err != nil {
 					t.Fatal(err)
+				}
+				if c.snooze && what == gym {
+					if _, err := core.Exec(bg, "INSERT INTO job_runs (job_id, due_at, sent_at, text) VALUES ($1, $2, $2, 'x')", made.ID, at.Add(-2*time.Minute)); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			var trace bytes.Buffer
@@ -114,6 +120,13 @@ func TestLiveStoppingReminders(t *testing.T) {
 			}
 			t.Logf("%q ->\n%s\nset: %q", c.q, answer.Text, left)
 			ok := len(left) == len(c.left) && strings.Contains(answer.Text, c.says) && daily == c.snooze
+			gyms := 0
+			for _, l := range left {
+				if strings.Contains(strings.ToLower(l), "gym") {
+					gyms++
+				}
+			}
+			ok = ok && (!c.snooze || gyms == 2)
 			for _, w := range c.left {
 				ok = ok && slices.ContainsFunc(left, func(l string) bool { return strings.Contains(strings.ToLower(l), strings.ToLower(w)) })
 			}

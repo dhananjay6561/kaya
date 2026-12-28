@@ -17,7 +17,11 @@ type jobBook struct {
 	jobs []jobs.Job
 	// fired says every job fires between being read and being moved.
 	fired bool
+	// last is the reminder that went off last.
+	last string
 }
+
+func (b *jobBook) LastFired(context.Context, time.Time) (string, error) { return b.last, nil }
 
 func (b *jobBook) Move(ctx context.Context, old, to jobs.Job) (jobs.Job, bool, error) {
 	if b.fired {
@@ -227,5 +231,18 @@ func TestAReminderThatAsksIsNeverSetAfterAPageOrSearchWasReadEither(t *testing.T
 	}
 	if list := ListReminders(book, ist, func() time.Time { return now }); !list.Untrusted {
 		t.Fatal("what reminders say must come back as data")
+	}
+}
+
+func TestASnoozeKeepsWhatTheReminderSaid(t *testing.T) {
+	now := time.Date(2026, 12, 28, 16, 0, 0, 0, kolkata(t))
+	b := &jobBook{last: "Go to the gym"}
+	tool := SetReminder(b, kolkata(t), func() time.Time { return now })
+	if _, notes, err := noted(t, tool, `{"text":"yaad dilana","in_minutes":10,"again":true}`); err != nil || len(b.jobs) != 1 || b.jobs[0].Text != "Go to the gym" || !strings.Contains(strings.Join(notes, ""), "16:10: Go to the gym") {
+		t.Errorf("set %+v, noted %q, %v", b.jobs, notes, err)
+	}
+	b.last = ""
+	if _, _, err := noted(t, tool, `{"text":"yaad dilana","in_minutes":10,"again":true}`); err == nil || len(b.jobs) != 1 {
+		t.Errorf("set one again when none went off: %+v, %v", b.jobs, err)
 	}
 }

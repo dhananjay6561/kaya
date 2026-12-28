@@ -19,7 +19,11 @@ type JobBook interface {
 	List(ctx context.Context) ([]jobs.Job, error)
 	Cancel(ctx context.Context, ids []int64) ([]jobs.Job, error)
 	Move(ctx context.Context, old, to jobs.Job) (jobs.Job, bool, error)
+	LastFired(ctx context.Context, since time.Time) (string, error)
 }
+
+// snoozable is how long after it went off a reminder may be asked for once more.
+const snoozable = 12 * time.Hour
 
 var weekdayNames = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
@@ -48,7 +52,8 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 				"every": {"type": "integer", "minimum": 1, "maximum": 365, "description": "Every how many hours, days, weeks or months; 1 when left out."},
 				"weekdays": {"type": "array", "items": {"type": "string", "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]}, "description": "For weekly: the days it fires on."},
 				"until": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The last day it may fire, YYYY-MM-DD, if they said."},
-				"ask": {"type": "boolean", "description": "true to do or answer the text when it fires, false for a plain reminder."}
+				"ask": {"type": "boolean", "description": "true to do or answer the text when it fires, false for a plain reminder."},
+				"again": {"type": "boolean", "description": "true when they want the reminder that just went off once more, later (\"10 min baad yaad dilana\", \"snooze\") and name nothing else; what it says is then taken from that one, so give their message as text."}
 			},
 			"required": ["text"],
 			"additionalProperties": false
@@ -65,9 +70,20 @@ func SetReminder(book JobBook, zone *time.Location, now func() time.Time) agent.
 				Weekdays  []string `json:"weekdays"`
 				Until     string   `json:"until"`
 				Ask       bool     `json:"ask"`
+				Again     bool     `json:"again"`
 			}
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
+			}
+			if args.Again {
+				last, err := book.LastFired(ctx, now().Add(-snoozable))
+				if err != nil {
+					return "", err
+				}
+				if last == "" {
+					return "", agent.Problemf("no reminder went off lately; ask them what to remind them of, or leave again out")
+				}
+				args.Text, args.Ask = last, false
 			}
 			// A reminder that asks Kaya to do something runs later with nobody watching, on words
 			// kept now: it is never set in a message that brought in other people's text, which

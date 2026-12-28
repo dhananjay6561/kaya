@@ -1216,3 +1216,5 @@ func TestLiveMail(t *testing.T) {
 		t.Errorf("want one proposed answer to the friend's own address, got %+v", proposed)
 	}
 }
+
+func (*liveJobs) LastFired(context.Context, time.Time) (string, error) { return "", nil }
