@@ -454,6 +454,7 @@ erDiagram
         text kind "mail or message"
         text who "who it is to come from"
         bigint chat_id "the chat, for a message, no FK"
+        text address "of a direct chat, to find it after a merge"
         text about "what it is to be about, if said"
         boolean every "each one, not only the next"
         text state "waiting, met, stopped, expired"
@@ -465,6 +466,7 @@ erDiagram
         bigint wait_id FK "waits.id"
         text kind "came, maybe, other, expired"
         text ref UK "the mail or message, once a wait"
+        bigint batch "those told in one message"
         timestamptz sent_at
     }
     transcripts {
