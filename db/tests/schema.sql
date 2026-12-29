@@ -346,6 +346,10 @@ BEGIN
   ASSERT has_column_privilege('kaya_core', 'media_requests', 'message_id', 'INSERT')
     AND NOT has_table_privilege('kaya_core', 'media_requests', 'DELETE')
     AND NOT has_table_privilege('kaya_core', 'media_keys', 'SELECT'), 'core asks for files but never sees their keys';
+  ASSERT has_table_privilege('kaya_core', 'ledger', 'SELECT')
+    AND NOT has_table_privilege('kaya_core', 'ledger', 'INSERT') AND NOT has_table_privilege('kaya_core', 'ledger', 'UPDATE')
+    AND NOT has_table_privilege('kaya_core', 'ledger', 'DELETE') AND NOT has_table_privilege('kaya_core', 'ledger', 'TRUNCATE')
+    AND NOT has_table_privilege('kaya_gateway', 'ledger', 'INSERT'), 'only the triggers write the record of what Kaya did';
   ASSERT has_table_privilege('kaya_gateway', 'pending_actions', 'SELECT')
     AND NOT has_table_privilege('kaya_gateway', 'pending_actions', 'UPDATE')
     AND NOT has_table_privilege('kaya_gateway', 'pending_actions', 'INSERT'), 'the gateway checks actions but cannot confirm one';
