@@ -50,7 +50,7 @@ func TestTheJudgeSeesWhatCameAsMaskedDataAndAnswersForEach(t *testing.T) {
 	}
 }
 
-func TestAMailIsPassedOverOnlyWhenBothModelsSayNo(t *testing.T) {
+func TestAMailIsSettledOnlyWhenBothModelsAgree(t *testing.T) {
 	yes, no := `{"right":[1]}`, `{"right":[]}`
 	for _, c := range []struct {
 		answers []string
@@ -60,8 +60,8 @@ func TestAMailIsPassedOverOnlyWhenBothModelsSayNo(t *testing.T) {
 		{[]string{no, no}, No},
 		{[]string{yes, no}, Maybe},
 		{[]string{no, yes}, Maybe},
-		{[]string{"", yes}, Yes},
-		{[]string{yes, ""}, Yes},
+		{[]string{"", yes}, Maybe},
+		{[]string{yes, ""}, Maybe},
 		{[]string{no, ""}, Maybe},
 		{[]string{"", no}, Maybe},
 	} {
