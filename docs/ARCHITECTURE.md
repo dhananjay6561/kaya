@@ -742,8 +742,9 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   every 30 seconds and at Gmail every 2 minutes, in each account Kaya may read; one that fails holds up neither the others nor the other waits.
   Each thing that came is kept once in `wait_news`. Only a mail from the very address or site DJ named, or a message in a chat with no
   subject asked for, is told unjudged; a name proves nothing, so the rest goes to the routine model, masked and as data:
-  mails one by one, messages of a chat up to 20 a call (so in a group one person's words could sway how another's are judged; one call each would cost too much). A mail Google does not
-  confirm is told as a maybe and never ends a wait. A voice note waits up to 15 minutes for its words, and an edited message is judged again.
+  mails one by one, messages of a chat up to 20 a call (so in a group one person's words could sway how another's are judged; one call each would cost too much). A mail is
+  looked at by the heavy model too and passed over only when both say no; one they differ on, or that Google does not confirm, is told as a maybe and never
+  ends a wait (decision 138). A voice note waits up to 15 minutes for its words, and an edited message is judged again.
   The judge is asked at most 150 times a day, less and less often for a chat that keeps talking of other things. What it cannot be asked about stays
   until it can.
   A look at mail reads up to 200 mails an account and starts 10 minutes before the last look that settled everything, so what came while Kaya was off or paused
