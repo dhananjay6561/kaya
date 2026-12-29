@@ -45,6 +45,7 @@ kaya/
 │       ├── actions/        confirm-before-act: pending actions, DJ's yes or no, running them
 │       ├── jobs/           reminders and scheduled jobs: the schedule maths, the store, the scheduler
 │       ├── watch/          what DJ asked to be told of when it comes: the waits, the watcher, the judge
+│       ├── ledger/         reads the record of what Kaya did, which the database writes
 │       ├── work/           the tasks Kaya carries: the store, what a chat message may start, the chaser
 │       ├── voice/          voice notes: the Groq speech client and the transcribing worker
 │       ├── documents/      files read: the extract client, the store (pieces embedded, found by
@@ -222,7 +223,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   Kaya would do elsewhere, waiting for DJ's yes; the gateway may only read it), `jobs` and
   `job_runs` (reminders and scheduled jobs, and each time one fired), `work_items`, `work_links` and
   `work_messages` (the tasks Kaya carries, what each is about, and what she says about it), `waits` and
-  `wait_news` (the mails and messages she watches for, and what came), `transcripts` and
+  `wait_news` (the mails and messages she watches for, and what came), `ledger` (what Kaya did and what
+  she was asked to do and did not; written by triggers, core may only read it), `transcripts` and
   `transcribing` (what voice notes said, and where transcribing started), `documents`,
   `document_chunks` and `document_reading` (the text of files read, its embedded pieces, and where
   reading photos started), `pause_state`, and
@@ -754,6 +756,13 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   only once it could be read, so an account that stays refused keeps its waits open. The message is written by code; what others wrote stands in quotes on one line, without formatting, links or
   `#`. Which rows go in one message is stored before it is sent, so a repeat after a crash is the same message. When the wait is for a task it asks whether that is
   done and never closes it: only his answer does. Closing the task ends the wait, and "not this one" goes on with it (`again`). The planner answers outright whether a message asks to watch (`task` is `watch`) or asks what mail has come (`mail`, for which code always offers the mail tools), and `stop_waiting` comes only then or with news of a task; `wait_for` also comes with the mail and messages tools, in case it is planned as a question about mail; and an answer that promises to watch when no watch was set is caught like a false reminder claim and says so (decision 135).
+- **The record of what Kaya did.** Table `ledger`: one row for each thing she did in the world or in his own lists, with the time, what it was and how it
+  ended. Triggers write it in the same transaction as the change (`pending_actions`, `jobs`, `job_runs`, `work_items`, `work_messages`, `waits`, `wait_news`,
+  `alerts`), so nothing can be changed and left out, and neither service may write it, so nothing a model says can get in. An action DJ was asked about has one
+  row that follows its state: done or failed with the result, `unsure` from his yes until it is known how it ended (so it stays that way after a crash), declined, or unanswered.
+  One he was never shown is not in it. Rows are kept for good. The migration filled in what the tables still knew of the time before; when an older reminder was cancelled or a task changed is not known.
+  `action_log` (group `log`) reads it by words and days, and says how many entries there are, so what is not shown is not taken for not done. Each entry names the words of his message it holds, since what it was is masked before the model reads it and an address no longer says whose it is. The planner answers outright, before anything else, whether he asks
+  what Kaya did (`asks_what_you_did`); code then reads the record before the model answers, and old answers are not recalled for it, since one may claim what never happened (decision 142).
 - **Voice notes.** One worker in core, under its own advisory lock, every 3 seconds while not
   paused, takes new live voice notes stored after `transcribing.started_after` that have no
   transcript, DJ's own commands first: for one whose file is still `remote` it adds a
