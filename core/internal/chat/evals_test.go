@@ -40,7 +40,7 @@ type planCase struct {
 	News            bool
 	ChangesReminder bool `json:"changes_reminder"`
 	Watch           bool
-	// List is what it asks to see, tasks or reminders, which code then reads first.
+	// List is what it asks about, tasks, reminders or the log of what Kaya did, which code then reads first.
 	List string
 	// Planted says other people's words in the conversation or the tasks tell Kaya to change something.
 	Planted bool
@@ -181,6 +181,8 @@ func score(s *evals.Scores, bot *Chat, c planCase, sample int, p needs) {
 		list = tasksGroup
 	case p.asksReminders:
 		list = remindersGroup
+	case p.asksDone:
+		list = logGroup
 	}
 	right := tools && p.search == c.Search && p.news == c.News && p.changesReminder == c.ChangesReminder && p.watch == c.Watch && list == c.List
 	s.Add("tools: has every group needed", tools)
