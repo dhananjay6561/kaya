@@ -742,10 +742,10 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `update_task`, only with news. The watcher, under its own advisory lock, looks at the chats
   every 30 seconds and at Gmail every 2 minutes, in each account Kaya may read; one that fails holds up neither the others nor the other waits.
   Each thing that came is kept once in `wait_news`. Only a mail from the very address or site DJ named, or a message in a chat with no
-  subject asked for, is told unjudged; a name proves nothing, so the rest goes to the routine model, masked and as data:
-  mails one by one, messages of a chat up to 20 a call (so in a group one person's words could sway how another's are judged; one call each would cost too much). A mail is
-  looked at by the heavy model too and passed over only when both say no; one they differ on, that only one could look at, or that Google does not confirm, is told as a maybe and never
-  ends a wait (decision 138). A voice note waits up to 15 minutes for its words, and an edited message is judged again.
+  subject asked for, is told unjudged; a name proves nothing, so the rest goes to a model, masked and as data:
+  mails one by one, messages of a chat up to 20 a call (so in a group one person's words could sway how another's are judged; one call each would cost too much). The model says of each who
+  it is from and whether it is about the matter, and code decides. A mail is looked at by the heavy model too, and passed over only when both say it went out to many, or is from
+  someone else about something else. The wait ends only when both say it is from them and about it; anything else, a mail only one could look at, or one Google does not confirm, is told as a maybe and the wait goes on. A chat has one look, by the heavy model; the routine one stands in when it is out, and its yes is a maybe (decisions 138, 141). A voice note waits up to 15 minutes for its words, and an edited message is judged again.
   The judge is asked at most 150 times a day, less and less often for a chat that keeps talking of other things. What it cannot be asked about stays
   until it can.
   A look at mail reads up to 200 mails an account and starts 10 minutes before the last look that settled everything, so what came while Kaya was off or paused
