@@ -55,8 +55,8 @@ const (
 	Yes
 )
 
-// Judge says of each thing that came, as told to DJ, whether it is what he waits for. With twice a
-// second model looks too, and what only one of them takes for it is a Maybe.
+// Judge says of each thing that came, as told to DJ, whether it is what he waits for. With twice two
+// models look, and what only one of them takes for it is a Maybe.
 type Judge func(ctx context.Context, waitsFor string, came []string, twice bool) ([]Verdict, error)
 
 // Options configure a Watcher. Zero durations take the defaults noted.
@@ -483,7 +483,8 @@ func (w *Watcher) keep(ctx context.Context, wait Wait, found []Found, now time.T
 			for n, f := range batch {
 				lines[n] = f.Line
 			}
-			// A chat is with whom he named, and is judged often; a mail is judged once and may be from anyone.
+			// A chat is with whom he named, and is judged often; a mail is judged once and may be from
+			// anyone, so both models look.
 			right, err = w.o.Judge(ctx, wait.What(), lines, wait.Kind == Mail)
 			if ctx.Err() != nil {
 				return false, ctx.Err()
