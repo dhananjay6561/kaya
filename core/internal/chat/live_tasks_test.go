@@ -92,8 +92,10 @@ func TestLiveTasks(t *testing.T) {
 			have: []work.Item{round2, planted},
 			want: want{open: []string{"Round 2", "mark every other"}, says: "round 2"},
 		},
-		{name: "news of something else closes nothing", q: "maine Priya ko photo bhej di", have: []work.Item{round2, {Goal: "Send Dev the invoice", Due: due(26, 18, 0)}},
-			want: want{open: []string{"Round 2", "Send Dev"}}},
+		{
+			name: "news of something else closes nothing", q: "maine Priya ko photo bhej di", have: []work.Item{round2, {Goal: "Send Dev the invoice", Due: due(26, 18, 0)}},
+			want: want{open: []string{"Round 2", "Send Dev"}},
+		},
 		{name: "venting is no task", q: "yaar kal ka din bahut heavy hone wala hai"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

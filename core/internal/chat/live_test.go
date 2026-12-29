@@ -310,6 +310,7 @@ func (b *liveJobs) Create(_ context.Context, j jobs.Job, _ int64) (jobs.Job, boo
 	b.list = append(b.list, j)
 	return j, true, nil
 }
+
 func (b *liveJobs) Move(ctx context.Context, old, to jobs.Job) (jobs.Job, bool, error) {
 	gone, _ := b.Cancel(ctx, []int64{old.ID})
 	if len(gone) == 0 {
