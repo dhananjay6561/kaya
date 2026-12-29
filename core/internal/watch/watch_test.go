@@ -75,10 +75,15 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	core, admin := testdb.MigratedPair(t, "kaya_core")
 	r := &rig{t: t, core: core, admin: admin, phone: &phone{}, mail: &mailbox{}, pause: &pause.Memory{}, now: time.Date(2026, 12, 28, 16, 0, 0, 0, kolkata)}
-	r.judge = func(_ context.Context, _ string, came []string) ([]bool, error) {
-		out := make([]bool, len(came))
+	r.judge = func(_ context.Context, _ string, came []string, twice bool) ([]Verdict, error) {
+		out := make([]Verdict, len(came))
 		for n, c := range came {
-			out[n] = strings.Contains(c, "round 2")
+			switch {
+			case strings.Contains(c, "round 2"):
+				out[n] = Yes
+			case twice && strings.Contains(c, "not sure"):
+				out[n] = Maybe
+			}
 		}
 		return out, nil
 	}
@@ -97,9 +102,9 @@ func (r *rig) restart(clock func() time.Time) {
 	var err error
 	if r.watcher, err = NewWatcher(Options{
 		DB: r.core, Channel: r.phone, Pause: r.pause, Logger: slog.New(slog.DiscardHandler), Mail: r.mail, Now: clock,
-		Judge: func(ctx context.Context, w string, came []string) ([]bool, error) {
+		Judge: func(ctx context.Context, w string, came []string, twice bool) ([]Verdict, error) {
 			r.judged++
-			return r.judge(ctx, w, came)
+			return r.judge(ctx, w, came, twice)
 		},
 	}); err != nil {
 		r.t.Fatal(err)
@@ -225,6 +230,16 @@ func TestAMailThatMayBeForgedNeverEndsAWait(t *testing.T) {
 	r.told(r.after(3*time.Minute), "*Mail came:* Tara")
 }
 
+func TestAMailTheModelsDisagreeOnIsToldAndTheWaitGoesOn(t *testing.T) {
+	r := newRig(t)
+	r.add(Wait{Kind: Mail, Who: "HR"})
+	r.mail.found = []Found{{Ref: "a:1", Line: "Tara: “not sure”", At: r.now, Unsure: true}, {Ref: "a:2", Line: "Jobs: “50 HR jobs”", At: r.now, Unsure: true}}
+	r.told(r.after(3*time.Minute), "This may be what you were waiting for:* Tara", "still watching")
+	r.quiet(3*time.Minute, "it was told already")
+	r.mail.found = append(r.mail.found, Found{Ref: "a:3", Line: "Tara: “round 2”", At: r.now, Unsure: true})
+	r.told(r.after(3*time.Minute), "*Mail came:* Tara")
+}
+
 func TestAReplyIsToldAndOnlyOneAboutWhatWasAsked(t *testing.T) {
 	r := newRig(t)
 	r.message("round 2 was yesterday", false)
@@ -290,7 +305,9 @@ func TestEveryOneIsToldTogetherUntilStopped(t *testing.T) {
 func TestAFailingJudgeLosesNothingAndIsSaidOnce(t *testing.T) {
 	r := newRig(t)
 	good := r.judge
-	r.judge = func(context.Context, string, []string) ([]bool, error) { return nil, errors.New("rate limited") }
+	r.judge = func(context.Context, string, []string, bool) ([]Verdict, error) {
+		return nil, errors.New("rate limited")
+	}
 	r.add(Wait{Kind: Message, Who: "Dev", Chat: r.dev, About: "interview", Until: r.now.Add(20 * time.Minute)})
 	r.add(Wait{Kind: Mail, Who: "HR"})
 	r.mail.found = []Found{{Ref: "a:1", Line: "HR: “round 2”", At: r.now, Unsure: true}}

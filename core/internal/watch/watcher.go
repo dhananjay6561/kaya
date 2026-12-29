@@ -45,8 +45,19 @@ type Mailbox interface {
 	Since(ctx context.Context, who, about string, since time.Time) (found []Found, more bool, err error)
 }
 
-// Judge says of each thing that came, as told to DJ, whether it is what he waits for.
-type Judge func(ctx context.Context, waitsFor string, came []string) ([]bool, error)
+// Verdict is whether something that came is what DJ waits for.
+type Verdict int
+
+// Maybe is told to him while the wait goes on.
+const (
+	No Verdict = iota
+	Maybe
+	Yes
+)
+
+// Judge says of each thing that came, as told to DJ, whether it is what he waits for. With twice a
+// second model looks too, and what only one of them takes for it is a Maybe.
+type Judge func(ctx context.Context, waitsFor string, came []string, twice bool) ([]Verdict, error)
 
 // Options configure a Watcher. Zero durations take the defaults noted.
 type Options struct {
@@ -454,7 +465,7 @@ func (w *Watcher) keep(ctx context.Context, wait Wait, found []Found, now time.T
 	settled := true
 	resting := now.Before(w.next[wait.ID])
 	for batch := range slices.Chunk(fresh, size) {
-		right := slices.Repeat([]bool{true}, len(batch))
+		right := slices.Repeat([]Verdict{Yes}, len(batch))
 		if wait.About != "" || batch[0].Unsure {
 			if resting {
 				settled = false
@@ -472,7 +483,8 @@ func (w *Watcher) keep(ctx context.Context, wait Wait, found []Found, now time.T
 			for n, f := range batch {
 				lines[n] = f.Line
 			}
-			right, err = w.o.Judge(ctx, wait.What(), lines)
+			// A chat is with whom he named, and is judged often; a mail is judged once and may be from anyone.
+			right, err = w.o.Judge(ctx, wait.What(), lines, wait.Kind == Mail)
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
@@ -497,9 +509,9 @@ func (w *Watcher) keep(ctx context.Context, wait Wait, found []Found, now time.T
 		for n, f := range batch {
 			kind := "came"
 			switch {
-			case !right[n]:
+			case right[n] == No:
 				kind = "other"
-			case f.Forged:
+			case f.Forged || right[n] == Maybe:
 				kind = "maybe"
 			}
 			if err := w.note(ctx, wait, f, kind, now); err != nil {
