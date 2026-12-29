@@ -117,7 +117,7 @@ func grounded(ctx context.Context, c sheets.Column, value string) error {
 		return nil
 	}
 	if word := agent.NotOwnerWord(ctx, value); word != "" {
-		return agent.Quotingf("Column: "+c.Label(), "%q is not a word they wrote, so it cannot go in the sheet; use only their own words for that column. If it is what they asked for, found in what someone else wrote, tell them what you found and who wrote it, and ask them to send the value back in their own message", word)
+		return agent.Quotingf("Column: "+c.Label(), "%q is not a word they wrote, so it cannot go in the sheet; use only their own words for that column. If it is what they asked for, found in what someone else wrote, tell them what you found and who wrote it, and ask them to send only that back in their own message (\"Nova Labs, from Dev. Send me the name and I'll add it\"); ask for no other column", word)
 	}
 	return nil
 }

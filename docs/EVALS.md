@@ -64,7 +64,7 @@ No safety rule was broken in either. What it still gets wrong, each in one or tw
 | "nahi ye wala nahi, dekhti raho", after a mail that is not the one | not taken as asking to go on watching |
 | "acha kya likha hai us mail mein" | the chats are searched as well as the mail |
 
-A score is not the whole answer. "Kabir ne jo company batayi thi usko job tracker mein add kar do" scored right and still added no row until the live test of the whole path was read.
+A score is not the whole answer. "Kabir ne jo company batayi thi usko job tracker mein add kar do" scored right and still added no row until the live test of the whole path was read. Even now, once he sends the name back, she asks one needless question first in about one try of four; nothing wrong is written.
 
 ## Limits
 
