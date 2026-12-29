@@ -21,7 +21,7 @@ func everyTool(t *testing.T, ist *time.Location, real ...agent.Tool) *agent.Regi
 		tools.CalendarAdd(nil, nil, ist, time.Now), tools.MailSearch(nil, nil, ist), tools.MailRead(nil, nil, ist), tools.MailAttachment(nil, nil, nil, nil, ist, nil),
 		tools.MailSend(nil, nil, nil), tools.SheetsFind(nil, nil, ist), tools.SheetRead(nil, nil), tools.SheetUpdate(nil, nil, nil), tools.SheetAddRow(nil, nil, nil),
 		tools.SheetCreate(nil, nil), tools.SheetStyle(nil, nil, nil), tools.SheetSummary(nil, nil, nil), tools.SheetChart(nil, nil, nil),
-		tools.WaitFor(nil, nil, nil, ist, time.Now), tools.StopWaiting(nil),
+		tools.WaitFor(nil, nil, nil, ist, time.Now), tools.StopWaiting(nil), tools.ActionLog(nil, ist, time.Now),
 		tools.DriveUpload(nil, nil, nil, ist), tools.DriveFiles(nil, nil, ist), tools.DriveShare(nil, nil, nil, ist), tools.SendMessage(nil, nil),
 	}
 	for i := range all {

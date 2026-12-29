@@ -38,6 +38,7 @@ import (
 	"github.com/dhananjay6561/kaya/core/internal/gateway"
 	"github.com/dhananjay6561/kaya/core/internal/google"
 	"github.com/dhananjay6561/kaya/core/internal/jobs"
+	"github.com/dhananjay6561/kaya/core/internal/ledger"
 	"github.com/dhananjay6561/kaya/core/internal/llm"
 	"github.com/dhananjay6561/kaya/core/internal/masking"
 	"github.com/dhananjay6561/kaya/core/internal/memory"
@@ -202,7 +203,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	carried := work.NewStore(db, zone, time.Now)
 	waits := watch.NewStore(db, time.Now)
 	toolset := []agent.Tool{
-		tools.Clock(zone, time.Now), tools.OpenTasks(carried, tasks, waits, zone, time.Now), tools.StopWaiting(waits),
+		tools.Clock(zone, time.Now), tools.OpenTasks(carried, tasks, waits, zone, time.Now), tools.StopWaiting(waits), tools.ActionLog(ledger.NewStore(db), zone, time.Now),
 		tools.AddTask(carried, searcher, zone, time.Now), tools.UpdateTask(carried, searcher, zone, time.Now),
 		tools.SetReminder(jobStore, zone, time.Now), tools.ListReminders(jobStore, zone, time.Now), tools.CancelReminder(jobStore, zone, time.Now), tools.MoveReminder(jobStore, zone, time.Now), tools.RemindAgain(jobStore, zone, time.Now),
 	}
