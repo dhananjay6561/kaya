@@ -51,6 +51,10 @@ var (
 		Name: "drive", Can: "save files to Google Drive and share them",
 		Use: "saving or uploading a file to Google Drive, the files put there, or a link to share one",
 	}
+	logGroup = agent.Group{
+		Name: "log", Can: "tell what you did for them and when",
+		Use: "whether you, the assistant, did, sent, added, set or changed something for them, or what all you have done; never what someone else did",
+	}
 	messagesGroup = agent.Group{
 		Name: "messages", Can: "send a WhatsApp message to someone",
 		Use: "sending or forwarding a WhatsApp message to a person or group",

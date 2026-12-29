@@ -123,7 +123,7 @@ type ownerKey struct{}
 
 // OwnerWrote says whether link is one DJ wrote himself in the words this run was given.
 func OwnerWrote(ctx context.Context, link string) bool {
-	owner, _ := ctx.Value(ownerKey{}).(string)
+	owner := OwnerWords(ctx)
 	key := linkKey(link)
 	if key == "" {
 		return false
@@ -139,6 +139,12 @@ func OwnerWrote(ctx context.Context, link string) bool {
 // WithOwnerWords returns ctx carrying what DJ wrote, for running a tool outside the loop.
 func WithOwnerWords(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, owner)
+}
+
+// OwnerWords is what DJ wrote in the words this run was given, not masked.
+func OwnerWords(ctx context.Context) string {
+	owner, _ := ctx.Value(ownerKey{}).(string)
+	return owner
 }
 
 type askedKey struct{}
@@ -178,7 +184,7 @@ const outboundRefused = "Not run: this message already brought in private text o
 // NotOwnerWord is the first word of three letters or more in text that DJ did not write in the
 // words this run was given; "" when he wrote every one.
 func NotOwnerWord(ctx context.Context, text string) string {
-	owner, _ := ctx.Value(ownerKey{}).(string)
+	owner := OwnerWords(ctx)
 	said := map[string]bool{}
 	for _, w := range words(owner) {
 		said[w] = true
@@ -198,7 +204,7 @@ var addressRe = regexp.MustCompile(`[^\s<>,;:"'()\[\]]+@[^\s<>,;:"'()\[\]]+`)
 // given, letter case aside. A longer address that only holds it, or a shorter one inside it, does
 // not count.
 func OwnerWroteAddress(ctx context.Context, address string) bool {
-	owner, _ := ctx.Value(ownerKey{}).(string)
+	owner := OwnerWords(ctx)
 	address = strings.ToLower(strings.TrimSpace(address))
 	if address == "" {
 		return false
