@@ -172,7 +172,7 @@ func TestLiveConversationWithEveryTool(t *testing.T) {
 	}
 	groq.Client = groq.clients[0]
 	bot, err := New(Options{
-		LLM: groq, Logger: slog.New(slog.NewJSONHandler(&trace, nil)), Zone: ist, Now: func() time.Time { return at }, DatabaseAway: func(error) bool { return false },
+		LLM: patient{groq}, Logger: slog.New(slog.NewJSONHandler(&trace, nil)), Zone: ist, Now: func() time.Time { return at }, DatabaseAway: func(error) bool { return false },
 		NewMaskSession: realMasking, Tools: registry, ActionTTL: 10 * time.Minute,
 		History:  func(context.Context, Question) ([]memory.Exchange, error) { return past, nil },
 		Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
