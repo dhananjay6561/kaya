@@ -117,7 +117,7 @@ func grounded(ctx context.Context, c sheets.Column, value string) error {
 		return nil
 	}
 	if word := agent.NotOwnerWord(ctx, value); word != "" {
-		return agent.Quotingf("Column: "+c.Label(), "%q is not a word they wrote, so it cannot go in the sheet; use only their own words for that column", word)
+		return agent.Quotingf("Column: "+c.Label(), "%q is not a word they wrote, so it cannot go in the sheet; use only their own words for that column. If it is what they asked for, found in what someone else wrote, tell them what you found and who wrote it, and ask them to send the value back in their own message", word)
 	}
 	return nil
 }
@@ -449,7 +449,8 @@ func SheetAddRow(book SheetBook, accounts GoogleLister, ownJID func(ctx context.
 		Outward: true,
 		Description: "Add a row to a table in the owner's Google Sheet, below its last row. It adds nothing by itself: the " +
 			"row is shown to them and added only if they reply yes, so call it straight away when they ask to add or note " +
-			"something in a sheet. Give each value in the form its column takes, converting their words yourself (2.5 lakh " +
+			"something in a sheet, even with one value: columns they said nothing about stay empty, so never ask for them " +
+			"first and never fill one with a guess, such as a status or today's date. Give each value in the form its column takes, converting their words yourself (2.5 lakh " +
 			"is 250000, today is today's date); never ask them how to write a value. sheet is the " +
 			"spreadsheet as they named it (\"job tracker\") or its id; never ask them for an id or exact headers first.",
 		Parameters: json.RawMessage(`{

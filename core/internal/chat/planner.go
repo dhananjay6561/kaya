@@ -109,6 +109,9 @@ const mailGroup = "mail"
 // remindersGroup is the group of tools for reminders and scheduled messages.
 const remindersGroup = "reminders"
 
+// workedOn are the groups of tools for things of his that he asks Kaya to change.
+var workedOn = []string{"calendar", "sheets", "sheet_design", "drive"}
+
 // What the planner answers about tasks: the message asks about them, tells of one, asks to be
 // told when something comes, or asks about their mail, which is easily taken for the one before.
 const (
@@ -318,11 +321,18 @@ func (c *Chat) parse(answer string) (needs, bool) {
 		search: raw.Search || raw.ToldBySomeone, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews, changesReminder: raw.ChangesReminder, watch: raw.Task == taskWatch,
 		asksTasks: raw.Task == taskAsks, asksReminders: raw.Task == taskList && !raw.ChangesReminder,
 	}
-	// Work he has to do is not looked for in the chats; and what someone told him, wanted for a sheet
-	// or his calendar, is a request and not news of a task.
-	if raw.ToldBySomeone && p.news {
-		p.news = !slices.ContainsFunc(raw.Tools, func(g string) bool { return g != tasksGroup })
-		p.search = !p.news
+	// A small model takes "nahi 14 lakh", about a sheet, for news of a task: what needs one of these
+	// is something he wants done, so the tool that changes tasks stays away.
+	if p.news && slices.ContainsFunc(raw.Tools, func(g string) bool { return slices.Contains(workedOn, g) }) {
+		p.news = false
+	}
+	// Work he has to do himself is not looked for in the chats, whoever told him of it.
+	if p.news && raw.ToldBySomeone {
+		p.search = false
+	}
+	// What he waits for has not come yet, and with chats in the request the tool that watches is held back.
+	if p.watch && !raw.ToldBySomeone {
+		p.search = false
 	}
 	day := func(s string) time.Time {
 		t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(s), c.o.Zone)
