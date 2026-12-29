@@ -56,6 +56,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 - **Reminders in plain words.** "kal subah 8 baje yaad dilana" just works, once or repeating.
 - **Tells you what needs you.** Alerts, tasks and summaries from your chats.
 - **Carries your tasks to the deadline.** Say what is due and when, or let Kaya catch it in a chat; it chases you until it is done.
+- **Remembers what it did.** Ask "did you send that mail?" or "what did you do today?" and Kaya answers from a record, not from memory.
 - **Searches the web and reads links.** It answers from live pages and gives you the link.
 - **Understands voice notes and documents.** Voice notes become text, and Kaya answers from the PDFs and photos of papers you get, read on your machine.
 - **Works with your Google Calendar, Gmail, Drive and Sheets.** Ask what is on, what came in, to answer a mail, to save a file, or to update a tracker and chart it, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
@@ -280,6 +281,7 @@ erDiagram
     work_items ||--o{ work_messages : "is chased by"
     work_items |o--o{ waits : "waits for"
     waits ||--o{ wait_news : "is told by"
+    pending_actions ||..o| ledger : "is recorded in, no FK"
     messages ||..o| documents : "is read into, no FK"
     documents ||--|{ document_chunks : "cut into"
 
@@ -469,6 +471,17 @@ erDiagram
         bigint batch "those told in one message"
         timestamptz sent_at
     }
+    ledger {
+        bigint id PK
+        timestamptz at
+        text kind "the action, or what was done to a reminder, task or watch"
+        text what
+        timestamptz due_at
+        text outcome "done, failed, unsure, declined, unanswered"
+        text result
+        uuid action_id UK "pending_actions.id, no FK"
+        bigint ref "the reminder, task, watch or alert, no FK"
+    }
     transcripts {
         bigint message_id PK "the voice note, no FK"
         text state "done or failed"
@@ -544,7 +557,7 @@ today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a re
 until you say yes or no. `jobs` are reminders and scheduled messages, and `job_runs` each time one
 fired, so a time never fires twice. `work_items` are the tasks Kaya carries until they are done, `work_links` the
 chats, messages, mails and files each is about, and `work_messages` what Kaya has told you or will tell you about
-each one. `waits` are the mails and messages you asked to be told of, and `wait_news` what came for each. `documents` is the text of a file Kaya read, from a chat or a mail, and
+each one. `waits` are the mails and messages you asked to be told of, and `wait_news` what came for each. `ledger` is the record of what Kaya did, written by triggers and never by the services. `documents` is the text of a file Kaya read, from a chat or a mail, and
 `document_chunks` that text in pieces, each embedded, so a file is found by what it is. `pause_state` holds `/pause`. `gateway_events` and
 `send_requests` are the queues between the services; handled and finished rows are deleted after 7
 days.*
