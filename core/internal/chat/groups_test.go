@@ -376,7 +376,7 @@ func TestNewsOfATaskIsReadAgainstTheOpenOnes(t *testing.T) {
 		{"news when asking again fails", news, []string{"Round 2"}, []string{"", "fail"}, true, false, 2, "Nice!\n\n(No task was added or changed.)\nAlso open:\n• Round 2 (#1)"},
 		{"news with none open", news, nil, nil, false, false, 2, "Nice!\n\n(No task was added or changed.)"},
 		{"a question", asks, []string{"Round 2"}, nil, true, false, 1, "Nice!\n\nAlso open:\n• Round 2 (#1)"},
-		{"no plan", "what?", []string{"Round 2"}, nil, false, true, 1, "Nice!"},
+		{"no plan", "what?", []string{"Round 2"}, nil, false, true, 1, "Nice!\n\n" + nothingDone},
 	} {
 		at := 0
 		m := roomy{&scripted{cloud: true, responses: func(req llm.Request) (llm.Completion, error) {
@@ -452,6 +452,47 @@ func TestAnAnswerCannotClaimAReminderItDidNotChange(t *testing.T) {
 			},
 		})
 		if got := reply(t, bot, "gym wala rehne do"); got.Text != c.want {
+			t.Errorf("%s: answered %q, want %q", c.name, got.Text, c.want)
+		}
+	}
+}
+
+func TestAnAnswerWithNoPlanCannotClaimWhatWasNotDone(t *testing.T) {
+	params := json.RawMessage(`{"type":"object"}`)
+	done := func(context.Context, json.RawMessage) (string, error) { return "ok", nil }
+	r, err := agent.NewRegistry(
+		agent.Tool{Name: "set_reminder", Description: "d", Parameters: params, Chats: true, Groups: []agent.Group{{Name: remindersGroup, Use: "d", Can: "set reminders"}}, Run: done},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const said = "Zomato ka status offer kar diya."
+	for _, c := range []struct{ name, call, routine, heavy, want string }{
+		{"the heavy model sees the claim", "", "", `{"claims_done":true}`, said + "\n\n" + nothingDone},
+		{"the heavy model sees none", "", "", `{"claims_done":false}`, said},
+		{"no model could look", "", "", "", said + "\n\n" + nothingDone},
+		{"the routine model is back", "", `{"claims_done":false}`, `{"claims_done":true}`, said},
+		{"a reminder was set", "set_reminder", "", `{"claims_done":true}`, said},
+	} {
+		called := false
+		m := roomy{&scripted{cloud: true, responses: func(req llm.Request) (llm.Completion, error) {
+			check := c.heavy
+			if req.Tier == llm.Routine {
+				check = c.routine
+			}
+			switch {
+			case req.Schema != nil && req.Schema.Name == "proposal_note" && check != "":
+				return llm.Completion{Text: check, FinishReason: llm.FinishStop}, nil
+			case req.Schema != nil:
+				return llm.Completion{}, &llm.Error{Provider: "fake", Code: llm.RateLimited}
+			case c.call != "" && !called:
+				called = true
+				return llm.Completion{ToolCalls: []llm.ToolCall{{ID: "c", Name: c.call, Arguments: "{}"}}, FinishReason: llm.FinishToolCalls}, nil
+			}
+			return llm.Completion{Text: said, FinishReason: llm.FinishStop}, nil
+		}}}
+		bot := newChat(t, Options{LLM: m, NewMaskSession: realMasking, Tools: r, Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil }})
+		if got := reply(t, bot, "zomato ka status offer kar do"); got.Text != c.want {
 			t.Errorf("%s: answered %q, want %q", c.name, got.Text, c.want)
 		}
 	}

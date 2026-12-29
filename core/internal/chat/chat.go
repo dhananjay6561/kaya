@@ -362,7 +362,8 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	// talk says no kind of tool was planned for a message in a conversation, listing that it asks
 	// which reminders are set.
 	// reminded says a reminder was set, moved or cancelled, and watching that a watch was set or stopped.
-	var unforced, private, webLeftOut, news, busy, moved, reminded, watching, talk, listing bool
+	// unplanned says the message could not be planned.
+	var unforced, private, webLeftOut, news, busy, moved, reminded, watching, talk, listing, unplanned bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -467,7 +468,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		if err != nil {
 			return Answer{}, err
 		}
-		searched = p.search
+		searched, unplanned = p.search, p.failed
 		if p.search {
 			if strings.TrimSpace(p.Query) != "" {
 				query = p.Query
@@ -642,7 +643,13 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	aboutReminders := offered != nil && offered.Only(func(t agent.Tool) bool { return t.In([]string{remindersGroup}) }) != nil
 	// Asked which are set, an answer is their own words, which can read like a claim. In talk a check
 	// that fails is let go, or every "ok" would get the note while the model is out of reach.
-	if (aboutReminders || talk) && !listing && !reminded && proposed == nil {
+	idle := !moved && !reminded && !watching && proposed == nil
+	switch {
+	case unplanned && idle && o.Tools != nil:
+		if c.claims(ctx, donePrompt, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy) {
+			notes = append(notes, nothingDone)
+		}
+	case (aboutReminders || talk) && !listing && !reminded && proposed == nil:
 		if claimed, checked := c.claimed(ctx, reminderPrompt, answer, privacy); claimed || !checked && !talk {
 			notes = append(notes, noReminderChanged)
 		}
