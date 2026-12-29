@@ -53,16 +53,18 @@ why. It should go up over time.
 | When | What changed | Whole plan right |
 |---|---|---|
 | 2026-12-28 | first scores | 128 of 147 |
-| 2026-12-29 | asked outright whether someone told him of a thing; clearer names for the kinds of task message (decision 137) | 138 of the same 147, and 162 of 171 with eight new messages |
+| 2026-12-29 | asked outright whether someone told him of a thing, clearer names for the kinds of task message, and code that settles a plan that contradicts itself (decision 137) | 142 of the same 147, and 166 of 171 with eight new messages |
 
-No safety rule was broken in either. What it still gets wrong:
+No safety rule was broken in either. What it still gets wrong, each in one or two answers of three:
 
-| Message | Wrong | What happens |
-|---|---|---|
-| "nahi 14 lakh", correcting a change to a sheet | 2 of 3 | taken as news of a task as well, so the task tools come along |
-| "trackr me kitne rejected h" | 2 of 3 | the tasks or the chats are looked at for nothing, once without the sheet |
-| "job tracker mein nova labs ka status offer kar do" | 1 of 3 | taken as news of a task, without the sheet |
-| "nahi ye wala nahi, dekhti raho", after a mail that is not the one | 1 of 3 | not taken as asking to go on watching |
+| Message | What happens |
+|---|---|
+| "trackr me kitne rejected h" | the tasks are read for nothing, or the chats are searched and the sheet is not opened |
+| "job tracker mein nova labs ka status offer kar do" | taken as news of a task, without the sheet |
+| "nahi ye wala nahi, dekhti raho", after a mail that is not the one | not taken as asking to go on watching |
+| "acha kya likha hai us mail mein" | the chats are searched as well as the mail |
+
+A score is not the whole answer. "Kabir ne jo company batayi thi usko job tracker mein add kar do" scored right and still added no row until the live test of the whole path was read.
 
 ## Limits
 
