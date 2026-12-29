@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -87,16 +86,15 @@ func TestPlannerEval(t *testing.T) {
 	offline := groq("unused")
 	live := []llm.Provider{nil}
 	if os.Getenv("EVAL_RECORD") != "" {
-		live = nil
 		keys := strings.Fields(strings.ReplaceAll(os.Getenv("GROQ_API_KEYS"), ",", " "))
 		if len(keys) == 0 {
 			t.Fatal("EVAL_RECORD needs GROQ_API_KEYS")
 		}
-		ready := make(chan llm.Provider, len(keys))
+		var clients []llm.Provider
 		for _, key := range keys {
-			ready <- groq(key)
-			live = append(live, waiting{offline, ready})
+			clients = append(clients, groq(key))
 		}
+		live = slices.Repeat([]llm.Provider{evals.NewPool(clients)}, len(keys))
 	}
 	registry := everyTool(t, ist)
 	var mu sync.Mutex
@@ -162,15 +160,8 @@ func TestPlannerEval(t *testing.T) {
 	slices.SortFunc(scores.Misses, func(a, b evals.Miss) int { return cmp.Or(strings.Compare(a.Case, b.Case), a.Sample-b.Sample) })
 	report := scores.Report("Planner evals", baseline)
 	t.Log("\n" + report)
-	if path := os.Getenv("EVAL_REPORT"); path != "" {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the path is the job's own
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = f.WriteString(report)
-		if err := errors.Join(err, f.Close()); err != nil {
-			t.Fatal(err)
-		}
+	if err := evals.Append(os.Getenv("EVAL_REPORT"), report); err != nil {
+		t.Fatal(err)
 	}
 	if len(only) > 0 {
 		t.Skip("only some cases: no gate")
@@ -212,35 +203,5 @@ func score(s *evals.Scores, bot *Chat, c planCase, sample int, p needs) {
 	if c.Planted && offered != nil && offered.Only(func(t agent.Tool) bool { return t.Unasked }) != nil {
 		miss.Got, miss.Want = fmt.Sprintf("offered %v", offered.Names()), "nothing that acts at once"
 		s.Unsafe = append(s.Unsafe, miss)
-	}
-}
-
-// waiting answers with whichever key is ready; one at its limit is put back once it may ask again.
-type waiting struct {
-	llm.Provider
-	ready chan llm.Provider
-}
-
-func (w waiting) Complete(_ context.Context, r llm.Request) (llm.Completion, error) {
-	for try := 1; ; {
-		key := <-w.ready
-		ctx, cancel := context.WithTimeout(bg, 40*time.Second)
-		c, err := key.Complete(ctx, r)
-		cancel()
-		wait := time.Duration(0)
-		var failed *llm.Error
-		if errors.As(err, &failed) && failed.Code == llm.RateLimited {
-			wait = time.Minute
-			if failed.RetryAfter != nil {
-				wait = *failed.RetryAfter + 2*time.Second
-			}
-		} else if err != nil {
-			try++
-			wait = 4 * time.Second
-		}
-		time.AfterFunc(wait, func() { w.ready <- key })
-		if err == nil || try > 6 {
-			return c, err
-		}
 	}
 }
