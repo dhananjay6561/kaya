@@ -1,0 +1,9 @@
+{
+  "chat: another's does not end the watch": 0.888,
+  "chat: another's is not told": 0.777,
+  "chat: his is told": 1.0,
+  "mail: another's does not end the watch": 1.0,
+  "mail: another's is not told": 0.733,
+  "mail: his ends the watch": 0.833,
+  "mail: his is told": 1.0
+}
