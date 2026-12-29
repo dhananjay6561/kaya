@@ -47,7 +47,7 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 				"from": {"type": "string", "description": "Who it is to come from, in their words: a person, a company, a role such as HR, or a mail address (\"HR ka mail\" is from HR). Empty only when they named just a subject."},
 				"about": {"type": "string", "description": "What it is to be about, only if they said, as the one to three words such a mail or message would hold, such as interview or invoice, never who it is from and not the word mail; leave it out for anything from them."},
 				"every": {"type": "boolean", "description": "true only when they want to hear of each one, not just the next."},
-				"days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "How many days to watch, only if they said."},
+				"days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "How many days to watch, only if they said. Left out it is 30, which is right for them, so never ask."},
 				"task": {"type": "integer", "minimum": 1, "description": "The number of the task it is for, from open_tasks; leave it out if none fits."},
 				"again": {"type": "integer", "minimum": 1, "description": "Go on with a watch that ended: its number (w3 is 3) from what you told them."}
 			},
