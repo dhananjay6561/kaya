@@ -514,14 +514,17 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 					first = "list_reminders"
 				case p.asksTasks && slices.Contains(offered.Names(), "open_tasks"):
 					first = "open_tasks"
+				case p.asksDone && slices.Contains(offered.Names(), "action_log"):
+					first = "action_log"
 				}
 			}
 		}
 	}
 	// A question about their chats is answered from what the search found, never from an old
-	// answer, which may be about someone else or made up, so recall is skipped for it too.
+	// answer, which may be about someone else or made up, so recall is skipped for it too, as it is when he asks
+	// what Kaya did: an old answer may claim what the record does not hold.
 	var recalled []memory.Exchange
-	if o.Recall != nil && forced != "web_search" && !searched {
+	if o.Recall != nil && forced != "web_search" && first != "action_log" && !searched {
 		// What the recent conversation will carry decides what recall looks beyond, so a recent
 		// talk on the same topic neither crowds out an older one nor comes back twice.
 		recent := memory.Build(input(history, nil))

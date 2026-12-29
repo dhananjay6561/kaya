@@ -69,6 +69,8 @@ type plan struct {
 	Task   string   `json:"task"`
 	// ToldBySomeone is whether the message names a thing only by who said or sent it in a chat.
 	ToldBySomeone bool `json:"told_by_someone"`
+	// AsksWhatYouDid is whether it asks what Kaya herself did.
+	AsksWhatYouDid bool `json:"asks_what_you_did"`
 	// ChangesReminder is whether the message asks to stop or change a reminder that is set.
 	ChangesReminder bool `json:"changes_reminder"`
 }
@@ -90,6 +92,8 @@ type needs struct {
 	changesReminder bool
 	// asksTasks and asksReminders say the message asks what is kept, so code reads it first.
 	asksTasks, asksReminders bool
+	// asksDone says the message asks what Kaya did, which only the record answers.
+	asksDone bool
 	// watch says the message itself asks to watch for a mail or message, or to stop.
 	watch bool
 }
@@ -107,6 +111,9 @@ const watchGroup = "watch"
 
 // mailGroup is the group of tools that read and send mail.
 const mailGroup = "mail"
+
+// logGroup is the group of the tool that reads what Kaya did.
+const logGroup = "log"
 
 // remindersGroup is the group of tools for reminders and scheduled messages.
 const remindersGroup = "reminders"
@@ -148,6 +155,7 @@ var toolExamples = []struct {
 	{`"drop it" after you told them of a new task`, []string{"tasks"}},
 	{`"HR ka mail aate hi bata dena"`, []string{"watch"}},
 	{`"tell Priya I'm running late"`, []string{"messages"}},
+	{`"tune Priya ko bata diya tha kya?"`, []string{"log"}},
 	{`"check my mail for the invite and put it in my calendar"`, []string{"mail", "calendar"}},
 }
 
@@ -205,6 +213,14 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 		"False when the message itself says what the thing is, and when it is in their mail, a sheet or a file.")
 	task += `"told_by_someone":{"type":"boolean"},`
 	taskRequired += `"told_by_someone",`
+	// Asked among the kinds of task message, "round 2 ka form tune bhara tha kya" is taken for news of
+	// the task it names.
+	if slices.Contains(names, logGroup) {
+		b.WriteString("\n\nAnswer asks_what_you_did before everything else: true if their latest message asks whether you, the assistant, already did something, or what you have done " +
+			"(\"tune wo mail bheja tha kya?\", \"bhej diya na?\" after they had asked you to send it, \"what all did you do today?\"), whatever it was about. Your own record has the answer, so task is then \"none\", search is false and tools has log. " +
+			"It is false when they ask whether they themselves did something (\"maine\", \"did I\") or someone else did, which is looked for in their chats, when they tell you that they did it, and when they ask you to do it now.")
+		task, taskRequired = `"asks_what_you_did":{"type":"boolean"},`+task, `"asks_what_you_did",`+taskRequired
+	}
 	var reminder, reminderRequired string
 	if slices.Contains(names, remindersGroup) {
 		reminder, reminderRequired = `,"changes_reminder":{"type":"boolean"}`, `,"changes_reminder"`
@@ -321,7 +337,7 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	p := needs{
 		Plan:   search.Plan{Query: raw.Query, People: raw.People, Groups: raw.Groups, Newest: raw.Newest},
 		search: raw.Search || raw.ToldBySomeone, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews, changesReminder: raw.ChangesReminder, watch: raw.Task == taskWatch,
-		asksTasks: raw.Task == taskAsks, asksReminders: raw.Task == taskList && !raw.ChangesReminder,
+		asksTasks: raw.Task == taskAsks, asksReminders: raw.Task == taskList && !raw.ChangesReminder, asksDone: raw.AsksWhatYouDid,
 	}
 	// A small model takes "nahi 14 lakh", about a sheet, for news of a task: what needs one of these
 	// is something he wants done, so the tool that changes tasks stays away.
@@ -331,6 +347,12 @@ func (c *Chat) parse(answer string) (needs, bool) {
 	// Work he has to do himself is not looked for in the chats, whoever told him of it.
 	if p.news && raw.ToldBySomeone {
 		p.search = false
+	}
+	if p.asksDone {
+		p.search, p.news, p.watch, p.asksTasks, p.asksReminders = false, false, false, false, false
+		if !slices.Contains(p.tools, logGroup) {
+			p.tools = append(p.tools, logGroup)
+		}
 	}
 	// What he waits for has not come yet, and with chats in the request the tool that watches is held back.
 	if p.watch && !raw.ToldBySomeone {
