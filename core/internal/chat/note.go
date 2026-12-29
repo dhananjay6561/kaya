@@ -30,6 +30,16 @@ const (
 		"\"HR ka mail aate hi bata dungi\" → true. \"Theek, dekhti rahungi\" → true. \"I'll let you know when Kabir replies\" → true.\n" +
 		"\"HR ka koi mail nahi aaya\" → false. \"Aaye to bata doon?\" → false. \"6 baje yaad dila dungi\" → false. \"Kabir ko message bhej doon?\" → false."
 
+	donePrompt = "An assistant answered someone. In this answer it did NOTHING: it sent, added, changed, set, saved and removed nothing. " +
+		"You are given their message and the answer, in any language, often Hinglish. Answer in JSON: claims_done is true if the answer says or suggests, anywhere, that the assistant has just now done something they asked for, or has it set to happen " +
+		"(a message or mail sent, a sheet, task, reminder or event added, changed or removed, a file made or shared), " +
+		"and false if it only tells or lists what is there, tells what they or other people did, says what was done on an earlier day, asks something, offers to do it, says it could not, or talks about something else.\n" +
+		"\"Zomato ka status offer kar diya\" → true. \"Done, added to your calendar\" → true. \"Theek hai, kal 9 baje yaad dila dungi\" → true.\n" +
+		"\"Priya ne file kal bhej di thi\" → false. \"Sheet mein Zomato ka status offer hai\" → false. \"Kaunsi sheet mein karun?\" → false. \"Ek baar phir bolo, main kar dungi\" → false. \"Badhai ho, interview ho gaya!\" → false. To their \"maine Dev ko photo bhej di\", \"Achha, Dev ko bhej di!\" → false: they did that, not the assistant."
+
+	// nothingDone goes under an answer that says something was done when nothing was.
+	nothingDone = "(Nothing was actually done just now. Please ask me again in a while.)"
+
 	// notWatching goes under an answer that promises to watch when nothing was set to.
 	notWatching = "(I haven't started watching for anything new. Tell me to watch for it and I will.)"
 
@@ -55,18 +65,29 @@ func (c *Chat) claims(ctx context.Context, prompt, line string, privacy MaskSess
 	return claimed || !checked
 }
 
+// claimed asks the routine model, and the heavy one when that cannot say.
 func (c *Chat) claimed(ctx context.Context, prompt, line string, privacy MaskSession) (claimed, checked bool) {
 	shown := line
 	if privacy != nil {
 		shown = privacy.Mask(line, line+"\notp")
 	}
-	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
-	defer cancel()
-	completion, err := c.o.LLM.Complete(ctx, llm.Request{
-		Tier: llm.Routine, Effort: llm.Low, MaxTokens: 512,
+	r := llm.Request{
+		Effort: llm.Low, MaxTokens: 512,
 		Messages: []llm.Message{{Role: llm.System, Content: prompt}, {Role: llm.User, Content: "The line:\n" + shown}},
 		Schema:   &llm.Schema{Name: "proposal_note", Schema: json.RawMessage(noteSchema)},
-	})
+	}
+	for _, r.Tier = range []llm.Tier{llm.Routine, llm.Heavy} {
+		if claimed, checked = c.askClaimed(ctx, r); checked || ctx.Err() != nil {
+			break
+		}
+	}
+	return claimed, checked
+}
+
+func (c *Chat) askClaimed(ctx context.Context, r llm.Request) (claimed, checked bool) {
+	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
+	defer cancel()
+	completion, err := c.o.LLM.Complete(ctx, r)
 	if err != nil {
 		c.o.Logger.Warn("could not check whether the answer claims something was done", logging.Err(err))
 		return false, false

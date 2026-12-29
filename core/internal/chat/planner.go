@@ -81,6 +81,8 @@ type needs struct {
 	tools       []string
 	// unplanned says the plan failed while Kaya carries tasks, so the message may be about one.
 	unplanned bool
+	// failed says there was no plan, so few tools were offered and none that acts beyond Kaya.
+	failed bool
 	// news says the message itself tells of a task, so a tool that changes one may be offered.
 	news bool
 	// changesReminder says the message itself asks to stop or change a reminder, so the tool that
@@ -231,7 +233,7 @@ func jsonList(items []string) string {
 // the model fails or answers nonsense, the question itself is searched for and no group of tools is
 // chosen, though the task tools are offered with the rest when Kaya carries tasks.
 func (c *Chat) plan(ctx context.Context, q Question, history []memory.Exchange, carried string, now time.Time) (needs, error) {
-	asked := needs{Plan: search.Plan{Query: q.Text}, search: true, unplanned: carried != "", news: carried != ""}
+	asked := needs{Plan: search.Plan{Query: q.Text}, search: true, failed: true, unplanned: carried != "", news: carried != ""}
 	var b strings.Builder
 	b.WriteString(examples(now.In(c.o.Zone)))
 	b.WriteString(c.toolPlanning)
