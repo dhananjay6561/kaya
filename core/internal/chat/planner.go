@@ -318,6 +318,12 @@ func (c *Chat) parse(answer string) (needs, bool) {
 		search: raw.Search || raw.ToldBySomeone, web: raw.Web, tools: raw.Tools, news: raw.Task == taskNews, changesReminder: raw.ChangesReminder, watch: raw.Task == taskWatch,
 		asksTasks: raw.Task == taskAsks, asksReminders: raw.Task == taskList && !raw.ChangesReminder,
 	}
+	// Work he has to do is not looked for in the chats; and what someone told him, wanted for a sheet
+	// or his calendar, is a request and not news of a task.
+	if raw.ToldBySomeone && p.news {
+		p.news = !slices.ContainsFunc(raw.Tools, func(g string) bool { return g != tasksGroup })
+		p.search = !p.news
+	}
 	day := func(s string) time.Time {
 		t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(s), c.o.Zone)
 		if err != nil {
@@ -325,7 +331,7 @@ func (c *Chat) parse(answer string) (needs, bool) {
 		}
 		return t
 	}
-	if (raw.Task == taskNews || raw.Task == taskAsks) && !slices.Contains(p.tools, tasksGroup) {
+	if (p.news || p.asksTasks) && !slices.Contains(p.tools, tasksGroup) {
 		p.tools = append(p.tools, tasksGroup)
 	}
 	if raw.Task == taskMail && !slices.Contains(p.tools, mailGroup) {

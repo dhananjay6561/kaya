@@ -100,12 +100,14 @@ func TestThePlannerKnowsTheTasksKayaCarries(t *testing.T) {
 func TestAThingSomeoneToldThemOfIsLookedForInTheChats(t *testing.T) {
 	bot := newChat(t, Options{LLM: llm.NewStub(llm.StubOptions{})})
 	for plan, want := range map[string]bool{
-		`{"told_by_someone":true,"search":false,"tools":["sheets"]}`:  true,
-		`{"told_by_someone":false,"search":false,"tools":["sheets"]}`: false,
-		`{"told_by_someone":false,"search":true,"tools":[]}`:          true,
+		`{"told_by_someone":true,"search":false,"tools":["sheets"]}`:                      true,
+		`{"told_by_someone":false,"search":false,"tools":["sheets"]}`:                     false,
+		`{"told_by_someone":false,"search":true,"tools":[]}`:                              true,
+		`{"task":"task_news","told_by_someone":true,"search":true,"tools":[]}`:            false,
+		`{"task":"task_news","told_by_someone":true,"search":false,"tools":["calendar"]}`: true,
 	} {
-		if p, ok := bot.parse(plan); !ok || p.search != want {
-			t.Errorf("%s: search %v", plan, p.search)
+		if p, ok := bot.parse(plan); !ok || p.search != want || p.search && p.news {
+			t.Errorf("%s: search %v news %v", plan, p.search, p.news)
 		}
 	}
 }
