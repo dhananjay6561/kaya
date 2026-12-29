@@ -39,7 +39,7 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 		Groups: []agent.Group{watchGroup, tasksGroup, mailGroup, messagesGroup},
 		Description: "Watch for a mail or WhatsApp message the owner expects and tell them the moment it comes (\"HR ka mail aate hi bata dena\", " +
 			"\"let me know when Kabir replies\"). You keep watching on your own; set no reminder for it. Who it is from is all you need: call it at once and never ask first for how long, which address or what subject. If it is about a task you carry, " +
-			"give that task's number. When they say what came is not the one, or to keep watching after the time ran out, give again.",
+			"give that task's number, looked up in open_tasks and never asked of them. When they say what came is not the one, or to keep watching after the time ran out, give again.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -48,7 +48,7 @@ func WaitFor(book WaitBook, chats ChatFinder, accounts GoogleLister, zone *time.
 				"about": {"type": "string", "description": "What it is to be about, only if they said, as the one to three words such a mail or message would hold, such as interview or invoice, never who it is from and not the word mail; leave it out for anything from them."},
 				"every": {"type": "boolean", "description": "true only when they want to hear of each one, not just the next."},
 				"days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "How many days to watch, only if they said."},
-				"task": {"type": "integer", "minimum": 1, "description": "The number of the task it is for, from open_tasks."},
+				"task": {"type": "integer", "minimum": 1, "description": "The number of the task it is for, from open_tasks; leave it out if none fits."},
 				"again": {"type": "integer", "minimum": 1, "description": "Go on with a watch that ended: its number (w3 is 3) from what you told them."}
 			},
 			"required": ["kind", "from"],

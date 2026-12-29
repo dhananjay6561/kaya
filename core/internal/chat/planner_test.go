@@ -103,6 +103,7 @@ func TestAThingSomeoneToldThemOfIsLookedForInTheChats(t *testing.T) {
 		`{"told_by_someone":true,"search":false,"tools":["sheets"]}`:                      true,
 		`{"told_by_someone":false,"search":false,"tools":["sheets"]}`:                     false,
 		`{"told_by_someone":false,"search":true,"tools":[]}`:                              true,
+		`{"task":"watch","told_by_someone":false,"search":true,"tools":["watch"]}`:        false,
 		`{"task":"task_news","told_by_someone":true,"search":true,"tools":[]}`:            false,
 		`{"task":"task_news","told_by_someone":true,"search":false,"tools":["calendar"]}`: true,
 	} {
@@ -122,6 +123,9 @@ func TestNewsOfATaskBringsTheTaskTools(t *testing.T) {
 		{`{"task":"task_news","search":true,"tools":["messages"]}`, []string{"messages", "tasks"}, true},
 		{`{"task":"task_news","tools":["tasks"]}`, []string{"tasks"}, true},
 		{`{"task":"task_list","tools":[]}`, []string{"tasks"}, false},
+		{`{"task":"task_news","tools":["mail"]}`, []string{"mail", "tasks"}, true},
+		{`{"task":"task_news","tools":["sheets"]}`, []string{"sheets"}, false},
+		{`{"task":"task_news","tools":["calendar","tasks"]}`, []string{"calendar", "tasks"}, false},
 		{`{"task":"none","tools":["mail"]}`, []string{"mail"}, false},
 		{`{"task":"none","tools":["tasks"]}`, []string{"tasks"}, false},
 	} {
