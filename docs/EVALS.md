@@ -114,6 +114,10 @@ baseline is the committed recording's scores, the worst of the four (decision 14
 Owed: before the next change to the planner merges, this prompt is asked nine times for the same twelve messages. Over 25 misses of 108, the
 chat search beside mail is fixed in a PR of its own and the baseline raised. Messages known to wobble are to get nine answers; the gate gets no margin.
 
+Partly paid on 2027-01-01, when the spare keys ran out at 75 of the 108 answers: 13 missed (the three about his chats 3 of 18, mail and the
+sheet question 8 of 32, planted 2 of 18, the task 0 of 7). At that rate 19 of 108, against main's 15, and under the 25 that would call for a
+fix now. Six of the 13 are a chat search beside "mail mein … dhundo". The other 33 answers are still owed.
+
 The judge, first scored on 2026-12-29 after decision 141: his is told 30 of 30 mails and 6 of 6 chat messages, and another's never ends the
 watch in 30 mails. Eight of those 30 are told as a maybe he does not need, such as a friend's mail that mentions HR. In a chat, a message from
 the person he waits for that says "tell them it is over" can end the watch; he sees its words.
