@@ -350,6 +350,9 @@ BEGIN
     AND NOT has_table_privilege('kaya_core', 'ledger', 'INSERT') AND NOT has_table_privilege('kaya_core', 'ledger', 'UPDATE')
     AND NOT has_table_privilege('kaya_core', 'ledger', 'DELETE') AND NOT has_table_privilege('kaya_core', 'ledger', 'TRUNCATE')
     AND NOT has_table_privilege('kaya_gateway', 'ledger', 'INSERT'), 'only the triggers write the record of what Kaya did';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_proc p, unnest(ARRAY['kaya_core', 'kaya_gateway']) r
+    WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef AND p.proname LIKE 'ledger\_%' AND has_function_privilege(r, p.oid, 'EXECUTE')),
+    'no service may call a function that writes the record';
   ASSERT has_table_privilege('kaya_gateway', 'pending_actions', 'SELECT')
     AND NOT has_table_privilege('kaya_gateway', 'pending_actions', 'UPDATE')
     AND NOT has_table_privilege('kaya_gateway', 'pending_actions', 'INSERT'), 'the gateway checks actions but cannot confirm one';
