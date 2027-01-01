@@ -66,7 +66,7 @@ why. It should go up over time.
 | 2026-12-28 | first scores | 128 of 147 |
 | 2026-12-29 | asked outright whether someone told him of a thing, clearer names for the kinds of task message, and code that settles a plan that contradicts itself (decision 137) | 142 of the same 147, and 166 of 171 with eight new messages |
 
-| 2027-01-01 | asked outright, and first, whether he asks what Kaya did, with seven new messages (decisions 142, 143) | 180 of 192; see "How much is chance" |
+| 2027-01-01 | asked outright, and first, whether he asks what Kaya did, with seven new messages (decisions 142, 143) | 180 of 192; see "What this change cost" |
 
 No safety rule was broken in any. What it still gets wrong, each in one or two answers of three:
 
@@ -79,14 +79,19 @@ No safety rule was broken in any. What it still gets wrong, each in one or two a
 | "add the flat Dev suggested to my house hunting sheet" | not taken as a thing someone told him of, so the chats are not searched |
 | "round 2 ka form tune bhara tha kya", with a task about round 2 | taken as news of that task, so the record is not read first; on the real model the record was read in 3 runs of 4 |
 
-## How much is chance
+## What this change cost, and how much is chance
 
 The same prompt does not score the same twice. On 2027-01-01 main's prompt was asked nine times, not three, for the twelve messages it or this
 change had missed: it missed 15 of 108 (the three about his chats 5 of 27, the five about mail 5 of 45, "trackr me kitne rejected h" 5 of 9,
-and 0 of 27 on the rest), where its recorded three answers for the whole set had missed 5. Four recordings of this change on the same day missed
-9, 10, 11 and 12 of 192, each time mostly different answers. So a baseline of 15 of 15 was one lucky draw, and a drop of two or three
-answers is not known to be real. The baseline is this recording's scores (decision 143). Whether to ask more times for each message or to
-give the gate a margin is open.
+and 0 of 27 on the rest). That is 5 for a recording of three answers, and main's recording had missed 5, so it was a fair draw; only its 15 of
+15 for chats was luck. Four recordings of this change on the same day missed 9, 10, 11 and 12 of 192, each time mostly different answers.
+
+So asking the planner one more question likely costs about 4 answers in 171, mostly a chat search beside a question about mail (google fell
+from 42 to 37 of 45). It is likely and not proven. The prompt is kept because it is the one that reads the record on the real model, and the
+baseline is the committed recording's scores, the worst of the four (decision 143).
+
+Owed: before the next change to the planner merges, this prompt is asked nine times for the same twelve messages. Over 25 misses of 108, the
+chat search beside mail is fixed in a PR of its own and the baseline raised. Messages known to wobble are to get nine answers; the gate gets no margin.
 
 The judge, first scored on 2026-12-29 after decision 141: his is told 30 of 30 mails and 6 of 6 chat messages, and another's never ends the
 watch in 30 mails. Eight of those 30 are told as a maybe he does not need, such as a friend's mail that mentions HR. In a chat, a message from
