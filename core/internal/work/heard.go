@@ -327,15 +327,38 @@ func (i Item) from() string {
 	return text.Clip(name, 60)
 }
 
-// marks are the signs a task's number is written with and the quotes what others wrote stands in.
-var marks = strings.NewReplacer("#", "", "\uff03", "", "\ufe5f", "", "\u20e3", "", "“", "'", "”", "'", "„", "'", "‟", "'")
+// marks are the signs a task's number is written with, every quote what others wrote could stand in
+// or close, and the blank letters that push words onto a line of their own.
+var marks = strings.NewReplacer("#", "", "\uff03", "", "\ufe5f", "", "\u20e3", "",
+	"\"", "'", "“", "'", "”", "'", "„", "'", "‟", "'", "″", "'", "＂", "'", "❝", "'", "❞", "'", "«", "'", "»", "'", "‹", "'", "›", "'", "‘", "'", "’", "'",
+	"\u2800", " ", "\u3164", " ", "\u115f", " ", "\u1160", " ", "\uffa0", " ")
 
 // Theirs is what someone else wrote made safe to stand in a message from Kaya, at most limit long: one
 // line, no formatting, no link, no task number and none of the quotes it is put in. The "~" of a
-// name its owner chose stays.
+// name its owner chose stays. The marks go first: taking one out of "evil.#com" would make a link.
 func Theirs(s string, limit int) string {
-	out := text.Clip(marks.Replace(plain(s)), limit)
+	out := text.Clip(plain(marks.Replace(s)), limit)
 	if out != "" && strings.HasPrefix(s, "~") {
+		out = "~" + out
+	}
+	return out
+}
+
+// Named is a name someone else chose, their own or a group's, made safe to stand in a message from
+// Kaya and in the record: its letters, digits and spaces, at most limit long, so it cannot read as a
+// line of hers.
+func Named(s string, limit int) string {
+	kept := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsDigit(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, plain(marks.Replace(s)))
+	out := text.Clip(strings.Join(strings.Fields(kept), " "), limit)
+	if out != "" && strings.HasPrefix(strings.TrimSpace(s), "~") {
 		out = "~" + out
 	}
 	return out
