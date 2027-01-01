@@ -46,7 +46,7 @@ kaya/
 │       ├── jobs/           reminders and scheduled jobs: the schedule maths, the store, the scheduler
 │       ├── watch/          what DJ asked to be told of when it comes: the waits, the watcher, the judge
 │       ├── ledger/         reads the record of what Kaya did, which the database writes
-│       ├── work/           the tasks Kaya carries: the store, what a chat message may start, the chaser
+│       ├── work/           the tasks Kaya carries: the store, what a chat message may start, the chaser, and what others say is done
 │       ├── voice/          voice notes: the Groq speech client and the transcribing worker
 │       ├── documents/      files read: the extract client, the store (pieces embedded, found by
 │       │                   meaning and words), the worker that reads the files in the chats
@@ -222,7 +222,8 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `alerts` and `alerting` (heads-ups for DJ and the `/alerts` switch), `pending_actions` (what
   Kaya would do elsewhere, waiting for DJ's yes; the gateway may only read it), `jobs` and
   `job_runs` (reminders and scheduled jobs, and each time one fired), `work_items`, `work_links` and
-  `work_messages` (the tasks Kaya carries, what each is about, and what she says about it), `waits` and
+  `work_messages` (the tasks Kaya carries, what each is about, and what she says about it), `work_claims`, `work_heard` and
+  `work_notices` (what other people say is done, how far each chat was read for it, and what is told once a day), `waits` and
   `wait_news` (the mails and messages she watches for, and what came), `ledger` (what Kaya did and what
   she was asked to do and did not; written by triggers, core may only read it), `transcripts` and
   `transcribing` (what voice notes said, and where transcribing started), `documents`,
@@ -738,6 +739,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   chat is chased at most 3 times a day, however often it moves. Each message has one key (`work:<id>:<tries>`), a failed send is tried again for about a day, stale
   ones are passed over, and nothing goes out while Kaya is paused. The last 5 messages of 12 hours
   join the conversation like alerts, so "ho gaya" or "drop it" has its task in context (decision 133).
+- **What other people say is done.** The claimer (`work.Claimer`, its own advisory lock, every minute) reads the chats an open task is linked to: messages from other people, newer than the task and not the one it came from, once the oldest is 2 minutes old. The heavy model alone judges them, up to 20 messages against up to 5 open tasks a call, fenced and masked like the watch judge: which task a message is about, and whether it says that task is done, may say so, or does not. It is asked at most 12 times a day and 3 times for a chat, counted in `work_heard`; when that is spent, the judge has failed for 15 minutes, or a message waited a day, DJ is told once a day for that chat that its messages were not read. A claim is stored in `work_claims` only while the task is open, read under lock, so his own "done" wins a race. The chaser sends one line, with their words cut to 120 characters and made plain: who says it, the task and its number, the quote, and "Still open with me. If it's done, say \"12 done\"." A task is spoken of once in 24 hours, a chat at most 4 times and all chats 10 times in 24 hours; what is over that is kept and told in one line a day. Nothing here changes a task. `update_task` closes one he was told of this way in the last 24 hours only when the message he sent now holds its number or a word of its goal (`agent.Latest`), so a yes that answered something else closes nothing. Telling him is written to the record as `claim_told`, with who, the chat and the goal and never their words (decision 145).
 - **Waiting for a mail or a message.** "HR ka mail aate hi bata dena" makes a wait (`wait_for`, table
   `waits`): a mail or a WhatsApp chat, from whom, about what, the next one or every one, for 30 days
   unless DJ says otherwise, and the task it is for. Every word of three letters or more in who and what must be his own, so nothing he
@@ -758,7 +760,7 @@ Folders appear when a phase needs them; empty placeholders are not committed.
   `#`. Which rows go in one message is stored before it is sent, so a repeat after a crash is the same message. When the wait is for a task it asks whether that is
   done and never closes it: only his answer does. Closing the task ends the wait, and "not this one" goes on with it (`again`). The planner answers outright whether a message asks to watch (`task` is `watch`) or asks what mail has come (`mail`, for which code always offers the mail tools), and `stop_waiting` comes only then or with news of a task; `wait_for` also comes with the mail and messages tools, in case it is planned as a question about mail; and an answer that promises to watch when no watch was set is caught like a false reminder claim and says so (decision 135).
 - **The record of what Kaya did.** Table `ledger`: one row for each thing she did in the world or in his own lists, with the time, what it was and how it
-  ended. Triggers write it in the same transaction as the change (`pending_actions`, `jobs`, `job_runs`, `work_items`, `work_messages`, `waits`, `wait_news`,
+  ended. Triggers write it in the same transaction as the change (`pending_actions`, `jobs`, `job_runs`, `work_items`, `work_messages` (chases, and word that someone else called a task done), `waits`, `wait_news`,
   `alerts`), so nothing can be changed and left out. Neither service may write it or call the functions that do, so a row comes only from a change to those tables, never from what a model says. An action DJ was asked about has one
   row that follows its state: done or failed with the result, `unsure` from his yes until it is known how it ended (so it stays that way after a crash), declined, or unanswered; an ending, once written, is not written over.
   One change is one row: a task is changed in one statement. A mail or message that came and could not be told is a row too (`watch_untold`).
