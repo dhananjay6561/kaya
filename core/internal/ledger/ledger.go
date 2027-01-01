@@ -5,6 +5,8 @@ package ledger
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,8 +33,8 @@ type Entry struct {
 	WithHisAnswer bool
 }
 
-// Query picks entries: those that hold any of Words, those with more of them first, between From and
-// To. Zero values leave a part out.
+// Query picks entries: those that hold any of Words as whole words, those with more of them first,
+// between From and To. Zero values leave a part out.
 type Query struct {
 	Words    []string
 	From, To time.Time
@@ -46,15 +48,19 @@ type Store struct{ db *store.DB }
 func NewStore(db *store.DB) *Store { return &Store{db: db} }
 
 const matching = `FROM (SELECT *, (SELECT count(*) FROM unnest($1::text[]) w
-		WHERE strpos(lower(what || ' ' || replace(kind, '_', ' ')), lower(w)) > 0) AS hits FROM ledger) l
+		WHERE (what || ' ' || replace(kind, '_', ' ')) ~* ('\m' || w || '\M')) AS hits FROM ledger) l
 	WHERE ($1::text[] = '{}' OR hits > 0) AND ($2::timestamptz IS NULL OR at >= $2) AND ($3::timestamptz IS NULL OR at < $3)`
 
 // Find returns the entries q picks, newest first among those that fit alike, and how many there are
 // in all.
 func (s *Store) Find(ctx context.Context, q Query) ([]Entry, int, error) {
-	if q.Words == nil {
-		q.Words = []string{}
+	words := []string{}
+	for _, w := range q.Words {
+		if w = strings.TrimSpace(w); w != "" {
+			words = append(words, regexp.QuoteMeta(w))
+		}
 	}
+	q.Words, q.Limit = words, max(q.Limit, 0)
 	var all int
 	if err := s.db.QueryRow(ctx, "SELECT count(*) "+matching, q.Words, orNil(q.From), orNil(q.To)).Scan(&all); err != nil {
 		return nil, 0, err
@@ -62,7 +68,7 @@ func (s *Store) Find(ctx context.Context, q Query) ([]Entry, int, error) {
 	var out []Entry
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT at, kind, what, due_at, outcome, result, action_id IS NOT NULL `+matching+`
-			ORDER BY hits DESC, at DESC, id DESC LIMIT $4`, q.Words, orNil(q.From), orNil(q.To), q.Limit)
+			ORDER BY hits DESC, at DESC, id DESC LIMIT NULLIF($4, 0)`, q.Words, orNil(q.From), orNil(q.To), q.Limit)
 		if err != nil {
 			return err
 		}
