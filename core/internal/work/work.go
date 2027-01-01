@@ -252,15 +252,22 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 		if err != nil {
 			return err
 		}
+		// One statement, so the record of what was done gets one line for one change.
+		var state *string
+		var closed *time.Time
+		if c.State != nil && *c.State != Open {
+			at := s.now()
+			state, closed = c.State, &at
+		}
+		dueAt, dueHasTime := columns(c.Due)
 		if _, err := tx.Exec(ctx, `UPDATE work_items SET goal = coalesce($2, goal), next_step = coalesce($3, next_step),
-			goal_by_owner = goal_by_owner OR $2::text IS NOT NULL, waits_on = coalesce($4, waits_on), updated_at = now() WHERE id = $1`, id, cleaned(c.Goal), cleaned(c.Next), c.WaitsOn); err != nil {
+			goal_by_owner = goal_by_owner OR $2::text IS NOT NULL, waits_on = coalesce($4, waits_on),
+			due_at = CASE WHEN $5 THEN $6 ELSE due_at END, due_has_time = CASE WHEN $5 THEN $7 ELSE due_has_time END, due_by_owner = due_by_owner OR $5,
+			state = coalesce($8, state), closed_at = coalesce($9, closed_at), updated_at = now() WHERE id = $1`,
+			id, cleaned(c.Goal), cleaned(c.Next), c.WaitsOn, c.Due != nil, dueAt, dueHasTime, state, closed); err != nil {
 			return err
 		}
 		if c.Due != nil {
-			if _, err := tx.Exec(ctx, "UPDATE work_items SET due_at = $2, due_has_time = $3, due_by_owner = true WHERE id = $1",
-				id, c.Due.At, c.Due.HasTime); err != nil {
-				return err
-			}
 			if _, err := tx.Exec(ctx, "UPDATE tasks SET due_at = $2, due_has_time = $3 WHERE "+inboxOf, id, c.Due.At, c.Due.HasTime); err != nil {
 				return err
 			}
@@ -268,10 +275,7 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 				return err
 			}
 		}
-		if c.State != nil && *c.State != Open {
-			if _, err := tx.Exec(ctx, "UPDATE work_items SET state = $2, closed_at = $3 WHERE id = $1", id, *c.State, s.now()); err != nil {
-				return err
-			}
+		if state != nil {
 			if _, err := tx.Exec(ctx, "UPDATE tasks SET state = 'done', done_at = now() WHERE "+inboxOf, id); err != nil {
 				return err
 			}

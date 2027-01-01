@@ -29,11 +29,16 @@ CREATE FUNCTION ledger_wait(kind text, who text, about text, every boolean) RETU
     || CASE WHEN who <> '' THEN ' from ' || who ELSE '' END || CASE WHEN about <> '' THEN ' about ' || about ELSE '' END
 $$;
 
+CREATE FUNCTION ledger_repeat(repeat text, every int) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN repeat = 'none' THEN '' WHEN every = 1 OR repeat = 'weekdays' THEN ' (' || repeat || ')'
+    ELSE ' (every ' || every || CASE repeat WHEN 'hourly' THEN ' hours' WHEN 'daily' THEN ' days' WHEN 'weekly' THEN ' weeks' ELSE ' months' END || ')' END
+$$;
+
 CREATE FUNCTION ledger_action() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
   INSERT INTO ledger (at, kind, what, outcome, result, action_id)
-  VALUES (coalesce(NEW.decided_at, now()), NEW.kind, NEW.summary, ledger_outcome(NEW.state), coalesce(NEW.result, ''), NEW.id)
-  ON CONFLICT (action_id) DO UPDATE SET outcome = excluded.outcome, result = excluded.result;
+  VALUES (coalesce(NEW.decided_at, NEW.shown_at), NEW.kind, NEW.summary, ledger_outcome(NEW.state), coalesce(NEW.result, ''), NEW.id)
+  ON CONFLICT (action_id) DO UPDATE SET outcome = excluded.outcome, result = excluded.result WHERE ledger.outcome = 'unsure';
   RETURN NULL;
 END
 $$;
@@ -43,7 +48,7 @@ CREATE TRIGGER ledger_action AFTER UPDATE OF state ON pending_actions FOR EACH R
 
 CREATE FUNCTION ledger_job() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
-  repeats text := CASE WHEN NEW.repeat = 'none' THEN '' ELSE ' (' || NEW.repeat || ')' END;
+  repeats text := ledger_repeat(NEW.repeat, NEW.every);
 BEGIN
   IF TG_OP = 'INSERT' THEN
     INSERT INTO ledger (kind, what, due_at, ref) VALUES ('reminder_set', NEW.text || repeats, NEW.next_at, NEW.id);
@@ -116,6 +121,15 @@ $$;
 CREATE TRIGGER ledger_told AFTER UPDATE OF sent_at ON wait_news FOR EACH ROW
   WHEN (NEW.kind IN ('came', 'maybe') AND NEW.sent_at IS NOT NULL AND OLD.sent_at IS NULL) EXECUTE FUNCTION ledger_told();
 
+CREATE FUNCTION ledger_untold() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO ledger (kind, what, ref) SELECT 'watch_untold', ledger_wait(kind, who, about, every), id FROM waits WHERE id = NEW.wait_id;
+  RETURN NULL;
+END
+$$;
+CREATE TRIGGER ledger_untold AFTER UPDATE OF skipped ON wait_news FOR EACH ROW
+  WHEN (NEW.kind IN ('came', 'maybe') AND NEW.sent_at IS NULL AND OLD.skipped IS NULL AND NEW.skipped LIKE 'send%') EXECUTE FUNCTION ledger_untold();
+
 CREATE FUNCTION ledger_alert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
   INSERT INTO ledger (at, kind, what, due_at, ref) VALUES (NEW.sent_at, 'alert_sent', NEW.note, NEW.due_at, NEW.id);
@@ -130,7 +144,7 @@ INSERT INTO ledger (at, kind, what, due_at, outcome, result, action_id, ref)
 SELECT * FROM (
   SELECT coalesce(decided_at, shown_at) AS at, kind, summary, NULL::timestamptz, ledger_outcome(state), coalesce(result, ''), id, NULL::bigint
     FROM pending_actions WHERE shown_at IS NOT NULL AND state NOT IN ('draft', 'pending')
-  UNION ALL SELECT created_at, 'reminder_set', text || CASE WHEN repeat = 'none' THEN '' ELSE ' (' || repeat || ')' END, next_at, 'done', '', NULL, id FROM jobs
+  UNION ALL SELECT created_at, 'reminder_set', text || ledger_repeat(repeat, every), next_at, 'done', '', NULL, id FROM jobs
   UNION ALL SELECT r.sent_at, 'reminder_sent', j.text, NULL, 'done', '', NULL, j.id FROM job_runs r JOIN jobs j ON j.id = r.job_id WHERE r.sent_at IS NOT NULL
   UNION ALL SELECT created_at, CASE WHEN source_message_id IS NULL THEN 'task_added' ELSE 'task_taken' END, goal, due_at, 'done', '', NULL, id FROM work_items
   UNION ALL SELECT closed_at, CASE state WHEN 'done' THEN 'task_done' ELSE 'task_dropped' END, goal, due_at, 'done', '', NULL, id FROM work_items WHERE closed_at IS NOT NULL
@@ -138,9 +152,12 @@ SELECT * FROM (
   UNION ALL SELECT created_at, 'watch_set', ledger_wait(kind, who, about, every), NULL, 'done', '', NULL, id FROM waits
   UNION ALL SELECT ended_at, CASE state WHEN 'stopped' THEN 'watch_stopped' ELSE 'watch_expired' END, ledger_wait(kind, who, about, every), NULL, 'done', '', NULL, id FROM waits WHERE ended_at IS NOT NULL AND state <> 'met'
   UNION ALL SELECT n.sent_at, 'watch_told', ledger_wait(w.kind, w.who, w.about, w.every), NULL, 'done', '', NULL, w.id FROM wait_news n JOIN waits w ON w.id = n.wait_id WHERE n.sent_at IS NOT NULL AND n.kind IN ('came', 'maybe')
+  UNION ALL SELECT n.created_at, 'watch_untold', ledger_wait(w.kind, w.who, w.about, w.every), NULL, 'done', '', NULL, w.id FROM wait_news n JOIN waits w ON w.id = n.wait_id WHERE n.sent_at IS NULL AND n.skipped LIKE 'send%' AND n.kind IN ('came', 'maybe')
   UNION ALL SELECT sent_at, 'alert_sent', note, due_at, 'done', '', NULL, id FROM alerts WHERE sent_at IS NOT NULL
 ) before ORDER BY at;
 
+-- A trigger runs its function whoever made the change; called outright, with a table of the caller's own, one would write any row.
+REVOKE EXECUTE ON FUNCTION ledger_action(), ledger_job(), ledger_job_run(), ledger_work(), ledger_chase(), ledger_watch(), ledger_told(), ledger_untold(), ledger_alert() FROM PUBLIC;
 GRANT SELECT ON ledger TO kaya_core;
 
 -- migrate:down
@@ -151,8 +168,9 @@ DROP TRIGGER ledger_work ON work_items;
 DROP TRIGGER ledger_chase ON work_messages;
 DROP TRIGGER ledger_watch ON waits;
 DROP TRIGGER ledger_told ON wait_news;
+DROP TRIGGER ledger_untold ON wait_news;
 DROP TRIGGER ledger_alert ON alerts;
-DROP FUNCTION ledger_action(), ledger_job(), ledger_job_run(), ledger_work(), ledger_chase(), ledger_watch(), ledger_told(), ledger_alert(), ledger_outcome(text), ledger_wait(text, text, text, boolean);
+DROP FUNCTION ledger_action(), ledger_job(), ledger_job_run(), ledger_work(), ledger_chase(), ledger_watch(), ledger_told(), ledger_untold(), ledger_alert(), ledger_outcome(text), ledger_wait(text, text, text, boolean), ledger_repeat(text, int);
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM ledger) THEN
