@@ -6,13 +6,16 @@ CREATE TABLE work_heard (
   asked_on date,
   failing_since timestamptz,
   retry_at timestamptz,
-  told_on date
+  owed int NOT NULL DEFAULT 0 CHECK (owed >= 0),
+  told_at timestamptz
 );
 COMMENT ON TABLE work_heard IS 'How far each chat that belongs to an open task was read for word that the task is done, and what reading it cost today';
 COMMENT ON COLUMN work_heard.judged_to IS 'messages.id of the newest message judged or passed over';
 COMMENT ON COLUMN work_heard.asked IS 'Calls to the judge for this chat on asked_on';
-COMMENT ON COLUMN work_heard.failing_since IS 'Since when the judge gives no answer for this chat; retry_at is when it is asked again';
-COMMENT ON COLUMN work_heard.told_on IS 'The day DJ was last told its messages could not be read';
+COMMENT ON COLUMN work_heard.failing_since IS 'Since when the judge gives no answer for this chat';
+COMMENT ON COLUMN work_heard.retry_at IS 'When the judge may next be asked for this chat: its calls are spread over the day';
+COMMENT ON COLUMN work_heard.owed IS 'Messages passed over unread that DJ has not been told of yet';
+COMMENT ON COLUMN work_heard.told_at IS 'When DJ was last told its messages could not be read';
 
 CREATE TABLE work_claims (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -54,9 +57,9 @@ REVOKE EXECUTE ON FUNCTION ledger_claim() FROM PUBLIC;
 
 CREATE TABLE work_notices (
   kind text PRIMARY KEY CHECK (kind ~ '^[a-z_]{1,32}$'),
-  told_on date NOT NULL
+  told_at timestamptz NOT NULL
 );
-COMMENT ON TABLE work_notices IS 'The day DJ was last told something Kaya tells at most once a day about his tasks, by kind';
+COMMENT ON TABLE work_notices IS 'When DJ was last told something Kaya tells only now and then about his tasks, by kind';
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON work_heard, work_claims, work_notices TO kaya_core;
 

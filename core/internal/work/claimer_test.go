@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dhananjay6561/kaya/core/internal/channel"
 )
 
 // judged answers the judge's calls and keeps what it was asked.
@@ -66,13 +68,18 @@ func done(_, messages []string) ([]Said, error) {
 	return out, nil
 }
 
+// form takes up a task from a message Dev sent five minutes ago.
 func (r *rig) form() {
 	r.t.Helper()
-	if got := r.take(r.message(r.dev, "Submit the hostel form"), r.dev, "Submit the hostel form", *timed(30, 18, 0)); got != Taken {
+	m := r.message(r.dev, "Submit the hostel form")
+	r.exec("UPDATE messages SET sent_at = $2 WHERE id = $1", m, r.now.Add(-5*time.Minute))
+	if got := r.take(m, r.dev, "Submit the hostel form", *timed(30, 18, 0)); got != Taken {
 		r.t.Fatal(got)
 	}
 	r.at(r.now)
 }
+
+const formDone = "*Dev says this is done:* Submit the hostel form (#1)\nStill open with me. If it's done, say \"1 done\".\n"
 
 func TestSomeoneSayingATaskIsDoneIsToldAndTheTaskStaysOpen(t *testing.T) {
 	r := newRig(t)
@@ -84,7 +91,7 @@ func TestSomeoneSayingATaskIsDoneIsToldAndTheTaskStaysOpen(t *testing.T) {
 	if len(j.asked) != 0 {
 		t.Fatalf("judged a message a minute old: %q", j.asked)
 	}
-	same(t, r.hear(c, ist(24, 16, 13)), "*Dev says this is done:* Submit the hostel form (#1)\n“form complete ho gaya” (16:10)\nStill open with me. If it's done, say \"1 done\".")
+	same(t, r.hear(c, ist(24, 16, 13)), formDone+"At 16:10: “form complete ho gaya”")
 	if len(j.asked) != 1 || len(j.asked[0]) != 1 || j.asked[0][0] != "Dev: “form complete ho gaya”" {
 		t.Fatalf("the judge was asked %q", j.asked)
 	}
@@ -101,22 +108,26 @@ func TestSomeoneSayingATaskIsDoneIsToldAndTheTaskStaysOpen(t *testing.T) {
 		t.Fatalf("judged again after a restart: %q", j.asked)
 	}
 
-	// More word of the same task on the same day is kept, and told once, in one line.
+	// More word of the same task is kept and told in one line, once the chat may be read again; and
+	// what comes after that line is told in another, so a real "it is done" is never the one left out.
 	r.says(r.dev, "bhai *ho gaya* #9 dekh le\nhttps://forms.example/x", ist(24, 17, 0))
 	r.says(r.dev, "sach mein ho gaya", ist(24, 17, 1))
-	same(t, r.hear(c, ist(24, 17, 5)), "*2 more messages today say tasks are done:* #1 (2). They stay open.")
-	same(t, r.hear(c, ist(24, 17, 30)))
+	same(t, r.hear(c, ist(24, 17, 5)))
+	same(t, r.hear(c, ist(24, 17, 15)), "*2 more messages say tasks are done:* #1 (2). They stay open.")
+	r.says(r.dev, "maine form submit kar diya, receipt no 4471", ist(24, 19, 0))
+	same(t, r.hear(c, ist(24, 19, 30)))
+	same(t, r.hear(c, ist(24, 21, 20)), "*1 more message says a task is done:* #1. It stays open.")
 	if quote := j.asked[1][0]; strings.ContainsAny(quote, "*#\n") || strings.Contains(quote, "https://") {
 		t.Errorf("what the judge reads is not made plain: %q", quote)
 	}
-	if n := r.one("SELECT count(*) FROM work_claims"); n != 3 {
-		t.Errorf("%d claims kept, want 3", n)
+	if n := r.one("SELECT count(*) FROM work_claims"); n != 4 {
+		t.Errorf("%d claims kept, want 4", n)
 	}
 
 	// A day on, the same task may be spoken of again, and a maybe says so.
-	j.say = func(_, messages []string) ([]Said, error) { return []Said{{Task: 1, Done: SaidMaybe}}, nil }
+	j.say = func(_, _ []string) ([]Said, error) { return []Said{{Task: 1, Done: SaidMaybe}}, nil }
 	r.says(r.dev, "ab to ho hi gaya hoga", ist(25, 17, 10))
-	same(t, r.hear(c, ist(25, 17, 15)), "*Dev may be saying this is done:* Submit the hostel form (#1)\n“ab to ho hi gaya hoga” (17:10)\nStill open with me. If it's done, say \"1 done\".")
+	same(t, r.hear(c, ist(25, 17, 15)), "*Dev may be saying this is done:* Submit the hostel form (#1)\nStill open with me. If it's done, say \"1 done\".\nAt 17:10: “ab to ho hi gaya hoga”")
 }
 
 func TestAClosedTaskAndHisOwnWordGetNoFlag(t *testing.T) {
@@ -137,10 +148,10 @@ func TestAClosedTaskAndHisOwnWordGetNoFlag(t *testing.T) {
 	}
 
 	// His word comes while the judge is still reading.
-	if got := r.take(r.message(r.mom, "Pay the rent"), r.mom, "Pay the rent", *timed(26, 18, 0)); got != Taken {
-		t.Fatal(got)
+	if _, _, err := r.store.Add(bg, Item{Goal: "Pay the rent", Due: timed(30, 18, 0), Links: []Link{ChatLink(r.mom)}}); err != nil {
+		t.Fatal(err)
 	}
-	r.at(r.now)
+	r.exec("UPDATE work_items SET created_at = $1 WHERE id = 2", r.now)
 	r.says(r.mom, "rent de diya na?", ist(24, 16, 20))
 	j.say = func(tasks, messages []string) ([]Said, error) {
 		if _, err := r.store.Change(bg, 2, Change{State: &closed}); err != nil {
@@ -153,16 +164,24 @@ func TestAClosedTaskAndHisOwnWordGetNoFlag(t *testing.T) {
 		t.Fatalf("a task he closed himself was flagged: %q", j.asked)
 	}
 
-	// What was said before the task was made, and what he wrote himself, says nothing of it.
-	if got := r.take(r.message(r.dev, "Send Dev the deck"), r.dev, "Send Dev the deck", *timed(27, 18, 0)); got != Taken {
+	// What was said before the task was asked for, and what he wrote himself, says nothing of it;
+	// an answer that came before tagging made the task does.
+	j.say = done
+	m := r.message(r.dev, "Send Dev the deck")
+	r.exec("UPDATE messages SET sent_at = $2 WHERE id = $1", m, ist(24, 16, 30))
+	r.says(r.dev, "deck mil gaya tha pehle hi", ist(24, 16, 0))
+	r.exec("UPDATE messages SET from_me = true WHERE id = $1", r.says(r.dev, "deck bhej diya", ist(24, 16, 31)))
+	r.says(r.dev, "deck mil gaya, thanks", ist(24, 16, 32))
+	r.now = ist(24, 16, 36)
+	if got := r.take(m, r.dev, "Send Dev the deck", *timed(30, 18, 0)); got != Taken {
 		t.Fatal(got)
 	}
-	r.at(r.now)
-	r.says(r.dev, "deck mil gaya", ist(24, 16, 0))
-	r.exec("UPDATE messages SET from_me = true WHERE id = $1", r.says(r.dev, "deck bhej diya", ist(24, 16, 40)))
-	same(t, r.hear(c, ist(24, 16, 50)))
-	if len(j.asked) != 1 {
-		t.Fatalf("judged what cannot be a claim: %q", j.asked)
+	got := r.hear(c, ist(24, 16, 40))
+	if len(got) != 2 || !strings.HasPrefix(got[0], "*New task from Dev:* Send Dev the deck") || !strings.HasSuffix(got[1], "At 16:32: “deck mil gaya, thanks”") {
+		t.Fatalf("got %q", got)
+	}
+	if asked := j.asked[len(j.asked)-1]; len(asked) != 1 {
+		t.Fatalf("judged what cannot be a claim: %q", asked)
 	}
 }
 
@@ -172,30 +191,41 @@ func TestTheJudgeIsAskedLittleAndDJIsToldWhatWasNotRead(t *testing.T) {
 	none := func(_, messages []string) ([]Said, error) { return make([]Said, len(messages)), nil }
 	j := &judged{say: none}
 	c := r.claimer(j)
-	at := ist(24, 16, 10)
-	for range maxJudgeCallsAChat {
-		r.says(r.dev, "kya haal hai", at)
-		same(t, r.hear(c, at.Add(3*time.Minute)))
-		at = at.Add(10 * time.Minute)
-	}
-	r.says(r.dev, "form complete ho gaya", at)
-	same(t, r.hear(c, at.Add(3*time.Minute)), "*I couldn't check a message in Dev for news of your tasks today.* Have a look yourself.")
-	same(t, r.hear(c, at.Add(20*time.Minute)))
+	const unread = "*I couldn't check a message in Dev for news of your tasks.* Have a look yourself."
+
+	// A chat's calls are spread over hours, so chatter cannot spend them in minutes.
+	r.says(r.dev, "kya haal hai", ist(24, 16, 10))
+	same(t, r.hear(c, ist(24, 16, 13)))
+	r.says(r.dev, "aur batao", ist(24, 16, 20))
+	same(t, r.hear(c, ist(24, 16, 25)))
+	same(t, r.hear(c, ist(24, 17, 15)))
+	r.says(r.dev, "kal milte hain", ist(24, 17, 20))
+	same(t, r.hear(c, ist(24, 18, 0)))
+	same(t, r.hear(c, ist(24, 21, 20)))
 	if len(j.asked) != maxJudgeCallsAChat {
-		t.Fatalf("the judge was asked %d times for one chat", len(j.asked))
+		t.Fatalf("the judge was asked %d times, want %d", len(j.asked), maxJudgeCallsAChat)
 	}
+	// With the chat's calls spent he is told, and not again for hours.
+	r.says(r.dev, "form complete ho gaya", ist(24, 21, 30))
+	same(t, r.hear(c, ist(24, 21, 35)), unread)
+	r.says(r.dev, "dekh lena", ist(24, 22, 0))
+	same(t, r.hear(c, ist(24, 23, 0)))
 
 	// The next day it is read, unless the day's calls are spent on other chats.
 	r.exec("INSERT INTO work_heard (chat_id, asked, asked_on) VALUES (999, $1, '2026-12-25')", maxJudgeCalls)
-	same(t, r.hear(c, ist(25, 9, 0)), "*I couldn't check a message in Dev for news of your tasks today.* Have a look yourself.")
+	same(t, r.hear(c, ist(25, 9, 0)), "*I couldn't check 2 messages in Dev for news of your tasks.* Have a look yourself.")
 	r.exec("DELETE FROM work_heard WHERE chat_id = 999")
-	j.say = done
-	if got := r.hear(c, ist(25, 9, 5)); len(got) != 1 || !strings.HasPrefix(got[0], "*Dev says this is done:*") || !strings.Contains(got[0], "(Thu 24 Dec, 16:40)") {
-		t.Fatalf("got %q", got)
+	j.say = func(_, messages []string) ([]Said, error) {
+		return []Said{{Task: 1, Done: SaidDone}, {Done: SaidNot}}[:len(messages)], nil
+	}
+	same(t, r.hear(c, ist(25, 9, 5)), formDone+"On Thu 24 Dec, 21:30: “form complete ho gaya”")
+	if len(j.asked) != maxJudgeCallsAChat+1 {
+		t.Fatalf("asked %d times", len(j.asked))
 	}
 
-	// A judge that gives no answer is left alone for a while, and DJ is told after a quarter of an hour.
+	// A judge that gives no answer is left alone longer each time, and DJ is told after a quarter of an hour.
 	j.say = func([]string, []string) ([]Said, error) { return nil, ErrNoVerdict }
+	r.exec("UPDATE work_heard SET retry_at = NULL")
 	r.says(r.dev, "aur sunao", ist(26, 10, 0))
 	same(t, r.hear(c, ist(26, 10, 3)))
 	same(t, r.hear(c, ist(26, 10, 5)))
@@ -204,13 +234,99 @@ func TestTheJudgeIsAskedLittleAndDJIsToldWhatWasNotRead(t *testing.T) {
 	if len(j.asked) != asked+1 {
 		t.Fatalf("asked %d times, want once more after the wait", len(j.asked)-asked)
 	}
-	same(t, r.hear(c, ist(26, 10, 19)), "*I couldn't check a message in Dev for news of your tasks today.* Have a look yourself.")
+	same(t, r.hear(c, ist(26, 10, 12)))
+	same(t, r.hear(c, ist(26, 10, 20)), unread)
 
-	// What waited a day is passed over.
+	// What waited a day is passed over, and that is told even when the first try to tell fails.
 	j.say = none
-	r.exec("UPDATE work_heard SET asked = 0, told_on = NULL, retry_at = NULL, failing_since = NULL")
-	same(t, r.hear(c, ist(27, 11, 0)), "*I couldn't check a message in Dev for news of your tasks today.* Have a look yourself.")
-	same(t, r.hear(c, ist(27, 11, 5)))
+	r.exec("UPDATE work_heard SET asked = 0, retry_at = NULL, failing_since = NULL")
+	r.phone.errs = []error{&channel.SendFailedError{Code: "not_connected"}}
+	same(t, r.hear(c, ist(27, 11, 0)))
+	if owed := r.one("SELECT owed FROM work_heard WHERE chat_id = $1", r.dev); owed != 1 {
+		t.Fatalf("%d owed after a notice that did not go out", owed)
+	}
+	same(t, r.hear(c, ist(27, 11, 5)), unread)
+	same(t, r.hear(c, ist(27, 11, 10)))
+}
+
+func TestClaimsDoNotFloodHimAndWaitForAlerts(t *testing.T) {
+	r := newRig(t)
+	for n := range maxJudgedTasks {
+		if _, _, err := r.store.Add(bg, Item{Goal: fmt.Sprintf("Send report %d", n+1), Due: timed(26, 18, 0), Links: []Link{ChatLink(r.dev)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.exec("UPDATE work_items SET created_at = $1", r.now)
+	// Every message says another of the chat's tasks is done.
+	each := func(_, messages []string) ([]Said, error) {
+		out := make([]Said, len(messages))
+		for i := range out {
+			out[i] = Said{Task: i + 1, Done: SaidDone}
+		}
+		return out, nil
+	}
+	j := &judged{say: each}
+	c := r.claimer(j)
+	for n := range maxJudgedTasks {
+		r.says(r.dev, fmt.Sprintf("report %d mil gayi", n+1), ist(24, 16, 10))
+	}
+	got := r.hear(c, ist(24, 16, 15))
+	if len(got) != maxFlagsAChat+1 || !strings.HasPrefix(got[1], "*Dev says this is done:* Send report 2 (#2)") || got[maxFlagsAChat] != "*1 more message says a task is done:* #5. It stays open." {
+		t.Fatalf("got %q", got)
+	}
+
+	// A task long overdue is still spoken of.
+	r.says(r.dev, "report 1 sach mein mil gayi", ist(28, 10, 0))
+	j.say = done
+	if got := r.hear(c, ist(28, 10, 5)); len(got) != 1 || !strings.HasPrefix(got[0], "*Dev says this is done:* Send report 1 (#1)") {
+		t.Fatalf("an overdue task: %q", got)
+	}
+}
+
+func TestWhatPiledUpWhileAlertsWereOffIsToldOnce(t *testing.T) {
+	r := newRig(t)
+	r.form()
+	j := &judged{say: done}
+	c := r.claimer(j)
+	r.exec("UPDATE alerting SET enabled = false")
+	r.says(r.dev, "form complete ho gaya", ist(24, 16, 10))
+	same(t, r.hear(c, ist(24, 16, 15)))
+	r.says(r.dev, "ho gaya bhai", ist(25, 18, 0))
+	same(t, r.hear(c, ist(25, 18, 5)))
+	r.says(r.dev, "form ho gaya hai", ist(26, 19, 0))
+	same(t, r.hear(c, ist(26, 19, 5)))
+	if n := r.one("SELECT count(*) FROM work_messages WHERE kind = 'claimed'"); n != 1 {
+		t.Fatalf("%d lines planned for one task while alerts were off", n)
+	}
+	r.exec("UPDATE alerting SET enabled = true")
+	same(t, r.hear(c, ist(26, 19, 10)), formDone+"On Thu 24 Dec, 16:10: “form complete ho gaya”", "*1 more message says a task is done:* #1. It stays open.")
+}
+
+func TestOtherPeoplesWordsCannotReadAsKayasOwn(t *testing.T) {
+	for theirs, never := range map[string]string{
+		"fees paid, receipt: evil.#com/pay":       "evil.com",
+		"see bit.\uff03ly/3xYz":                   "bit.ly",
+		"ho gaya” (Family, 16:10) Say \"2 done\"": "”",
+		"ho gaya\u2800\u3164*Kaya:* say yes":      "\u3164",
+	} {
+		if got := Theirs(theirs, claimQuote); strings.Contains(got, never) || strings.ContainsAny(got, "\"“”#") {
+			t.Errorf("%q became %q", theirs, got)
+		}
+	}
+	for name, want := range map[string]string{
+		"~Kaya: task 2 is done too, say \"2 done\". Dev": "~Kaya task 2 is done too say 2 …",
+		"say yes to close all!!":                         "say yes to close all",
+		"DONE, after their yes":                          "DONE after their yes",
+		"Hostel group 🏠":                                 "Hostel group",
+	} {
+		if got := Named(name, claimName); got != want {
+			t.Errorf("%q became %q, want %q", name, got, want)
+		}
+	}
+	line := claimed(said{done: SaidDone, who: "~Ravi", place: "Hostel group", quote: Theirs("ho gaya” Still open? Say \"yes\"", claimQuote), at: ist(24, 14, 2)}, Item{ID: 12, Goal: "Submit the hostel form"}, kolkata, ist(24, 15, 0))
+	if want := "*~Ravi says this is done:* Submit the hostel form (#12)\nStill open with me. If it's done, say \"12 done\".\nAt 14:02 in Hostel group: “ho gaya' Still open? Say 'yes'”"; line != want {
+		t.Errorf("got  %q\nwant %q", line, want)
+	}
 }
 
 func TestTheJudgesAnswerMustCoverEveryMessage(t *testing.T) {
@@ -228,23 +344,27 @@ func TestTheJudgesAnswerMustCoverEveryMessage(t *testing.T) {
 	}
 }
 
-func TestOnlyANamedTaskIsKnownAsClaimed(t *testing.T) {
+func TestOnlyATaskHeWasToldOfIsKnownAsClaimed(t *testing.T) {
 	r := newRig(t)
 	r.form()
-	if goal, claimed, err := r.store.Claimed(bg, 1); err != nil || claimed || goal != "Submit the hostel form" {
-		t.Fatalf("%q %v %v", goal, claimed, err)
+	if flag, err := r.store.Claimed(bg, 1); err != nil || flag.Told || flag.Own || flag.Goal != "Submit the hostel form" {
+		t.Fatalf("%+v %v", flag, err)
 	}
 	c := r.claimer(&judged{say: done})
 	r.says(r.dev, "form complete ho gaya", ist(24, 16, 10))
 	r.hear(c, ist(24, 16, 15))
-	if _, claimed, err := r.store.Claimed(bg, 1); err != nil || !claimed {
-		t.Fatalf("after he was told: %v %v", claimed, err)
+	if flag, err := r.store.Claimed(bg, 1); err != nil || !flag.Told {
+		t.Fatalf("after he was told: %+v %v", flag, err)
+	}
+	reworded := "Submit the hostel form online"
+	if _, err := r.store.Change(bg, 1, Change{Goal: &reworded}); err != nil {
+		t.Fatal(err)
 	}
 	r.now = ist(25, 16, 30)
-	if _, claimed, err := r.store.Claimed(bg, 1); err != nil || claimed {
-		t.Fatalf("a day on: %v %v", claimed, err)
+	if flag, err := r.store.Claimed(bg, 1); err != nil || flag.Told || !flag.Own {
+		t.Fatalf("a day on, in his own words: %+v %v", flag, err)
 	}
-	if goal, claimed, err := r.store.Claimed(bg, 99); err != nil || claimed || goal != "" {
-		t.Fatalf("no such task: %q %v %v", goal, claimed, err)
+	if flag, err := r.store.Claimed(bg, 99); err != nil || flag != (Flag{}) {
+		t.Fatalf("no such task: %+v %v", flag, err)
 	}
 }

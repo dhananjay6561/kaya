@@ -53,6 +53,8 @@ const (
 type Chaser struct {
 	o    Options
 	lock *store.Lock
+	// tries is how often sending a notice failed, by its key: each try is a new send.
+	tries map[string]int
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -76,7 +78,7 @@ func NewChaser(o Options) (*Chaser, error) {
 			*d.d = d.fallback
 		}
 	}
-	return &Chaser{o: o, lock: store.NewLock(o.DB, chaserLock)}, nil
+	return &Chaser{o: o, lock: store.NewLock(o.DB, chaserLock), tries: map[string]int{}}, nil
 }
 
 // Start runs the chaser until Stop.
@@ -194,10 +196,11 @@ func (c *Chaser) Step(ctx context.Context) error {
 			return err
 		}
 		// What someone said of a task is told beside whatever else is due for it: neither stands for the other.
-		rows, err = tx.Query(ctx, `SELECT w.id, w.item_id, w.kind, w.tries, c.said, c.who, c.place, c.quote, c.said_at
+		// The newest for a task: what piled up while alerts were off goes out as one line.
+		rows, err = tx.Query(ctx, `SELECT DISTINCT ON (w.item_id) w.id, w.item_id, w.kind, w.tries, c.said, c.who, c.place, c.quote, c.said_at
 			FROM work_messages w JOIN work_claims c ON c.id = w.claim_id JOIN work_items i ON i.id = w.item_id
 			WHERE w.sent_at IS NULL AND w.skipped IS NULL AND w.send_at <= $1 AND i.state = 'open' AND w.kind = 'claimed'
-			  AND (i.source_message_id IS NULL OR (SELECT enabled FROM alerting)) ORDER BY w.id`, now)
+			  AND `+spoken+` ORDER BY w.item_id, w.id DESC`, now)
 		if err != nil {
 			return err
 		}
@@ -217,7 +220,81 @@ func (c *Chaser) Step(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return c.more(ctx, now)
+}
+
+// spoken says a task may be spoken of now: one from a message only while alerts are on.
+const spoken = `(i.source_message_id IS NULL OR (SELECT enabled FROM alerting))`
+
+const (
+	noticeMore = "claims_more"
+	// moreEvery is how often at most DJ is told of the claims he was not told of one by one.
+	moreEvery = 3 * time.Hour
+)
+
+// more tells DJ, in one line and at most once in moreEvery, of the messages that say a task is done
+// which he was not told of one by one: those since the last such line, or of the last day. It
+// waits until no line about one claim is due, so that one goes first.
+func (c *Chaser) more(ctx context.Context, now time.Time) error {
+	var parts []string
+	total := 0
+	var newest int64
+	err := c.o.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var told *time.Time
+		if err := tx.QueryRow(ctx, "SELECT told_at FROM work_notices WHERE kind = $1", noticeMore).Scan(&told); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if told != nil && now.Sub(*told) < moreEvery {
+			return nil
+		}
+		since := now.Add(-flagEvery)
+		if told != nil && told.After(since) {
+			since = *told
+		}
+		rows, err := tx.Query(ctx, `SELECT c.item_id, count(*), max(c.id) FROM work_claims c JOIN work_items i ON i.id = c.item_id
+			WHERE i.state = 'open' AND c.created_at > $1 AND `+spoken+` AND NOT EXISTS (SELECT 1 FROM work_messages w WHERE w.claim_id = c.id)
+			  AND NOT EXISTS (SELECT 1 FROM work_messages w WHERE w.kind = 'claimed' AND w.sent_at IS NULL AND w.skipped IS NULL)
+			GROUP BY c.item_id ORDER BY count(*) DESC, c.item_id LIMIT 10`, since)
+		if err != nil {
+			return err
+		}
+		_, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (int, error) {
+			var item, last int64
+			var n int
+			if err := row.Scan(&item, &n, &last); err != nil {
+				return 0, err
+			}
+			total, newest = total+n, max(newest, last)
+			if n > 1 {
+				parts = append(parts, fmt.Sprintf("#%d (%d)", item, n))
+			} else {
+				parts = append(parts, fmt.Sprintf("#%d", item))
+			}
+			return n, nil
+		})
+		return err
+	})
+	if err != nil || total == 0 {
+		return err
+	}
+	words := fmt.Sprintf("*%d more messages say tasks are done:* %s. They stay open.", total, strings.Join(parts, ", "))
+	if total == 1 {
+		words = fmt.Sprintf("*1 more message says a task is done:* %s. It stays open.", parts[0])
+	}
+	key := fmt.Sprintf("work:more:%d", newest)
+	_, err = c.o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: fmt.Sprintf("%s:%d", key, c.tries[key]), Text: words}, channel.SendOptions{TTL: sendTTL, TextMayChange: true})
+	var failed *channel.SendFailedError
+	switch {
+	case errors.As(err, &failed):
+		c.tries[key]++
+		c.o.Logger.Warn("word of more claims was not sent; trying again", "error_code", failed.Code)
+		return nil
+	case err != nil:
+		return err
+	}
+	delete(c.tries, key)
+	_, err = c.o.DB.Exec(ctx, "INSERT INTO work_notices (kind, told_at) VALUES ($1, $2) ON CONFLICT (kind) DO UPDATE SET told_at = excluded.told_at", noticeMore, now)
+	return err
 }
 
 // tidy passes over what no longer matters: a task closed, one whose message was deleted before DJ
@@ -234,7 +311,7 @@ func (c *Chaser) tidy(ctx context.Context, now time.Time) error {
 			WHERE i.id = w.item_id AND i.state <> 'open' AND w.sent_at IS NULL AND w.skipped IS NULL`, nil},
 		{
 			`UPDATE work_messages w SET skipped = 'stale' FROM work_items i
-			WHERE i.id = w.item_id AND w.sent_at IS NULL AND w.skipped IS NULL AND w.send_at <= $1
+			WHERE i.id = w.item_id AND w.sent_at IS NULL AND w.skipped IS NULL AND w.send_at <= $1 AND w.kind <> 'claimed'
 			  AND i.due_at + CASE WHEN i.due_has_time THEN interval '0' ELSE interval '1 day' END < $1::timestamptz - make_interval(secs => $2)`,
 			[]any{now, c.o.Stale.Seconds()},
 		},
@@ -283,11 +360,9 @@ func (c *Chaser) send(ctx context.Context, p planned, now time.Time) error {
 		if _, err := tx.Exec(ctx, "UPDATE work_messages SET sent_at = $2, text = $3 WHERE id = $1", p.id, now, words); err != nil {
 			return err
 		}
-		if p.claim != nil {
-			return nil
-		}
+		// A line about a claim and a line about the task neither stand for the other.
 		_, err := tx.Exec(ctx, `UPDATE work_messages SET skipped = 'covered'
-			WHERE item_id = $1 AND id <> $2 AND sent_at IS NULL AND skipped IS NULL AND send_at <= $3 AND kind <> 'claimed'`, p.item, p.id, now)
+			WHERE item_id = $1 AND id <> $2 AND sent_at IS NULL AND skipped IS NULL AND send_at <= $3 AND (kind = 'claimed') = $4`, p.item, p.id, now, p.claim != nil)
 		return err
 	}); err != nil {
 		return err
@@ -339,25 +414,25 @@ func message(kind string, i Item, zone *time.Location, now time.Time) string {
 }
 
 // claimed tells DJ that someone says a task is done. The task stays open: the record knows only
-// what Kaya did, he may have done it himself, and only his own word closes it.
+// what Kaya did, he may have done it himself, and only his own word closes it. Their words come
+// last and inside quotes they cannot write, so nothing of theirs reads as a line of Kaya's.
 func claimed(s said, i Item, zone *time.Location, now time.Time) string {
 	says := "says this is done"
 	if s.done == SaidMaybe {
 		says = "may be saying this is done"
 	}
-	at := s.at.In(zone).Format("15:04")
+	at := "At " + s.at.In(zone).Format("15:04")
 	if s.at.In(zone).Format(time.DateOnly) != now.In(zone).Format(time.DateOnly) {
-		at = s.at.In(zone).Format("Mon 2 Jan, 15:04")
+		at = "On " + s.at.In(zone).Format("Mon 2 Jan, 15:04")
 	}
-	where := at
 	if s.place != "" && s.place != s.who {
-		where = s.place + ", " + at
+		at += " in " + s.place
 	}
-	quote := "(no words)"
+	quote := "with no words"
 	if s.quote != "" {
 		quote = "“" + s.quote + "”"
 	}
-	return fmt.Sprintf("*%s %s:* %s (#%d)\n%s (%s)\nStill open with me. If it's done, say \"%d done\".", orSomeone(s.who), says, i.Goal, i.ID, quote, where, i.ID)
+	return fmt.Sprintf("*%s %s:* %s (#%d)\nStill open with me. If it's done, say \"%d done\".\n%s: %s", orSomeone(s.who), says, i.Goal, i.ID, i.ID, at, quote)
 }
 
 // deadline says how long is left, or that the deadline passed.
