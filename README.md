@@ -465,6 +465,7 @@ erDiagram
         text place
         text quote
         timestamptz said_at
+        timestamptz told_at "when told in a line about several"
     }
     work_heard {
         bigint chat_id PK
@@ -472,6 +473,7 @@ erDiagram
         int asked "calls to the judge on asked_on"
         date asked_on
         timestamptz failing_since
+        int fails "failed calls in a row"
         timestamptz retry_at "when the judge may next be asked"
         int owed "passed over unread, not told yet"
         timestamptz told_at

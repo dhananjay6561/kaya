@@ -5,6 +5,7 @@ CREATE TABLE work_heard (
   asked int NOT NULL DEFAULT 0 CHECK (asked >= 0),
   asked_on date,
   failing_since timestamptz,
+  fails int NOT NULL DEFAULT 0 CHECK (fails >= 0),
   retry_at timestamptz,
   owed int NOT NULL DEFAULT 0 CHECK (owed >= 0),
   told_at timestamptz
@@ -12,7 +13,7 @@ CREATE TABLE work_heard (
 COMMENT ON TABLE work_heard IS 'How far each chat that belongs to an open task was read for word that the task is done, and what reading it cost today';
 COMMENT ON COLUMN work_heard.judged_to IS 'messages.id of the newest message judged or passed over';
 COMMENT ON COLUMN work_heard.asked IS 'Calls to the judge for this chat on asked_on';
-COMMENT ON COLUMN work_heard.failing_since IS 'Since when the judge gives no answer for this chat';
+COMMENT ON COLUMN work_heard.failing_since IS 'Since when the judge gives no answer for this chat; fails is how often in a row';
 COMMENT ON COLUMN work_heard.retry_at IS 'When the judge may next be asked for this chat: its calls are spread over the day';
 COMMENT ON COLUMN work_heard.owed IS 'Messages passed over unread that DJ has not been told of yet';
 COMMENT ON COLUMN work_heard.told_at IS 'When DJ was last told its messages could not be read';
@@ -28,6 +29,7 @@ CREATE TABLE work_claims (
   quote text NOT NULL CHECK (char_length(quote) <= 200),
   said_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
+  told_at timestamptz,
   UNIQUE (item_id, message_id)
 );
 COMMENT ON TABLE work_claims IS 'Messages from other people that say, or may say, a task Kaya carries is done. She tells DJ and the task stays open: only his own word closes it';
@@ -35,6 +37,7 @@ COMMENT ON COLUMN work_claims.message_id IS 'messages.id, no foreign key: the ch
 COMMENT ON COLUMN work_claims.who IS 'Who wrote it, as DJ is told';
 COMMENT ON COLUMN work_claims.place IS 'The chat it was written in, as DJ is told';
 COMMENT ON COLUMN work_claims.quote IS 'How it starts, made safe to show';
+COMMENT ON COLUMN work_claims.told_at IS 'When DJ was told of it in a line about several; one told by itself has a row in work_messages';
 CREATE INDEX work_claims_recent_idx ON work_claims (created_at);
 
 ALTER TABLE work_messages DROP CONSTRAINT work_messages_kind_check;

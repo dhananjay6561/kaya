@@ -37,9 +37,11 @@ const (
 	// hearAfter is how old the oldest message not yet judged must be, so a burst is judged as one.
 	hearAfter = 2 * time.Minute
 	// hearAgain is how long a chat is left alone after the judge gave no answer for it, doubled each
-	// time, and hearDown how long that may go on before DJ is told.
+	// time, and hearDown how long that may go on before DJ is told. Up to freeFails failed calls in
+	// a row do not count as calls, so a short outage does not spend the chat's day.
 	hearAgain = 5 * time.Minute
 	hearDown  = 15 * time.Minute
+	freeFails = 6
 	// hearStale is how old a message may be and still be judged; an older one is passed over, and DJ
 	// is told it was not read.
 	hearStale = 24 * time.Hour
@@ -164,6 +166,11 @@ func (c *Claimer) Step(ctx context.Context) error {
 		return err
 	}
 	now := c.o.Now()
+	// What is owed for a chat is about the tasks it had: with none left open it is owed no longer.
+	if _, err := c.o.DB.Exec(ctx, `UPDATE work_heard h SET owed = 0 WHERE owed > 0 AND NOT EXISTS (SELECT 1 FROM work_links l JOIN work_items i ON i.id = l.item_id
+		WHERE l.kind = 'chat' AND l.ref = h.chat_id::text AND i.state = 'open')`); err != nil {
+		return err
+	}
 	var chats []int64
 	err = c.o.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// "id + 0" keeps the planner on the index by chat and time: by id it would walk the whole table
@@ -328,8 +335,9 @@ func (c *Claimer) hear(ctx context.Context, chat int64, now time.Time) error {
 	if err != nil {
 		c.o.Logger.Warn("the judge could not say what a chat says of its tasks; asking again later", "chat", chat, logging.Err(err))
 		var since time.Time
-		if err := c.o.DB.QueryRow(ctx, "UPDATE work_heard SET failing_since = coalesce(failing_since, $2), retry_at = $3 WHERE chat_id = $1 RETURNING failing_since",
-			chat, now, now.Add(hearAgain<<min(asked-1, 4))).Scan(&since); err != nil {
+		if err := c.o.DB.QueryRow(ctx, `UPDATE work_heard SET failing_since = coalesce(failing_since, $2), fails = fails + 1,
+				asked = asked - CASE WHEN fails < $4 THEN 1 ELSE 0 END, retry_at = $2::timestamptz + make_interval(secs => $3 * power(2, least(fails, 4)))
+			WHERE chat_id = $1 RETURNING failing_since`, chat, now, hearAgain.Seconds(), freeFails).Scan(&since); err != nil {
 			return err
 		}
 		if now.Sub(since) >= hearDown {
@@ -355,7 +363,7 @@ func (c *Claimer) hear(ctx context.Context, chat int64, now time.Time) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, "UPDATE work_heard SET judged_to = $2, failing_since = NULL, retry_at = $3 WHERE chat_id = $1", chat, batch[len(batch)-1].id, next)
+		_, err := tx.Exec(ctx, "UPDATE work_heard SET judged_to = $2, failing_since = NULL, fails = 0, retry_at = $3 WHERE chat_id = $1", chat, batch[len(batch)-1].id, next)
 		return err
 	})
 }
@@ -381,11 +389,15 @@ func claim(ctx context.Context, tx pgx.Tx, item, chat int64, m heardMessage, sai
 	if err != nil {
 		return err
 	}
+	// A line that waits for this task stands for it whatever its age. Toward the chat's and the day's
+	// share count the lines sent in the last day and those that can go out now: one held back while
+	// alerts are off must not use up the share of tasks that may be spoken of.
 	var told bool
 	var inChat, inAll int
-	if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(w.item_id = $1), false), count(*) FILTER (WHERE c.chat_id = $2), count(*)
-		FROM work_messages w JOIN work_claims c ON c.id = w.claim_id
-		WHERE w.kind = 'claimed' AND (w.sent_at IS NULL AND w.skipped IS NULL OR w.sent_at > $3::timestamptz - make_interval(secs => $4))`,
+	if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(w.item_id = $1), false),
+			count(*) FILTER (WHERE c.chat_id = $2 AND (w.sent_at IS NOT NULL OR `+spoken+`)), count(*) FILTER (WHERE w.sent_at IS NOT NULL OR `+spoken+`)
+		FROM work_messages w JOIN work_claims c ON c.id = w.claim_id JOIN work_items i ON i.id = w.item_id
+		WHERE w.kind = 'claimed' AND (w.sent_at IS NULL AND w.skipped IS NULL AND i.state = 'open' OR w.sent_at > $3::timestamptz - make_interval(secs => $4))`,
 		item, chat, now, flagEvery.Seconds()).Scan(&told, &inChat, &inAll); err != nil {
 		return err
 	}

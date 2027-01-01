@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -233,55 +234,54 @@ const (
 )
 
 // more tells DJ, in one line and at most once in moreEvery, of the messages that say a task is done
-// which he was not told of one by one: those since the last such line, or of the last day. It
-// waits until no line about one claim is due, so that one goes first.
+// which he was not told of one by one. It waits until no line about one claim can go out, so that
+// one goes first, and each claim is marked as told, so none is left out and none told twice.
 func (c *Chaser) more(ctx context.Context, now time.Time) error {
 	var parts []string
-	total := 0
-	var newest int64
+	var told []int64
 	err := c.o.DB.InTx(ctx, func(tx pgx.Tx) error {
-		var told *time.Time
-		if err := tx.QueryRow(ctx, "SELECT told_at FROM work_notices WHERE kind = $1", noticeMore).Scan(&told); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var last *time.Time
+		if err := tx.QueryRow(ctx, "SELECT told_at FROM work_notices WHERE kind = $1", noticeMore).Scan(&last); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if told != nil && now.Sub(*told) < moreEvery {
+		if last != nil && now.Sub(*last) < moreEvery {
 			return nil
 		}
-		since := now.Add(-flagEvery)
-		if told != nil && told.After(since) {
-			since = *told
-		}
-		rows, err := tx.Query(ctx, `SELECT c.item_id, count(*), max(c.id) FROM work_claims c JOIN work_items i ON i.id = c.item_id
-			WHERE i.state = 'open' AND c.created_at > $1 AND `+spoken+` AND NOT EXISTS (SELECT 1 FROM work_messages w WHERE w.claim_id = c.id)
-			  AND NOT EXISTS (SELECT 1 FROM work_messages w WHERE w.kind = 'claimed' AND w.sent_at IS NULL AND w.skipped IS NULL)
-			GROUP BY c.item_id ORDER BY count(*) DESC, c.item_id LIMIT 10`, since)
+		rows, err := tx.Query(ctx, `SELECT c.item_id, array_agg(c.id) FROM work_claims c JOIN work_items i ON i.id = c.item_id
+			WHERE i.state = 'open' AND c.told_at IS NULL AND `+spoken+` AND NOT EXISTS (SELECT 1 FROM work_messages w WHERE w.claim_id = c.id)
+			  AND NOT EXISTS (SELECT 1 FROM work_messages w JOIN work_items i ON i.id = w.item_id
+				WHERE w.kind = 'claimed' AND w.sent_at IS NULL AND w.skipped IS NULL AND i.state = 'open' AND `+spoken+`)
+			GROUP BY c.item_id ORDER BY count(*) DESC, c.item_id`)
 		if err != nil {
 			return err
 		}
 		_, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (int, error) {
-			var item, last int64
-			var n int
-			if err := row.Scan(&item, &n, &last); err != nil {
+			var item int64
+			var ids []int64
+			if err := row.Scan(&item, &ids); err != nil {
 				return 0, err
 			}
-			total, newest = total+n, max(newest, last)
-			if n > 1 {
-				parts = append(parts, fmt.Sprintf("#%d (%d)", item, n))
+			told = append(told, ids...)
+			if len(ids) > 1 {
+				parts = append(parts, fmt.Sprintf("#%d (%d)", item, len(ids)))
 			} else {
 				parts = append(parts, fmt.Sprintf("#%d", item))
 			}
-			return n, nil
+			return len(ids), nil
 		})
 		return err
 	})
-	if err != nil || total == 0 {
+	if err != nil || len(told) == 0 {
 		return err
 	}
-	words := fmt.Sprintf("*%d more messages say tasks are done:* %s. They stay open.", total, strings.Join(parts, ", "))
-	if total == 1 {
+	if len(parts) > 10 {
+		parts = append(parts[:10], fmt.Sprintf("and %d more tasks", len(parts)-10))
+	}
+	words := fmt.Sprintf("*%d more messages say tasks are done:* %s. They stay open.", len(told), strings.Join(parts, ", "))
+	if len(told) == 1 {
 		words = fmt.Sprintf("*1 more message says a task is done:* %s. It stays open.", parts[0])
 	}
-	key := fmt.Sprintf("work:more:%d", newest)
+	key := fmt.Sprintf("work:more:%d", slices.Max(told))
 	_, err = c.o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: fmt.Sprintf("%s:%d", key, c.tries[key]), Text: words}, channel.SendOptions{TTL: sendTTL, TextMayChange: true})
 	var failed *channel.SendFailedError
 	switch {
@@ -293,8 +293,13 @@ func (c *Chaser) more(ctx context.Context, now time.Time) error {
 		return err
 	}
 	delete(c.tries, key)
-	_, err = c.o.DB.Exec(ctx, "INSERT INTO work_notices (kind, told_at) VALUES ($1, $2) ON CONFLICT (kind) DO UPDATE SET told_at = excluded.told_at", noticeMore, now)
-	return err
+	return c.o.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "UPDATE work_claims SET told_at = $2 WHERE id = ANY($1)", told, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO work_notices (kind, told_at) VALUES ($1, $2) ON CONFLICT (kind) DO UPDATE SET told_at = excluded.told_at", noticeMore, now)
+		return err
+	})
 }
 
 // tidy passes over what no longer matters: a task closed, one whose message was deleted before DJ

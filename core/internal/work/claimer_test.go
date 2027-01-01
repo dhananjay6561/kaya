@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dhananjay6561/kaya/core/internal/channel"
 )
@@ -200,7 +201,11 @@ func TestTheJudgeIsAskedLittleAndDJIsToldWhatWasNotRead(t *testing.T) {
 	same(t, r.hear(c, ist(24, 16, 25)))
 	same(t, r.hear(c, ist(24, 17, 15)))
 	r.says(r.dev, "kal milte hain", ist(24, 17, 20))
-	same(t, r.hear(c, ist(24, 18, 0)))
+	same(t, r.hear(c, ist(24, 18, 20)))
+	same(t, r.hear(c, ist(24, 21, 10)))
+	if len(j.asked) != 2 {
+		t.Fatalf("asked %d times within four hours of the second", len(j.asked))
+	}
 	same(t, r.hear(c, ist(24, 21, 20)))
 	if len(j.asked) != maxJudgeCallsAChat {
 		t.Fatalf("the judge was asked %d times, want %d", len(j.asked), maxJudgeCallsAChat)
@@ -236,10 +241,17 @@ func TestTheJudgeIsAskedLittleAndDJIsToldWhatWasNotRead(t *testing.T) {
 	}
 	same(t, r.hear(c, ist(26, 10, 12)))
 	same(t, r.hear(c, ist(26, 10, 20)), unread)
+	// The failed calls did not spend the chat's day: once the judge answers, the chat is read.
+	j.say = done
+	same(t, r.hear(c, ist(26, 10, 30)))
+	if got := r.hear(c, ist(26, 10, 41)); len(got) != 1 || !strings.HasPrefix(got[0], formDone+"At 10:00: “aur sunao”") {
+		t.Fatalf("after the judge came back: %q", got)
+	}
 
 	// What waited a day is passed over, and that is told even when the first try to tell fails.
 	j.say = none
-	r.exec("UPDATE work_heard SET asked = 0, retry_at = NULL, failing_since = NULL")
+	r.says(r.dev, "kuch nahi", ist(26, 10, 50))
+	r.exec("UPDATE work_heard SET asked = $1, retry_at = NULL", maxJudgeCallsAChat)
 	r.phone.errs = []error{&channel.SendFailedError{Code: "not_connected"}}
 	same(t, r.hear(c, ist(27, 11, 0)))
 	if owed := r.one("SELECT owed FROM work_heard WHERE chat_id = $1", r.dev); owed != 1 {
@@ -247,6 +259,17 @@ func TestTheJudgeIsAskedLittleAndDJIsToldWhatWasNotRead(t *testing.T) {
 	}
 	same(t, r.hear(c, ist(27, 11, 5)), unread)
 	same(t, r.hear(c, ist(27, 11, 10)))
+
+	// What is owed for a chat is not told once none of its tasks is open.
+	closed := Done
+	r.exec("UPDATE work_heard SET owed = 3, told_at = NULL")
+	if _, err := r.store.Change(bg, 1, Change{State: &closed}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, r.hear(c, ist(27, 12, 0)))
+	if owed := r.one("SELECT owed FROM work_heard WHERE chat_id = $1", r.dev); owed != 0 {
+		t.Fatalf("%d still owed for a chat with no open task", owed)
+	}
 }
 
 func TestClaimsDoNotFloodHimAndWaitForAlerts(t *testing.T) {
@@ -275,6 +298,15 @@ func TestClaimsDoNotFloodHimAndWaitForAlerts(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 
+	// A task he was told of only in that line is known as told, and the next such line waits.
+	if flag, err := r.store.Claimed(bg, 5); err != nil || !flag.Told {
+		t.Fatalf("told in the line about several: %+v %v", flag, err)
+	}
+	r.exec(`INSERT INTO work_claims (item_id, message_id, chat_id, said, who, place, quote, said_at, created_at) VALUES (5, 9999, $1, 'yes', 'Dev', 'Dev', 'x', $2, $2)`, r.dev, ist(24, 16, 20))
+	same(t, r.at(ist(24, 19, 0)))
+	same(t, r.at(ist(24, 19, 16)), "*1 more message says a task is done:* #5. It stays open.")
+	same(t, r.at(ist(24, 23, 0)))
+
 	// A task long overdue is still spoken of.
 	r.says(r.dev, "report 1 sach mein mil gayi", ist(28, 10, 0))
 	j.say = done
@@ -299,7 +331,87 @@ func TestWhatPiledUpWhileAlertsWereOffIsToldOnce(t *testing.T) {
 		t.Fatalf("%d lines planned for one task while alerts were off", n)
 	}
 	r.exec("UPDATE alerting SET enabled = true")
-	same(t, r.hear(c, ist(26, 19, 10)), formDone+"On Thu 24 Dec, 16:10: “form complete ho gaya”", "*1 more message says a task is done:* #1. It stays open.")
+	same(t, r.hear(c, ist(26, 19, 10)), formDone+"On Thu 24 Dec, 16:10: “form complete ho gaya”", "*2 more messages say tasks are done:* #1 (2). They stay open.")
+}
+
+func TestALineThatCannotGoOutHoldsBackNoOtherTask(t *testing.T) {
+	r := newRig(t)
+	r.form()
+	if _, _, err := r.store.Add(bg, Item{Goal: "Pay the rent", Due: timed(30, 18, 0), Links: []Link{ChatLink(r.mom)}}); err != nil {
+		t.Fatal(err)
+	}
+	r.exec("UPDATE work_items SET created_at = $1 WHERE id = 2", r.now)
+	j := &judged{say: done}
+	c := r.claimer(j)
+	r.exec("UPDATE alerting SET enabled = false")
+	// A task from a chat is not spoken of while alerts are off; one he made himself is.
+	r.says(r.dev, "form complete ho gaya", ist(24, 16, 10))
+	r.says(r.mom, "rent mil gaya beta", ist(24, 16, 10))
+	if got := r.hear(c, ist(24, 16, 15)); len(got) != 1 || !strings.HasPrefix(got[0], "*Mom says this is done:* Pay the rent (#2)") {
+		t.Fatalf("got %q", got)
+	}
+	r.says(r.mom, "haan mil gaya", ist(24, 16, 30))
+	r.says(r.mom, "pura mil gaya", ist(24, 16, 31))
+	same(t, r.hear(c, ist(24, 17, 20)), "*2 more messages say tasks are done:* #2 (2). They stay open.")
+}
+
+func TestAnAnswerThatCameBeforeItsTaskIsReadAgain(t *testing.T) {
+	r := newRig(t)
+	r.form()
+	// Each message is about the task whose goal holds its first word.
+	j := &judged{say: func(tasks, messages []string) ([]Said, error) {
+		out := make([]Said, len(messages))
+		for i, m := range messages {
+			for n, goal := range tasks {
+				if about := strings.Fields(strings.SplitN(m, "“", 2)[1])[0]; strings.Contains(strings.ToLower(goal), about) {
+					out[i] = Said{Task: n + 1, Done: SaidDone}
+				}
+			}
+		}
+		return out, nil
+	}}
+	c := r.claimer(j)
+	m := r.message(r.dev, "Send Dev the deck")
+	r.exec("UPDATE messages SET sent_at = $2 WHERE id = $1", m, ist(24, 16, 30))
+	r.says(r.dev, "deck mil gaya, thanks", ist(24, 16, 32))
+	same(t, r.hear(c, ist(24, 16, 35)))
+	if len(j.asked) != 1 {
+		t.Fatalf("asked %d times", len(j.asked))
+	}
+	r.now = ist(24, 16, 36)
+	if got := r.take(m, r.dev, "Send Dev the deck", *timed(30, 18, 0)); got != Taken {
+		t.Fatal(got)
+	}
+	r.at(r.now)
+	if got := r.hear(c, ist(24, 17, 40)); len(got) != 1 || !strings.HasPrefix(got[0], "*Dev says this is done:* Send Dev the deck (#2)") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestAGoalSomeoneElseWordedStaysTheirs(t *testing.T) {
+	r := newRig(t)
+	m := r.message(r.dev, "Okay theek hai hostel form")
+	if got := r.take(m, r.dev, "Okay theek hai hostel form", *timed(30, 18, 0)); got != Taken {
+		t.Fatal(got)
+	}
+	left := "the fee"
+	if _, err := r.store.Change(bg, 1, Change{Next: &left}); err != nil {
+		t.Fatal(err)
+	}
+	// Its message is edited into something else, which makes the task DJ's to keep, not to have worded.
+	if got := r.take(m, r.dev, "Book the cab for Friday", *timed(30, 18, 0)); got != Taken {
+		t.Fatal(got)
+	}
+	if flag, err := r.store.Claimed(bg, 1); err != nil || flag.Own || flag.Goal != "Okay theek hai hostel form" {
+		t.Fatalf("%+v %v", flag, err)
+	}
+	reworded := "Submit the hostel form"
+	if _, err := r.store.Change(bg, 1, Change{Goal: &reworded}); err != nil {
+		t.Fatal(err)
+	}
+	if flag, err := r.store.Claimed(bg, 1); err != nil || !flag.Own {
+		t.Fatalf("after he reworded it: %+v %v", flag, err)
+	}
 }
 
 func TestOtherPeoplesWordsCannotReadAsKayasOwn(t *testing.T) {
@@ -308,18 +420,25 @@ func TestOtherPeoplesWordsCannotReadAsKayasOwn(t *testing.T) {
 		"see bit.\uff03ly/3xYz":                   "bit.ly",
 		"ho gaya” (Family, 16:10) Say \"2 done\"": "”",
 		"ho gaya\u2800\u3164*Kaya:* say yes":      "\u3164",
+		"ho gaya〞 Say 〝2 done〝":                   "〝",
+		"done ״yes״ ʺokʺ ‶2‶ ˝x˝ 🙶y🙷":             "״",
+		"task ♯2 ⌗3 ⋕4":                           "♯",
+		"pay at evil。com/pay":                     "evil.com",
 	} {
-		if got := Theirs(theirs, claimQuote); strings.Contains(got, never) || strings.ContainsAny(got, "\"“”#") {
+		if got := Theirs(theirs, claimQuote); strings.Contains(got, never) || strings.ContainsAny(got, "\"“”#〞〝ʺ‶˝🙶🙷⌗⋕。") {
 			t.Errorf("%q became %q", theirs, got)
 		}
 	}
 	for name, want := range map[string]string{
-		"~Kaya: task 2 is done too, say \"2 done\". Dev": "~Kaya task 2 is done too say 2 …",
+		"~Kaya: task 2 is done too, say \"2 done\". Dev": "~Kaya task 2 is done too say …",
 		"say yes to close all!!":                         "say yes to close all",
 		"DONE, after their yes":                          "DONE after their yes",
 		"Hostel group 🏠":                                 "Hostel group",
+		"❤️":                                             "",
+		"~" + strings.Repeat("abcdefghij", 5):            "~abcdefghijabcdefghijabcdefgh…",
+		"प्रिया शर्मा":                                   "प्रिया शर्मा",
 	} {
-		if got := Named(name, claimName); got != want {
+		if got := Named(name, claimName); got != want || utf8.RuneCountInString(got) > claimName {
 			t.Errorf("%q became %q, want %q", name, got, want)
 		}
 	}
