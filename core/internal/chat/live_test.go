@@ -103,6 +103,8 @@ func (noWork) Add(_ context.Context, i work.Item) (work.Item, bool, error) {
 	return i, true, nil
 }
 
+func (noWork) Claimed(context.Context, int64) (string, bool, error) { return "", false, nil }
+
 func (noWork) Change(context.Context, int64, work.Change) (work.Item, error) {
 	return work.Item{}, work.ErrNotOpen
 }

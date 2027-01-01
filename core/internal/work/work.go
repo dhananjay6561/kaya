@@ -289,6 +289,20 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 	return out, err
 }
 
+// Claimed is the goal of an open task and whether DJ was told, in the last day, that someone else
+// says it is done.
+func (s *Store) Claimed(ctx context.Context, id int64) (string, bool, error) {
+	var goal string
+	var told bool
+	err := s.db.QueryRow(ctx, `SELECT i.goal, EXISTS (SELECT 1 FROM work_messages w WHERE w.item_id = i.id AND w.kind = 'claimed'
+			AND w.sent_at > $2::timestamptz - make_interval(secs => $3))
+		FROM work_items i WHERE i.id = $1 AND i.state = 'open'`, id, s.now(), flagEvery.Seconds()).Scan(&goal, &told)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return goal, told, err
+}
+
 // CloseFrom marks done the open tasks these rows in tasks are about, when DJ closed them there.
 func CloseFrom(ctx context.Context, tx pgx.Tx, inbox []int64) error {
 	_, err := tx.Exec(ctx, `UPDATE work_items SET state = 'done', closed_at = now(), updated_at = now() WHERE state = 'open'

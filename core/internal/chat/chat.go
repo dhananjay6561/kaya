@@ -307,6 +307,7 @@ func (c *Chat) Reply(ctx context.Context, q Question) (Answer, error) {
 
 // reply is Reply; it sets fromOthers once the model has read text other people wrote.
 func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer, error) {
+	ctx = agent.WithLatest(ctx, q.Text)
 	o := c.o
 	now := o.Now()
 	name := ""

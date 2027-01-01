@@ -147,6 +147,19 @@ func OwnerWords(ctx context.Context) string {
 	return owner
 }
 
+type latestKey struct{}
+
+// WithLatest returns ctx carrying the message DJ sent now, and nothing of what he wrote before it.
+func WithLatest(ctx context.Context, message string) context.Context {
+	return context.WithValue(ctx, latestKey{}, message)
+}
+
+// Latest is the message DJ sent now; "" when the run answers none.
+func Latest(ctx context.Context) string {
+	latest, _ := ctx.Value(latestKey{}).(string)
+	return latest
+}
+
 type askedKey struct{}
 
 // WithAskedAt returns ctx carrying when DJ sent the message being answered.

@@ -34,7 +34,7 @@ const (
 var logged = map[string]string{
 	"reminder_set": "Set a reminder", "reminder_cancelled": "Cancelled a reminder", "reminder_sent": "Sent them the reminder",
 	"task_added": "Took up a task they gave", "task_taken": "Took up a task from one of their chats", "task_changed": "Changed a task",
-	"task_done": "Closed a task as done", "task_dropped": "Dropped a task", "task_chased": "Reminded them of a task",
+	"task_done": "Closed a task as done", "task_dropped": "Dropped a task", "task_chased": "Reminded them of a task", "claim_told": "Told them someone else says this task is done; it stayed open:",
 	"watch_set": "Started watching for", "watch_told": "Told them it came, or may have:", "watch_untold": "It came, or may have, and telling them failed:", "alert_sent": "Gave them a heads-up:", "watch_stopped": "Stopped watching for", "watch_expired": "Time ran out watching for",
 }
 
