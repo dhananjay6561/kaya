@@ -472,11 +472,13 @@ erDiagram
         int asked "calls to the judge on asked_on"
         date asked_on
         timestamptz failing_since
-        date told_on
+        timestamptz retry_at "when the judge may next be asked"
+        int owed "passed over unread, not told yet"
+        timestamptz told_at
     }
     work_notices {
         text kind PK
-        date told_on
+        timestamptz told_at
     }
     waits {
         bigint id PK
@@ -585,7 +587,7 @@ today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a re
 until you say yes or no. `jobs` are reminders and scheduled messages, and `job_runs` each time one
 fired, so a time never fires twice. `work_items` are the tasks Kaya carries until they are done, `work_links` the
 chats, messages, mails and files each is about, and `work_messages` what Kaya has told you or will tell you about
-each one. `work_claims` are messages from other people that say a task is done, `work_heard` how far each chat was read for them, and `work_notices` what you are told at most once a day. `waits` are the mails and messages you asked to be told of, and `wait_news` what came for each. `ledger` is the record of what Kaya did, written by triggers and never by the services. `documents` is the text of a file Kaya read, from a chat or a mail, and
+each one. `work_claims` are messages from other people that say a task is done, `work_heard` how far each chat was read for them, and `work_notices` when you were last told what is told only now and then. `waits` are the mails and messages you asked to be told of, and `wait_news` what came for each. `ledger` is the record of what Kaya did, written by triggers and never by the services. `documents` is the text of a file Kaya read, from a chat or a mail, and
 `document_chunks` that text in pieces, each embedded, so a file is found by what it is. `pause_state` holds `/pause`. `gateway_events` and
 `send_requests` are the queues between the services; handled and finished rows are deleted after 7
 days.*
