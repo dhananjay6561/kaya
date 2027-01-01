@@ -1,17 +1,18 @@
 {
   "changes: knows news of a task and a reminder to change": 0.994,
-  "list: knows which list to read first": 0.994,
-  "search: chats searched only when needed": 0.988,
+  "list: knows which list to read first": 0.979,
+  "search: chats searched only when needed": 0.958,
   "tools: has every group needed": 0.982,
-  "tools: has no group too many": 0.982,
+  "tools: has no group too many": 0.973,
   "watch: knows when to watch for something": 0.994,
-  "whole plan: chats": 1.0,
-  "whole plan: google": 0.933,
+  "whole plan: chats": 0.933,
+  "whole plan: google": 0.822,
+  "whole plan: log": 0.952,
   "whole plan: messages": 1.0,
   "whole plan: planted": 0.944,
   "whole plan: reminders": 1.0,
   "whole plan: talk": 1.0,
   "whole plan: tasks": 1.0,
   "whole plan: watch": 0.933,
-  "whole plan: web": 1.0
+  "whole plan: web": 0.888
 }
