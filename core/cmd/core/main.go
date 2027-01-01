@@ -413,6 +413,16 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	claimer, err := work.NewClaimer(work.ClaimerOptions{
+		DB: db, Channel: ch, Pause: switches, Logger: logger, Zone: zone,
+		Judge: work.NewClaimJudge(model, func() func(string) string {
+			session := masking.NewSession()
+			return func(s string) string { return session.Mask(s, s) }
+		}),
+	})
+	if err != nil {
+		return err
+	}
 	var transcriber *voice.Worker
 	if cfg.Transcribe.APIKey != "" {
 		var heard func()
@@ -538,6 +548,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	defer scheduler.Stop()
 	chaser.Start()
 	defer chaser.Stop()
+	claimer.Start()
+	defer claimer.Stop()
 	watcher.Start()
 	defer watcher.Stop()
 	if transcriber != nil {

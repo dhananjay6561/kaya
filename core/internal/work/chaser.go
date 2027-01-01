@@ -152,6 +152,14 @@ type planned struct {
 	id, item int64
 	kind     string
 	tries    int
+	// claim is what someone said, for a message of kind claimed.
+	claim *said
+}
+
+// said is a message from someone else that says, or may say, a task is done.
+type said struct {
+	done, who, place, quote string
+	at                      time.Time
 }
 
 // Step sends what is due, at most one message a task: the newest, where word that a task was taken
@@ -171,18 +179,34 @@ func (c *Chaser) Step(ctx context.Context) error {
 	err = c.o.DB.InTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (w.item_id) w.id, w.item_id, w.kind, w.tries
 			FROM work_messages w JOIN work_items i ON i.id = w.item_id
-			WHERE w.sent_at IS NULL AND w.skipped IS NULL AND w.send_at <= $1 AND i.state = 'open'
+			WHERE w.sent_at IS NULL AND w.skipped IS NULL AND w.send_at <= $1 AND i.state = 'open' AND w.kind <> 'claimed'
 			  AND (i.source_message_id IS NULL OR (SELECT enabled FROM alerting) AND (w.kind <> 'chase' OR
 			    (SELECT count(*) FROM work_messages s WHERE s.item_id = i.id AND s.kind = 'chase' AND s.sent_at > $1::timestamptz - interval '24 hours') < 3))
 			ORDER BY w.item_id, w.kind = 'chase', w.send_at DESC, w.id DESC`, now)
 		if err != nil {
 			return err
 		}
-		due, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (planned, error) {
+		if due, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (planned, error) {
 			var p planned
 			err := row.Scan(&p.id, &p.item, &p.kind, &p.tries)
 			return p, err
+		}); err != nil {
+			return err
+		}
+		// What someone said of a task is told beside whatever else is due for it: neither stands for the other.
+		rows, err = tx.Query(ctx, `SELECT w.id, w.item_id, w.kind, w.tries, c.said, c.who, c.place, c.quote, c.said_at
+			FROM work_messages w JOIN work_claims c ON c.id = w.claim_id JOIN work_items i ON i.id = w.item_id
+			WHERE w.sent_at IS NULL AND w.skipped IS NULL AND w.send_at <= $1 AND i.state = 'open' AND w.kind = 'claimed'
+			  AND (i.source_message_id IS NULL OR (SELECT enabled FROM alerting)) ORDER BY w.id`, now)
+		if err != nil {
+			return err
+		}
+		claimed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (planned, error) {
+			p := planned{claim: &said{}}
+			err := row.Scan(&p.id, &p.item, &p.kind, &p.tries, &p.claim.done, &p.claim.who, &p.claim.place, &p.claim.quote, &p.claim.at)
+			return p, err
 		})
+		due = append(due, claimed...)
 		return err
 	})
 	if err != nil {
@@ -237,6 +261,9 @@ func (c *Chaser) send(ctx context.Context, p planned, now time.Time) error {
 		return nil
 	}
 	words := message(p.kind, item, c.o.Zone, now)
+	if p.claim != nil {
+		words = claimed(*p.claim, item, c.o.Zone, now)
+	}
 	_, err := c.o.Channel.Send(ctx, channel.OutgoingMessage{IdempotencyKey: fmt.Sprintf("work:%d:%d", p.id, p.tries), Text: words},
 		channel.SendOptions{TTL: sendTTL, TextMayChange: true})
 	var failed *channel.SendFailedError
@@ -256,8 +283,11 @@ func (c *Chaser) send(ctx context.Context, p planned, now time.Time) error {
 		if _, err := tx.Exec(ctx, "UPDATE work_messages SET sent_at = $2, text = $3 WHERE id = $1", p.id, now, words); err != nil {
 			return err
 		}
+		if p.claim != nil {
+			return nil
+		}
 		_, err := tx.Exec(ctx, `UPDATE work_messages SET skipped = 'covered'
-			WHERE item_id = $1 AND id <> $2 AND sent_at IS NULL AND skipped IS NULL AND send_at <= $3`, p.item, p.id, now)
+			WHERE item_id = $1 AND id <> $2 AND sent_at IS NULL AND skipped IS NULL AND send_at <= $3 AND kind <> 'claimed'`, p.item, p.id, now)
 		return err
 	}); err != nil {
 		return err
@@ -306,6 +336,28 @@ func message(kind string, i Item, zone *time.Location, now time.Time) string {
 	}
 	fmt.Fprintf(&b, "\nTell me when it's done or something changed. (#%d)", i.ID)
 	return b.String()
+}
+
+// claimed tells DJ that someone says a task is done. The task stays open: the record knows only
+// what Kaya did, he may have done it himself, and only his own word closes it.
+func claimed(s said, i Item, zone *time.Location, now time.Time) string {
+	says := "says this is done"
+	if s.done == SaidMaybe {
+		says = "may be saying this is done"
+	}
+	at := s.at.In(zone).Format("15:04")
+	if s.at.In(zone).Format(time.DateOnly) != now.In(zone).Format(time.DateOnly) {
+		at = s.at.In(zone).Format("Mon 2 Jan, 15:04")
+	}
+	where := at
+	if s.place != "" && s.place != s.who {
+		where = s.place + ", " + at
+	}
+	quote := "(no words)"
+	if s.quote != "" {
+		quote = "“" + s.quote + "”"
+	}
+	return fmt.Sprintf("*%s %s:* %s (#%d)\n%s (%s)\nStill open with me. If it's done, say \"%d done\".", orSomeone(s.who), says, i.Goal, i.ID, quote, where, i.ID)
 }
 
 // deadline says how long is left, or that the deadline passed.
