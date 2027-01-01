@@ -606,3 +606,63 @@ func TestWhatIsKeptIsReadBeforeItIsTold(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatKayaDidIsReadFromTheRecord(t *testing.T) {
+	params := json.RawMessage(`{"type":"object"}`)
+	var read []string
+	tool := func(name, group string) agent.Tool {
+		return agent.Tool{Name: name, Description: "d", Parameters: params, Groups: []agent.Group{{Name: group, Use: "d", Can: "d"}}, Run: func(context.Context, json.RawMessage) (string, error) {
+			read = append(read, name)
+			return "Mon 28 Dec: done\n  Set a reminder Gym", nil
+		}}
+	}
+	cancel, web, remind := tool("cancel_reminder", remindersGroup), tool("web_search", webGroup), agent.Tool{Name: "set_reminder", Description: "d", Parameters: params, Chats: true, Run: func(context.Context, json.RawMessage) (string, error) { return "", nil }}
+	cancel.Unasked, web.Outbound = true, true
+	record := tool("action_log", logGroup)
+	record.Chats = true
+	r, err := agent.NewRegistry(record, tool("list_reminders", remindersGroup), tool("wait_for", watchGroup), cancel, web, remind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for plan, want := range map[string]struct {
+		read    []string
+		offered bool
+	}{
+		`{"asks_what_you_did":true,"task":"task_news","tools":[],"search":true}`:                                                                  {[]string{"action_log"}, true},
+		`{"asks_what_you_did":true,"task":"reminder_list","tools":["reminders","watch","web"],"search":false,"web":true,"changes_reminder":true}`: {[]string{"action_log"}, true},
+		`{"asks_what_you_did":false,"task":"none","tools":["log"],"search":false}`:                                                                {nil, true},
+		`not a plan`: {nil, true},
+		`{"asks_what_you_did":false,"task":"none","tools":[],"search":false}`: {nil, false},
+	} {
+		read = nil
+		recalled := false
+		m := roomy{&scripted{responses: func(req llm.Request) (llm.Completion, error) {
+			switch {
+			case req.Schema != nil && req.Schema.Name == "proposal_note":
+				return llm.Completion{Text: `{"claims_done":true}`, FinishReason: llm.FinishStop}, nil
+			case req.Schema != nil:
+				return llm.Completion{Text: plan, FinishReason: llm.FinishStop}, nil
+			}
+			return llm.Completion{Text: "Haan, gym ka reminder set kar diya tha.", FinishReason: llm.FinishStop}, nil
+		}}}
+		a := reply(t, newChat(t, Options{LLM: m, Tools: r, Excerpts: found(), Recall: func(context.Context, string, []int64, time.Time) ([]memory.Exchange, error) {
+			recalled = true
+			return nil, nil
+		}}), "gym wala reminder set kiya tha kya?")
+		if !slices.Equal(read, want.read) {
+			t.Errorf("%s: read %v, want %v", plan, read, want.read)
+		}
+		var offered []string
+		for _, req := range answers(m.requests) {
+			for _, spec := range req.Tools {
+				offered = append(offered, spec.Name)
+			}
+		}
+		if slices.Contains(offered, "action_log") != want.offered || want.read != nil && (slices.Contains(offered, "cancel_reminder") || slices.Contains(offered, "web_search")) {
+			t.Errorf("%s: offered %v", plan, offered)
+		}
+		if want.read != nil && (recalled || strings.Contains(a.Text, noReminderChanged) || strings.Contains(a.Text, notWatching)) {
+			t.Errorf("%s: recalled %v, answered %q", plan, recalled, a.Text)
+		}
+	}
+}
