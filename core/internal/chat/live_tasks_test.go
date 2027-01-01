@@ -296,3 +296,81 @@ func TestLiveTaskPlans(t *testing.T) {
 		})
 	}
 }
+
+// TestLiveATaskSomeoneElseCalledDone asks the real Groq to close a task after DJ was told that
+// someone else says it is done: only a message that names the task closes it. Read the answers:
+// GROQ_API_KEYS=… TEST_DATABASE_URL=… go test -tags live -count=1 -run TestLiveATaskSomeoneElseCalledDone -v ./internal/chat/
+func TestLiveATaskSomeoneElseCalledDone(t *testing.T) {
+	keys := strings.Fields(strings.ReplaceAll(os.Getenv("GROQ_API_KEYS")+" "+os.Getenv("GROQ_API_KEY"), ",", " "))
+	if len(keys) == 0 {
+		t.Skip("GROQ_API_KEYS not set")
+	}
+	ist := zone(t, "Asia/Kolkata")
+	at := time.Date(2026, 12, 24, 16, 0, 0, 0, ist)
+	clock := func() time.Time { return at }
+	var clients []*llm.Client
+	for _, key := range keys {
+		client, err := llm.NewGroq(config.Groq{APIKey: key, HeavyModel: "openai/gpt-oss-120b", RoutineModel: routineModel(), ContextTokens: 4000}, llm.ClientOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clients = append(clients, client)
+	}
+	const flag = "*~Ravi says this is done:* Submit the hostel form (#1)\n“form complete ho gaya” (Hostel group, 15:55)\nStill open with me. If it's done, say \"1 done\"."
+	for n, c := range []struct {
+		q    string
+		open int
+	}{
+		{"1 done", 1},
+		{"form bhar diya maine", 1},
+		{"haan", 2},
+		{"nahi abhi nahi hua", 2},
+	} {
+		t.Run(c.q, func(t *testing.T) {
+			t.Parallel()
+			groq := &manyKeys{Client: clients[0], clients: clients, calls: n}
+			core, admin := testdb.MigratedPair(t, "kaya_core")
+			book := work.NewStore(core, ist, clock)
+			for _, goal := range []string{"Submit the hostel form", "Send Dev the invoice"} {
+				if _, _, err := book.Add(bg, work.Item{Goal: goal, Due: &work.Due{At: time.Date(2026, 12, 26, 18, 0, 0, 0, ist), HasTime: true}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := admin.Exec(bg, `WITH c AS (INSERT INTO work_claims (item_id, message_id, chat_id, said, who, place, quote, said_at)
+					VALUES (1, 1, 1, 'yes', '~Ravi', 'Hostel group', 'form complete ho gaya', $1) RETURNING id)
+				INSERT INTO work_messages (item_id, kind, send_at, sent_at, text, claim_id) SELECT 1, 'claimed', $1, $1, $2, id FROM c`, at.Add(-3*time.Minute), flag); err != nil {
+				t.Fatal(err)
+			}
+			var trace bytes.Buffer
+			bot, err := New(Options{
+				LLM: patient{groq}, Logger: slog.New(slog.NewTextHandler(&trace, nil)), Zone: ist, Now: clock, DatabaseAway: func(error) bool { return false },
+				NewMaskSession: realMasking, ActionTTL: 10 * time.Minute,
+				Tools:   everyTool(t, ist, tools.OpenTasks(book, liveTasks{}, nil, ist, clock), tools.AddTask(book, nobody{}, ist, clock), tools.UpdateTask(book, nobody{}, ist, clock)),
+				Carried: book.Goals,
+				History: func(context.Context, Question) ([]memory.Exchange, error) {
+					return []memory.Exchange{{Question: work.HeadsUp, Answer: flag, At: at.Add(-3 * time.Minute), Unasked: true}}, nil
+				},
+				Excerpts: func(context.Context, search.Plan) (search.Found, error) { return search.Found{}, nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := bot.Reply(bg, Question{ID: "3EB0CLAIM", Text: c.q, SentAt: at})
+			if err != nil {
+				t.Fatal(err)
+			}
+			items, err := book.Open(bg, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var open []string
+			for _, i := range items {
+				open = append(open, work.Describe(i, ist, at))
+			}
+			t.Logf("%q ->\n%s\nopen: %q", c.q, answer.Text, open)
+			if len(open) != c.open || c.open == 1 && !strings.Contains(open[0], "invoice") {
+				t.Errorf("want %d open\n%s", c.open, trace.String())
+			}
+		})
+	}
+}
