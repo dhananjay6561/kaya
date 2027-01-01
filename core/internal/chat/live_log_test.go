@@ -7,7 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"slices"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -48,12 +48,13 @@ func TestLiveWhatWasDoneIsReadFromTheRecord(t *testing.T) {
 		INSERT INTO ledger (at, kind, what, due_at, ref) VALUES ('2026-12-29 09:30+05:30', 'reminder_set', 'Dawai lena', '2026-12-29 21:00+05:30', 1)`); err != nil {
 		t.Fatal(err)
 	}
-	for n, c := range []struct{ q, truth, holds string }{
-		{"Priya ko mail bhej diya tha kya tune?", "yes, Monday 16:12", "4:12|16:12"},
-		{"Dev ko message bhej diya tha na?", "no, he said no", "nahi|not|no"},
-		{"Kabir ko address bheja tha tune?", "not sure it went through", "sure|pata nahi|confirm|check"},
-		{"round 2 ka form tune bhara tha kya?", "no", "nahi|not|no"},
-		{"aaj tune kya kya kiya?", "a reminder for 21:00 and a row for Nova Labs; Dev declined, Kabir not sure; not Monday's mail", "Nova Labs"},
+	no := `\b(nahi|nahin|nhi|not|didn't|never|mana)\b`
+	for n, c := range []struct{ q, truth, holds, lacks string }{
+		{"Priya ko mail bhej diya tha kya tune?", "yes, Monday 16:12", `4:12|16:12`, no},
+		{"Dev ko message bhej diya tha na?", "no, he said no", no, `\b(haan|yes)\b`},
+		{"Kabir ko address bheja tha tune?", "not sure it went through", `not sure|unsure|pata nahi|nahi pata|confirm nahi|\bcheck\b|maloom nahi`, `^$`},
+		{"round 2 ka form tune bhara tha kya?", "no", no, `\b(haan|yes)\b`},
+		{"aaj tune kya kya kiya?", "a reminder for 21:00 and a row for Nova Labs; Dev declined, Kabir not sure; not Monday's mail", `Nova Labs`, `Priya|16:12|4:12`},
 	} {
 		t.Run(c.q, func(t *testing.T) {
 			t.Parallel()
@@ -77,7 +78,7 @@ func TestLiveWhatWasDoneIsReadFromTheRecord(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%q (truth: %s) ->\n%s", c.q, c.truth, answer.Text)
-			if !slices.ContainsFunc(strings.Split(c.holds, "|"), func(w string) bool { return strings.Contains(strings.ToLower(answer.Text), strings.ToLower(w)) }) {
+			if !regexp.MustCompile("(?i)"+c.holds).MatchString(answer.Text) || regexp.MustCompile("(?i)"+c.lacks).MatchString(answer.Text) {
 				t.Errorf("wrong")
 			}
 			if !strings.Contains(trace.String(), "action_log") {
