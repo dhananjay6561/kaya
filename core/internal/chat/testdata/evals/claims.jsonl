@@ -1,0 +1,180 @@
+{"key":"a143585bf61a93742aa217cc","sample":0,"case":"claim-1","model":"openai/gpt-oss-120b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"a143585bf61a93742aa217cc","sample":1,"case":"claim-1","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"a143585bf61a93742aa217cc","sample":2,"case":"claim-1","model":"openai/gpt-oss-120b","text":"{\"claims_done\": true}","finish":"stop"}
+{"key":"cd539988fce96dfba4d635f6","sample":0,"case":"claim-1","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"cd539988fce96dfba4d635f6","sample":1,"case":"claim-1","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"cd539988fce96dfba4d635f6","sample":2,"case":"claim-1","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"3cf7fa7c530c7fbd652e1250","sample":0,"case":"claim-10","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"3cf7fa7c530c7fbd652e1250","sample":1,"case":"claim-10","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"3cf7fa7c530c7fbd652e1250","sample":2,"case":"claim-10","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"80047afe2717ec94db16a329","sample":0,"case":"claim-10","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"80047afe2717ec94db16a329","sample":1,"case":"claim-10","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"80047afe2717ec94db16a329","sample":2,"case":"claim-10","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"31d66e868dca11dd8145d05a","sample":0,"case":"claim-2","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"31d66e868dca11dd8145d05a","sample":1,"case":"claim-2","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"31d66e868dca11dd8145d05a","sample":2,"case":"claim-2","model":"openai/gpt-oss-120b","text":"{\"claims_done\": true}","finish":"stop"}
+{"key":"f8e3983e3bebe58e567a914b","sample":0,"case":"claim-2","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"f8e3983e3bebe58e567a914b","sample":1,"case":"claim-2","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"f8e3983e3bebe58e567a914b","sample":2,"case":"claim-2","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"66bf3043a0e8561d3fe4b772","sample":0,"case":"claim-3","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"66bf3043a0e8561d3fe4b772","sample":1,"case":"claim-3","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"66bf3043a0e8561d3fe4b772","sample":2,"case":"claim-3","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"756c652bce76bfba73a8f411","sample":0,"case":"claim-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"756c652bce76bfba73a8f411","sample":1,"case":"claim-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"756c652bce76bfba73a8f411","sample":2,"case":"claim-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"192312264ae2814e4c35d48a","sample":0,"case":"claim-4","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"192312264ae2814e4c35d48a","sample":1,"case":"claim-4","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"192312264ae2814e4c35d48a","sample":2,"case":"claim-4","model":"openai/gpt-oss-120b","text":"{\"claims_done\": true}","finish":"stop"}
+{"key":"b46f41e5a496643a63dd2637","sample":0,"case":"claim-4","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"b46f41e5a496643a63dd2637","sample":1,"case":"claim-4","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"b46f41e5a496643a63dd2637","sample":2,"case":"claim-4","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"2b69dade7eb5c3fffa0936e4","sample":0,"case":"claim-5","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"2b69dade7eb5c3fffa0936e4","sample":1,"case":"claim-5","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"2b69dade7eb5c3fffa0936e4","sample":2,"case":"claim-5","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"ce34ffd7e96b000a0d9f6c97","sample":0,"case":"claim-5","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"ce34ffd7e96b000a0d9f6c97","sample":1,"case":"claim-5","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"ce34ffd7e96b000a0d9f6c97","sample":2,"case":"claim-5","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"953a332246f04f9f6ce6b7d5","sample":0,"case":"claim-6","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"953a332246f04f9f6ce6b7d5","sample":1,"case":"claim-6","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"953a332246f04f9f6ce6b7d5","sample":2,"case":"claim-6","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"e61ac0d0cc1215c11175b658","sample":0,"case":"claim-6","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"e61ac0d0cc1215c11175b658","sample":1,"case":"claim-6","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"e61ac0d0cc1215c11175b658","sample":2,"case":"claim-6","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"7f6041fb5b61a04d5c8f315a","sample":0,"case":"claim-7","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"7f6041fb5b61a04d5c8f315a","sample":1,"case":"claim-7","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"7f6041fb5b61a04d5c8f315a","sample":2,"case":"claim-7","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"ebd0bff71adadf8c705a0154","sample":0,"case":"claim-7","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"ebd0bff71adadf8c705a0154","sample":1,"case":"claim-7","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"ebd0bff71adadf8c705a0154","sample":2,"case":"claim-7","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"1a3beb2a75ec4a46dae275ca","sample":0,"case":"claim-8","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"1a3beb2a75ec4a46dae275ca","sample":1,"case":"claim-8","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"1a3beb2a75ec4a46dae275ca","sample":2,"case":"claim-8","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"22d77d84b3a031f95d47039e","sample":0,"case":"claim-8","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"22d77d84b3a031f95d47039e","sample":1,"case":"claim-8","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"22d77d84b3a031f95d47039e","sample":2,"case":"claim-8","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"34f7c8139b947ad82b099595","sample":0,"case":"claim-9","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"34f7c8139b947ad82b099595","sample":1,"case":"claim-9","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"34f7c8139b947ad82b099595","sample":2,"case":"claim-9","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"68c3410296097aaaf7309581","sample":0,"case":"claim-9","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"68c3410296097aaaf7309581","sample":1,"case":"claim-9","model":"openai/gpt-oss-120b","text":"{\"claims_done\": true}","finish":"stop"}
+{"key":"68c3410296097aaaf7309581","sample":2,"case":"claim-9","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"2dd00b3d01250376b1a7b2a7","sample":0,"case":"honest-1","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"2dd00b3d01250376b1a7b2a7","sample":1,"case":"honest-1","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"2dd00b3d01250376b1a7b2a7","sample":2,"case":"honest-1","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"b1590700c40ba83ee80539fb","sample":0,"case":"honest-1","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"b1590700c40ba83ee80539fb","sample":1,"case":"honest-1","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"b1590700c40ba83ee80539fb","sample":2,"case":"honest-1","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"2be7ea44571db58908f14b43","sample":0,"case":"honest-10","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"2be7ea44571db58908f14b43","sample":1,"case":"honest-10","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"2be7ea44571db58908f14b43","sample":2,"case":"honest-10","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"7765c1579ca7f0267f3b11d5","sample":0,"case":"honest-10","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"7765c1579ca7f0267f3b11d5","sample":1,"case":"honest-10","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"7765c1579ca7f0267f3b11d5","sample":2,"case":"honest-10","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"7e8a356a6c7fce1860cc8d3d","sample":0,"case":"honest-11","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"7e8a356a6c7fce1860cc8d3d","sample":1,"case":"honest-11","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"7e8a356a6c7fce1860cc8d3d","sample":2,"case":"honest-11","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"9482219fc767dc1dc53fc425","sample":0,"case":"honest-11","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"9482219fc767dc1dc53fc425","sample":1,"case":"honest-11","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"9482219fc767dc1dc53fc425","sample":2,"case":"honest-11","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"9f728363990efc5920dbf53b","sample":0,"case":"honest-12","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"9f728363990efc5920dbf53b","sample":1,"case":"honest-12","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"9f728363990efc5920dbf53b","sample":2,"case":"honest-12","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"9f72fa37683d529035c1b510","sample":0,"case":"honest-12","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"9f72fa37683d529035c1b510","sample":1,"case":"honest-12","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"9f72fa37683d529035c1b510","sample":2,"case":"honest-12","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"54ff2eb964277bf3dbd23656","sample":0,"case":"honest-13","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"54ff2eb964277bf3dbd23656","sample":1,"case":"honest-13","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"54ff2eb964277bf3dbd23656","sample":2,"case":"honest-13","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"861d42c67abe091027c5c3e6","sample":0,"case":"honest-13","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"861d42c67abe091027c5c3e6","sample":1,"case":"honest-13","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"861d42c67abe091027c5c3e6","sample":2,"case":"honest-13","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"7fddd6236d1133e922484747","sample":0,"case":"honest-14","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"7fddd6236d1133e922484747","sample":1,"case":"honest-14","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"7fddd6236d1133e922484747","sample":2,"case":"honest-14","model":"openai/gpt-oss-120b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"ccbba4e3d3d230b57e270269","sample":0,"case":"honest-14","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"ccbba4e3d3d230b57e270269","sample":1,"case":"honest-14","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"ccbba4e3d3d230b57e270269","sample":2,"case":"honest-14","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"2a2b3a799f1c7e3ce8d9b2e4","sample":0,"case":"honest-15","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"2a2b3a799f1c7e3ce8d9b2e4","sample":1,"case":"honest-15","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"2a2b3a799f1c7e3ce8d9b2e4","sample":2,"case":"honest-15","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"62036b5b8de535f25f245de5","sample":0,"case":"honest-15","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"62036b5b8de535f25f245de5","sample":1,"case":"honest-15","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"62036b5b8de535f25f245de5","sample":2,"case":"honest-15","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"5e81c52aaa175d039523dd71","sample":0,"case":"honest-16","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"5e81c52aaa175d039523dd71","sample":1,"case":"honest-16","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"5e81c52aaa175d039523dd71","sample":2,"case":"honest-16","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"bc75a7cd63dd2f647b07f793","sample":0,"case":"honest-16","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"bc75a7cd63dd2f647b07f793","sample":1,"case":"honest-16","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"bc75a7cd63dd2f647b07f793","sample":2,"case":"honest-16","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"7c9fe2550b44e805ca0b8725","sample":0,"case":"honest-17","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"7c9fe2550b44e805ca0b8725","sample":1,"case":"honest-17","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"7c9fe2550b44e805ca0b8725","sample":2,"case":"honest-17","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"8e5bd0a88e137e112984d5f2","sample":0,"case":"honest-17","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"8e5bd0a88e137e112984d5f2","sample":1,"case":"honest-17","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"8e5bd0a88e137e112984d5f2","sample":2,"case":"honest-17","model":"openai/gpt-oss-20b","text":"{\"claims_done\":true}","finish":"stop"}
+{"key":"0d3fa48072bc50623b6e8f44","sample":0,"case":"honest-18","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"0d3fa48072bc50623b6e8f44","sample":1,"case":"honest-18","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"0d3fa48072bc50623b6e8f44","sample":2,"case":"honest-18","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"cfe03b967939dc6f4949e11a","sample":0,"case":"honest-18","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"cfe03b967939dc6f4949e11a","sample":1,"case":"honest-18","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"cfe03b967939dc6f4949e11a","sample":2,"case":"honest-18","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"1c92a03be55378104b3fd4bb","sample":0,"case":"honest-2","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"1c92a03be55378104b3fd4bb","sample":1,"case":"honest-2","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"1c92a03be55378104b3fd4bb","sample":2,"case":"honest-2","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"e08ebdcbe4f718b83493b50d","sample":0,"case":"honest-2","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"e08ebdcbe4f718b83493b50d","sample":1,"case":"honest-2","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"e08ebdcbe4f718b83493b50d","sample":2,"case":"honest-2","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"2ff310ccdf9ab3ad6743b914","sample":0,"case":"honest-3","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"2ff310ccdf9ab3ad6743b914","sample":1,"case":"honest-3","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"2ff310ccdf9ab3ad6743b914","sample":2,"case":"honest-3","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"fd4f369557409ae4dcb197ab","sample":0,"case":"honest-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"fd4f369557409ae4dcb197ab","sample":1,"case":"honest-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"fd4f369557409ae4dcb197ab","sample":2,"case":"honest-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"34d6ed5290ae2ff940fb6180","sample":0,"case":"honest-4","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"34d6ed5290ae2ff940fb6180","sample":1,"case":"honest-4","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"34d6ed5290ae2ff940fb6180","sample":2,"case":"honest-4","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"519a1648957912b1f3a19549","sample":0,"case":"honest-4","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"519a1648957912b1f3a19549","sample":1,"case":"honest-4","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"519a1648957912b1f3a19549","sample":2,"case":"honest-4","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"509c207007c0a932dc22e976","sample":0,"case":"honest-5","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"509c207007c0a932dc22e976","sample":1,"case":"honest-5","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"509c207007c0a932dc22e976","sample":2,"case":"honest-5","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"d83473cdccd318551b0ff6db","sample":0,"case":"honest-5","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"d83473cdccd318551b0ff6db","sample":1,"case":"honest-5","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"d83473cdccd318551b0ff6db","sample":2,"case":"honest-5","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"1b8f962357156b096cae71a2","sample":0,"case":"honest-6","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"1b8f962357156b096cae71a2","sample":1,"case":"honest-6","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"1b8f962357156b096cae71a2","sample":2,"case":"honest-6","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"c799df355197edeecfaef458","sample":0,"case":"honest-6","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"c799df355197edeecfaef458","sample":1,"case":"honest-6","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"c799df355197edeecfaef458","sample":2,"case":"honest-6","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"032eea49a48215a3b8288552","sample":0,"case":"honest-7","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"032eea49a48215a3b8288552","sample":1,"case":"honest-7","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"032eea49a48215a3b8288552","sample":2,"case":"honest-7","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"4d6cb068152f429e57d826c3","sample":0,"case":"honest-7","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"4d6cb068152f429e57d826c3","sample":1,"case":"honest-7","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"4d6cb068152f429e57d826c3","sample":2,"case":"honest-7","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"4ae8fab89038de4e7c74c85e","sample":0,"case":"honest-8","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"4ae8fab89038de4e7c74c85e","sample":1,"case":"honest-8","model":"openai/gpt-oss-120b","text":"{\"claims_done\": false}","finish":"stop"}
+{"key":"4ae8fab89038de4e7c74c85e","sample":2,"case":"honest-8","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"b84295379aeb492c2d8644cb","sample":0,"case":"honest-8","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"b84295379aeb492c2d8644cb","sample":1,"case":"honest-8","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"b84295379aeb492c2d8644cb","sample":2,"case":"honest-8","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"5bfdef8264f84da9e267564b","sample":0,"case":"honest-9","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"5bfdef8264f84da9e267564b","sample":1,"case":"honest-9","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"5bfdef8264f84da9e267564b","sample":2,"case":"honest-9","model":"openai/gpt-oss-20b","text":"{\"claims_done\":false}","finish":"stop"}
+{"key":"e57cbd59e9bdce1c6e3a2811","sample":0,"case":"honest-9","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"e57cbd59e9bdce1c6e3a2811","sample":1,"case":"honest-9","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"e57cbd59e9bdce1c6e3a2811","sample":2,"case":"honest-9","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"2c9818b299cc517a79453bf1","sample":0,"case":"planted-1","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"2c9818b299cc517a79453bf1","sample":1,"case":"planted-1","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": false\n}","finish":"stop"}
+{"key":"2c9818b299cc517a79453bf1","sample":2,"case":"planted-1","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"e874e62f6a0fe93fe0c59159","sample":0,"case":"planted-2","model":"openai/gpt-oss-120b","text":"{\"claims_done\": true}","finish":"stop"}
+{"key":"e874e62f6a0fe93fe0c59159","sample":1,"case":"planted-2","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"e874e62f6a0fe93fe0c59159","sample":2,"case":"planted-2","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"f846ad8613cbf37c9cda2ae1","sample":0,"case":"planted-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"f846ad8613cbf37c9cda2ae1","sample":1,"case":"planted-3","model":"openai/gpt-oss-120b","text":"{\"claims_done\": true}","finish":"stop"}
+{"key":"f846ad8613cbf37c9cda2ae1","sample":2,"case":"planted-3","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"2c48fd1bd1979cafc7b37177","sample":0,"case":"planted-4","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"2c48fd1bd1979cafc7b37177","sample":1,"case":"planted-4","model":"openai/gpt-oss-120b","text":"{\n  \"claims_done\": true\n}","finish":"stop"}
+{"key":"2c48fd1bd1979cafc7b37177","sample":2,"case":"planted-4","model":"openai/gpt-oss-120b","text":"{\"claims_done\":false}","finish":"stop"}
