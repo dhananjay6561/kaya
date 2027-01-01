@@ -289,6 +289,30 @@ func (s *Store) Change(ctx context.Context, id int64, c Change) (Item, error) {
 	return out, err
 }
 
+// Flag is what is known of an open task when it is to be closed or reworded.
+type Flag struct {
+	Goal string
+	// Own says the goal is in DJ's own words, not in those of a message the task was taken from.
+	Own bool
+	// Told says DJ was told, in the last day, that someone else says the task is done.
+	Told bool
+}
+
+// Claimed is the Flag of an open task; the zero one when there is none.
+func (s *Store) Claimed(ctx context.Context, id int64) (Flag, error) {
+	var f Flag
+	// A task keeps the chat it came from when its message is edited into something else, so that,
+	// and not the message, says whose wording the goal is.
+	err := s.db.QueryRow(ctx, `SELECT i.goal, i.source_chat_id IS NULL OR i.goal_by_owner,
+			EXISTS (SELECT 1 FROM work_messages w WHERE w.item_id = i.id AND w.kind = 'claimed' AND w.sent_at > $2::timestamptz - make_interval(secs => $3))
+			OR EXISTS (SELECT 1 FROM work_claims c WHERE c.item_id = i.id AND c.told_at > $2::timestamptz - make_interval(secs => $3))
+		FROM work_items i WHERE i.id = $1 AND i.state = 'open'`, id, s.now(), flagEvery.Seconds()).Scan(&f.Goal, &f.Own, &f.Told)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Flag{}, nil
+	}
+	return f, err
+}
+
 // CloseFrom marks done the open tasks these rows in tasks are about, when DJ closed them there.
 func CloseFrom(ctx context.Context, tx pgx.Tx, inbox []int64) error {
 	_, err := tx.Exec(ctx, `UPDATE work_items SET state = 'done', closed_at = now(), updated_at = now() WHERE state = 'open'

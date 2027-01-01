@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dhananjay6561/kaya/core/internal/agent"
 	"github.com/dhananjay6561/kaya/core/internal/work"
@@ -21,6 +22,7 @@ type WorkBook interface {
 	Like(ctx context.Context, goal string) ([]work.Item, error)
 	Add(ctx context.Context, i work.Item) (work.Item, bool, error)
 	Change(ctx context.Context, id int64, c work.Change) (work.Item, error)
+	Claimed(ctx context.Context, id int64) (work.Flag, error)
 }
 
 // taskFields are the arguments add_task and update_task share.
@@ -242,6 +244,18 @@ func UpdateTask(book WorkBook, chats ChatFinder, zone *time.Location, now func()
 			if change.Goal == nil && change.Next == nil && change.WaitsOn == nil && change.State == nil && due == nil && len(links) == 0 {
 				return "", agent.Problemf("say what to change: state, next_step, due, goal, waits_on, chat, mail or file")
 			}
+			// Someone else said this task is done, and DJ was told. A bare yes may answer anything, so it
+			// is closed, or reworded into something a yes would name, only when the message he sent now
+			// names it.
+			if change.State != nil || change.Goal != nil {
+				flag, err := book.Claimed(ctx, args.ID)
+				if err != nil {
+					return "", err
+				}
+				if flag.Told && !names(agent.Latest(ctx), args.ID, flag) {
+					return "", agent.Problemf("someone else said #%d is done and they were told so; their message now does not name it. Ask which task they mean, by its number, and change none until they say", args.ID)
+				}
+			}
 			item, err := book.Change(ctx, args.ID, change)
 			if errors.Is(err, work.ErrNotOpen) {
 				return "", agent.Problemf("no open task #%d is carried; use open_tasks to find the number", args.ID)
@@ -261,4 +275,23 @@ func UpdateTask(book WorkBook, chats ChatFinder, zone *time.Location, now func()
 			return fmt.Sprintf("#%d is changed. It is shown under your answer as it now stands, so answer in a few words, do not repeat it and ask nothing.", item.ID), nil
 		},
 	}
+}
+
+// names says whether a message holds a task's number, or a word of four letters or more of a goal
+// DJ worded himself. A goal taken from someone's message is their wording: they could put "theek
+// hai" in it, so only its number names it.
+func names(message string, id int64, flag work.Flag) bool {
+	said := parts(message)
+	if slices.Contains(said, strconv.FormatInt(id, 10)) {
+		return true
+	}
+	if !flag.Own {
+		return false
+	}
+	for _, w := range parts(flag.Goal) {
+		if utf8.RuneCountInString(w) >= 4 && slices.ContainsFunc(said, func(s string) bool { return strings.EqualFold(s, w) }) {
+			return true
+		}
+	}
+	return false
 }

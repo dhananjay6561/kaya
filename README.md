@@ -58,6 +58,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 - **Carries your tasks to the deadline.** Say what is due and when, or let Kaya catch it in a chat; it chases you until it is done.
 - **Remembers what it did.** Ask "did you send that mail?" or "what did you do today?" and Kaya answers from a record, not from memory.
 - **Does not say done when it is not.** An answer that did nothing and says it did gets a line under it saying so.
+- **Tells you when someone else says it is done.** "Form complete ho gaya" in a chat of an open task reaches you with their words; the task stays open until you say so.
 - **Searches the web and reads links.** It answers from live pages and gives you the link.
 - **Understands voice notes and documents.** Voice notes become text, and Kaya answers from the PDFs and photos of papers you get, read on your machine.
 - **Works with your Google Calendar, Gmail, Drive and Sheets.** Ask what is on, what came in, to answer a mail, to save a file, or to update a tracker and chart it, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
@@ -280,6 +281,8 @@ erDiagram
     messages ||..o| work_items : "started, no FK"
     work_items ||--o{ work_links : "is about"
     work_items ||--o{ work_messages : "is chased by"
+    work_items ||--o{ work_claims : "is said to be done in"
+    work_claims ||--o| work_messages : "is told by"
     work_items |o--o{ waits : "waits for"
     waits ||--o{ wait_news : "is told by"
     pending_actions ||..o| ledger : "is recorded in, no FK"
@@ -446,10 +449,38 @@ erDiagram
     work_messages {
         bigint id PK
         bigint item_id FK "work_items.id"
-        text kind "taken, moved, changed, withdrawn, chase"
+        text kind "taken, moved, changed, withdrawn, chase, claimed"
+        bigint claim_id FK "work_claims.id, for kind claimed"
         timestamptz send_at
         timestamptz sent_at
         text skipped "why it was not sent"
+    }
+    work_claims {
+        bigint id PK
+        bigint item_id FK "work_items.id"
+        bigint message_id "messages.id, no FK"
+        bigint chat_id
+        text said "yes or maybe"
+        text who
+        text place
+        text quote
+        timestamptz said_at
+        timestamptz told_at "when told in a line about several"
+    }
+    work_heard {
+        bigint chat_id PK
+        bigint judged_to "messages.id read up to"
+        int asked "calls to the judge on asked_on"
+        date asked_on
+        timestamptz failing_since
+        int fails "failed calls in a row"
+        timestamptz retry_at "when the judge may next be asked"
+        int owed "passed over unread, not told yet"
+        timestamptz told_at
+    }
+    work_notices {
+        text kind PK
+        timestamptz told_at
     }
     waits {
         bigint id PK
@@ -558,7 +589,7 @@ today. `alerts` are heads-ups for DJ: a message tagging found needs him, or a re
 until you say yes or no. `jobs` are reminders and scheduled messages, and `job_runs` each time one
 fired, so a time never fires twice. `work_items` are the tasks Kaya carries until they are done, `work_links` the
 chats, messages, mails and files each is about, and `work_messages` what Kaya has told you or will tell you about
-each one. `waits` are the mails and messages you asked to be told of, and `wait_news` what came for each. `ledger` is the record of what Kaya did, written by triggers and never by the services. `documents` is the text of a file Kaya read, from a chat or a mail, and
+each one. `work_claims` are messages from other people that say a task is done, `work_heard` how far each chat was read for them, and `work_notices` when you were last told what is told only now and then. `waits` are the mails and messages you asked to be told of, and `wait_news` what came for each. `ledger` is the record of what Kaya did, written by triggers and never by the services. `documents` is the text of a file Kaya read, from a chat or a mail, and
 `document_chunks` that text in pieces, each embedded, so a file is found by what it is. `pause_state` holds `/pause`. `gateway_events` and
 `send_requests` are the queues between the services; handled and finished rows are deleted after 7
 days.*

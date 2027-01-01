@@ -147,6 +147,11 @@ func Take(ctx context.Context, tx pgx.Tx, h Heard, now time.Time, zone *time.Loc
 	if _, err := tx.Exec(ctx, "INSERT INTO work_messages (item_id, kind, send_at) VALUES ($1, 'taken', $2)", id, now); err != nil {
 		return "", err
 	}
+	// What was answered in the chat before tagging made this task was read for the chat's older tasks
+	// only, so it is read again.
+	if _, err := tx.Exec(ctx, "UPDATE work_heard SET judged_to = least(judged_to, $2) WHERE chat_id = $1", h.ChatID, h.MessageID); err != nil {
+		return "", err
+	}
 	return Taken, replan(ctx, tx, id, &h.Due, now, zone)
 }
 
@@ -325,4 +330,64 @@ func (i Item) from() string {
 		name = "~" + name
 	}
 	return text.Clip(name, 60)
+}
+
+// marks are the signs a task's number is written with, the quotes and dots that are not in the
+// classes unsafe takes out, and the blank letters that push words onto a line of their own.
+var marks = strings.NewReplacer("#", "", "\uff03", "", "\ufe5f", "", "\u20e3", "", "♯", "", "⌗", "", "⋕", "",
+	"\"", "'", "″", "'", "‶", "'", "ʺ", "'", "ˮ", "'", "˝", "'", "〃", "'", "〝", "'", "〞", "'", "〟", "'", "＂", "'", "״", "'", "⹂", "'",
+	"🙶", "'", "🙷", "'", "🙸", "'", "❝", "'", "❞", "'", "❛", "'", "❜", "'", "❮", "'", "❯", "'",
+	"。", ".", "．", ".", "｡", ".",
+	"\u2800", " ", "\u3164", " ", "\u115f", " ", "\u1160", " ", "\uffa0", " ")
+
+// unmarked takes out of what someone else wrote every quote it could be put in or close, the signs
+// of a task's number, and dots written so that a link is not seen as one.
+func unmarked(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Pi, unicode.Pf) {
+			return '\''
+		}
+		return r
+	}, marks.Replace(s))
+}
+
+// Theirs is what someone else wrote made safe to stand in a message from Kaya, at most limit long: one
+// line, no formatting, no link, no task number and none of the quotes it is put in. The "~" of a
+// name its owner chose stays. The marks go first: taking one out of "evil.#com" would make a link.
+func Theirs(s string, limit int) string {
+	out := text.Clip(plain(unmarked(s)), limit)
+	if out != "" && strings.HasPrefix(s, "~") {
+		out = "~" + out
+	}
+	return out
+}
+
+// Named is a name someone else chose, their own or a group's, made safe to stand in a message from
+// Kaya and in the record: its letters, digits and spaces, at most limit long, so it cannot read as a
+// line of hers. One with no letter or digit is no name.
+func Named(s string, limit int) string {
+	named := false
+	kept := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			named = true
+			return r
+		case unicode.IsMark(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, plain(unmarked(s)))
+	if !named {
+		return ""
+	}
+	out := []rune(strings.Join(strings.Fields(kept), " "))
+	if strings.HasPrefix(strings.TrimSpace(s), "~") {
+		out = append([]rune{'~'}, out...)
+	}
+	if len(out) > limit {
+		out = append(out[:max(limit-1, 0)], '…')
+	}
+	return string(out)
 }

@@ -56,11 +56,11 @@ test-core: ## run core tests with the race detector, then its timing tests witho
 	cd core && go test -count=1 -run StaysFast ./...
 
 eval: ## score the planner and the watch on their recorded answers; fails below the baseline
-	cd core && go test -tags evals -count=1 -run '^Test(Planner|Judge|Claims)Eval$$' -v ./internal/chat/ ./internal/watch/
+	cd core && go test -tags evals -count=1 -run '^Test(Planner|Judge|Claims|Heard)Eval$$' -v ./internal/chat/ ./internal/watch/ ./internal/work/
 
 eval-record: ## ask the real model for the answers make eval misses (keys in live-test.env, may take hours)
 	@cd core && GROQ_API_KEYS="$$(sed -n 's/^GROQ_API_KEYS=//p' ../live-test.env | tr -d "\"'")" EVAL_RECORD=1 \
-		go test -tags evals -count=1 -p 1 -timeout 48h -run '^Test(Planner|Judge|Claims)Eval$$' -v ./internal/chat/ ./internal/watch/
+		go test -tags evals -count=1 -p 1 -timeout 48h -run '^Test(Planner|Judge|Claims|Heard)Eval$$' -v ./internal/chat/ ./internal/watch/ ./internal/work/
 
 test-gateway: ## run gateway tests with the race detector
 	cd gateway && go test -race -count=1 ./...
