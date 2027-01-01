@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,11 +47,11 @@ func (b *workBook) Add(_ context.Context, i work.Item) (work.Item, bool, error) 
 	return i, true, nil
 }
 
-func (b *workBook) Claimed(_ context.Context, id int64) (string, bool, error) {
+func (b *workBook) Claimed(_ context.Context, id int64) (work.Flag, error) {
 	if id < 1 || int(id) > len(b.items) {
-		return "", false, nil
+		return work.Flag{}, nil
 	}
-	return b.items[id-1].Goal, slices.Contains(b.claimed, id), nil
+	return work.Flag{Goal: b.items[id-1].Goal, Own: b.items[id-1].From == "", Told: slices.Contains(b.claimed, id)}, nil
 }
 
 func (b *workBook) Change(_ context.Context, id int64, c work.Change) (work.Item, error) {
@@ -204,24 +205,30 @@ func TestATaskSomeoneElseCalledDoneClosesOnlyWhenNamed(t *testing.T) {
 	for _, c := range []struct {
 		name, latest, earlier, args string
 		claimed, closes             bool
+		goal, from                  string
 	}{
-		{"a bare yes", "haan", "", `{"id":1,"state":"done"}`, true, false},
-		{"its number", "1 done", "", `{"id":1,"state":"done"}`, true, true},
-		{"a word of its goal", "form bhar diya maine", "", `{"id":1,"state":"done"}`, true, true},
-		{"its words only in what he wrote before", "haan", "hostel form ka kya hua", `{"id":1,"state":"done"}`, true, false},
-		{"another number", "2 done", "", `{"id":1,"state":"dropped"}`, true, false},
-		{"nobody said it is done", "haan", "", `{"id":1,"state":"done"}`, false, true},
-		{"part of it done", "haan", "", `{"id":1,"next_step":"the fee"}`, true, false},
+		{"a bare yes", "haan", "", `{"id":1,"state":"done"}`, true, false, "", ""},
+		{"its number", "1 done", "", `{"id":1,"state":"done"}`, true, true, "", ""},
+		{"a word of its goal", "form bhar diya maine", "", `{"id":1,"state":"done"}`, true, true, "", ""},
+		{"a short word of its goal", "ok close the other one", "", `{"id":1,"state":"done"}`, true, false, "", ""},
+		{"its words only in what he wrote before", "haan", "hostel form ka kya hua", `{"id":1,"state":"done"}`, true, false, "", ""},
+		{"another number", "2 done", "", `{"id":1,"state":"dropped"}`, true, false, "", ""},
+		{"nobody said it is done", "haan", "", `{"id":1,"state":"done"}`, false, true, "", ""},
+		{"part of it done", "haan", "", `{"id":1,"next_step":"the fee"}`, true, false, "", ""},
+		{"a goal someone else worded to be named by a yes", "haan theek hai", "", `{"id":1,"state":"done"}`, true, false, "Tell Dev ki theek hai", "Dev"},
+		{"their goal, and its number", "haan 1 ho gaya", "", `{"id":1,"state":"done"}`, true, true, "Tell Dev ki theek hai", "Dev"},
+		{"reworded into a yes", "haan", "", `{"id":1,"goal":"haan"}`, true, false, "", ""},
 	} {
-		book := &workBook{items: []work.Item{{ID: 1, Goal: "Submit the hostel form", State: work.Open}}}
+		goal := cmp.Or(c.goal, "Submit the hostel form")
+		book := &workBook{items: []work.Item{{ID: 1, Goal: goal, State: work.Open, From: c.from}}}
 		if c.claimed {
 			book.claimed = []int64{1}
 		}
 		ctx := agent.WithOwnerWords(agent.WithLatest(bg, c.latest), c.earlier+"\n"+c.latest)
 		_, err := UpdateTask(book, finder{}, ist, clock).Run(ctx, json.RawMessage(c.args))
 		var problem *agent.Problem
-		if refused := errors.As(err, &problem); err != nil && !refused || refused == (c.closes || strings.Contains(c.args, "next_step")) || (book.items[0].State != work.Open) != c.closes {
-			t.Errorf("%s: %v, the task is %s", c.name, err, book.items[0].State)
+		if refused := errors.As(err, &problem); err != nil && !refused || refused == (c.closes || strings.Contains(c.args, "next_step")) || (book.items[0].State != work.Open) != c.closes || book.items[0].Goal != goal {
+			t.Errorf("%s: %v, the task is %s: %s", c.name, err, book.items[0].State, book.items[0].Goal)
 		}
 	}
 }
