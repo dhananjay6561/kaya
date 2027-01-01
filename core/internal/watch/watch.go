@@ -170,16 +170,5 @@ func clean(s string, limit int) string {
 	return text.Clip(strings.Join(strings.Fields(s), " "), limit-1)
 }
 
-// marks are the signs a task's number is written with and the quotes what others wrote stands in.
-var marks = strings.NewReplacer("#", "", "\uff03", "", "\ufe5f", "", "\u20e3", "", "“", "'", "”", "'", "„", "'", "‟", "'")
-
-// Theirs is what someone else wrote made safe to stand in a message from Kaya, at most limit long: one
-// line, no formatting, no link, no task number and none of the quotes it is put in. The "~" of a
-// name its owner chose stays.
-func Theirs(s string, limit int) string {
-	out := text.Clip(marks.Replace(work.Plain(s)), limit)
-	if out != "" && strings.HasPrefix(s, "~") {
-		out = "~" + out
-	}
-	return out
-}
+// Theirs is what someone else wrote made safe to stand in a message from Kaya, as work.Theirs does.
+func Theirs(s string, limit int) string { return work.Theirs(s, limit) }
