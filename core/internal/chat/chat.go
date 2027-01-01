@@ -117,12 +117,13 @@ type Chat struct {
 	checks    int
 }
 
-// What a tool changes at once, with no yes: tasks and watches, and reminders. A tool that is
-// neither Outward nor here only reads.
+// What a tool does at once, with no yes: changes tasks and watches, or reminders, or sends DJ a
+// link to sign in with. A tool that is neither Outward nor here only reads.
 var (
 	moving    = []string{"add_task", "update_task", "wait_for", "stop_waiting"}
 	reminding = []string{"set_reminder", "remind_again", "move_reminder", "cancel_reminder"}
-	acting    = slices.Concat(moving, reminding)
+	linking   = []string{"google_account"}
+	acting    = slices.Concat(moving, reminding, linking)
 )
 
 // used is the groups of the tools the last answer called, when, and whether it asked for a yes.
@@ -375,8 +376,11 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	// which reminders are set.
 	// reminded says a reminder was set, moved or cancelled, and watching that a watch was set or stopped.
 	// unplanned says the message could not be planned.
-	// unclear says a tool that acts broke or took too long, so what it did is not known.
-	var unforced, private, webLeftOut, news, busy, moved, reminded, watching, talk, listing, unplanned, unclear bool
+	// linked says the tool that sends a sign-in link ran.
+	var unforced, private, webLeftOut, news, busy, moved, reminded, watching, talk, listing, unplanned, linked bool
+	// unclear holds the tools that act and broke or took too long, so what they did is not known,
+	// until the same tool runs.
+	unclear := map[string]bool{}
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -397,7 +401,13 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			busy = busy || call.Tool != "open_tasks"
 			moved = moved || call.Outcome == agent.Ran && slices.Contains(moving, call.Tool)
 			reminded = reminded || call.Outcome == agent.Ran && slices.Contains(reminding, call.Tool)
-			unclear = unclear || call.Unclear && slices.Contains(acting, call.Tool)
+			linked = linked || call.Outcome == agent.Ran && slices.Contains(linking, call.Tool)
+			switch {
+			case call.Unclear && slices.Contains(acting, call.Tool):
+				unclear[call.Tool] = true
+			case call.Outcome == agent.Ran:
+				delete(unclear, call.Tool)
+			}
 			watching = watching || call.Outcome == agent.Ran && (call.Tool == "wait_for" || call.Tool == "stop_waiting")
 		}
 		for _, d := range res.Due {
@@ -592,6 +602,9 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			o.Logger.Warn("could not ask again; keeping the first answer", logging.Err(failed))
 		}
 	}
+	if len(unclear) > 0 {
+		notes = append(notes, stepUnclear)
+	}
 	if errors.Is(err, agent.ErrTooManyRounds) {
 		o.Logger.Warn("the model kept calling tools; giving up on the question")
 		return withNotes(Answer{Text: goingInCircles}, notes), nil
@@ -654,25 +667,28 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
 	answer = ClipTo(answer, o.MaxReplyLength)
 	// An answer to news that changed nothing can read as if it had, so it says so.
-	if news && !moved && proposed == nil && !unclear {
+	if news && !moved && proposed == nil && len(unclear) == 0 {
 		notes = append(notes, noTaskChanged)
 	}
 	aboutReminders := offered != nil && offered.Only(func(t agent.Tool) bool { return t.In([]string{remindersGroup}) }) != nil
 	// Asked which are set, an answer is their own words, which can read like a claim. In talk a check
 	// that fails is let go, or every "ok" would get the note while the model is out of reach.
-	idle := !moved && !reminded && !watching && proposed == nil
+	idle := !moved && !reminded && !watching && !linked && proposed == nil
+	// An earlier answer written from other people's text, or sent unasked about it, may carry their
+	// words into this one.
+	theirs := *fromOthers || slices.ContainsFunc(slices.Concat(sent, sentRecalled), func(e memory.Exchange) bool { return e.FromOthers || e.Unasked })
 	// A tool that sends or changes something, or takes up or changes a task, was within reach, so an
 	// answer that did nothing can still say it did.
 	couldAct := offered != nil && offered.Only(func(t agent.Tool) bool { return t.Outward || t.Name == "add_task" || t.Name == "update_task" }) != nil
 	switch {
-	case idle && unclear:
-		notes = append(notes, stepUnclear)
+	case len(unclear) > 0:
 	case unplanned && idle && o.Tools != nil:
 		if c.claims(ctx, donePrompt, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy) {
 			notes = append(notes, nothingDone)
 		}
-	case idle && couldAct && !slices.Contains(notes, noTaskChanged):
-		switch claimed, checked := c.acted(ctx, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy, *fromOthers); {
+	// What the record or the list of reminders holds is told in its own words, which are no claim.
+	case idle && couldAct && !listing && first != "action_log" && !slices.Contains(notes, noTaskChanged):
+		switch claimed, checked := c.acted(ctx, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy, theirs); {
 		case claimed:
 			notes = append(notes, notDone)
 		case !checked:
