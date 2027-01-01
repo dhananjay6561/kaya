@@ -57,6 +57,7 @@ contact, and it works with everything your WhatsApp account can see, plus the we
 - **Tells you what needs you.** Alerts, tasks and summaries from your chats.
 - **Carries your tasks to the deadline.** Say what is due and when, or let Kaya catch it in a chat; it chases you until it is done.
 - **Remembers what it did.** Ask "did you send that mail?" or "what did you do today?" and Kaya answers from a record, not from memory.
+- **Does not say done when it is not.** An answer that did nothing and says it did gets a line under it saying so.
 - **Searches the web and reads links.** It answers from live pages and gives you the link.
 - **Understands voice notes and documents.** Voice notes become text, and Kaya answers from the PDFs and photos of papers you get, read on your machine.
 - **Works with your Google Calendar, Gmail, Drive and Sheets.** Ask what is on, what came in, to answer a mail, to save a file, or to update a tracker and chart it, after a one-time setup in [docs/GOOGLE.md](docs/GOOGLE.md).
