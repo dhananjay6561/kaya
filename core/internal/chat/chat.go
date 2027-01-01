@@ -672,7 +672,7 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 			notes = append(notes, nothingDone)
 		}
 	case idle && couldAct && !slices.Contains(notes, noTaskChanged):
-		switch claimed, checked := c.acted(ctx, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy); {
+		switch claimed, checked := c.acted(ctx, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy, *fromOthers); {
 		case claimed:
 			notes = append(notes, notDone)
 		case !checked:

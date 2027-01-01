@@ -27,6 +27,7 @@ func TestAnAnswerThatDidNothingCannotSayItDid(t *testing.T) {
 			return "", errors.New("the connection broke")
 		}},
 		agent.Tool{Name: "list_reminders", Description: "d", Parameters: params, Groups: group(remindersGroup), Run: read},
+		agent.Tool{Name: "mail_read", Description: "d", Parameters: params, Groups: group("sheets"), Untrusted: true, Run: read},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestAnAnswerThatDidNothingCannotSayItDid(t *testing.T) {
 		{"only the heavy model can say", sheets, "", "", `{"claims_done":true}`, said + "\n\n" + notDone, 2},
 		{"no model can say", sheets, "", "", "", said + "\n\n" + notChecked, 2},
 		{"it read and did nothing", sheets, "sheet_read", `{"claims_done":true}`, "", said + "\n\n" + notDone, 1},
+		{"it read other people's words, which only the heavy model may judge", sheets, "mail_read", `{"claims_done":false}`, `{"claims_done":true}`, said + "\n\n" + notDone, 1},
 		{"talk, with nothing to act with", `{"task":"none","tools":[],"search":false}`, "", `{"claims_done":true}`, "", said, 0},
 		{"only reminders to read", `{"task":"reminder_list","tools":[],"search":false}`, "", `{"claims_done":false}`, "", said, 0},
 		{"a tool that acts broke", tasks, "update_task", `{"claims_done":true}`, "", said + "\n\n" + stepUnclear, 0},
@@ -87,12 +89,13 @@ func TestTheRoutineModelChecksOnlySoManyAnswersADay(t *testing.T) {
 	}}
 	day := now
 	bot := newChat(t, Options{LLM: m, Now: func() time.Time { return day }})
+	bot.acted(bg, "kar diya", nil, true)
 	for range doneChecksADay + 2 {
-		bot.acted(bg, "kar diya", nil)
+		bot.acted(bg, "kar diya", nil, false)
 	}
 	day = day.AddDate(0, 0, 1)
-	bot.acted(bg, "kar diya", nil)
-	want := append(slices.Repeat([]llm.Tier{llm.Routine}, doneChecksADay), llm.Heavy, llm.Heavy, llm.Routine)
+	bot.acted(bg, "kar diya", nil, false)
+	want := append(append([]llm.Tier{llm.Heavy}, slices.Repeat([]llm.Tier{llm.Routine}, doneChecksADay)...), llm.Heavy, llm.Heavy, llm.Routine)
 	if !slices.Equal(tiers, want) {
 		t.Errorf("asked %v, want %v", tiers, want)
 	}
