@@ -118,13 +118,23 @@ func TestWhatIsChangedIsRecordedWithTheChange(t *testing.T) {
 	if got := read(t, book, ledger.Query{Words: []string{"DEMO", "nothing"}}); len(got) != 3 {
 		t.Errorf("by a word: %q", got)
 	}
+	if got := read(t, book, ledger.Query{Words: []string{"dem", "he", ""}}); len(got) != 0 {
+		t.Errorf("by a part of a word: %q", got)
+	}
 	if got := read(t, book, ledger.Query{From: now.Add(time.Hour)}); len(got) != 0 {
 		t.Errorf("later than now: %q", got)
 	}
+	if found, all, err := book.Find(bg, ledger.Query{}); err != nil || len(found) != all || all != len(want) {
+		t.Errorf("with no limit: %d of %d, %v", len(found), all, err)
+	}
 
+	if _, err := core.Exec(bg, "CREATE TEMP TABLE forged (id bigint, note text, due_at timestamptz, sent_at timestamptz)"); err != nil {
+		t.Log("core cannot make a table of its own:", err)
+	}
 	var denied *pgconn.PgError
 	for _, sql := range []string{
 		"INSERT INTO ledger (kind, what, ref) VALUES ('mail_send', 'never sent', 1)", "UPDATE ledger SET outcome = 'done'", "DELETE FROM ledger",
+		"SELECT ledger_alert()", "CREATE TRIGGER forged AFTER INSERT ON pg_temp.forged FOR EACH ROW EXECUTE FUNCTION ledger_alert()",
 	} {
 		if _, err := core.Exec(bg, sql); !errors.As(err, &denied) || denied.Code != "42501" {
 			t.Errorf("core could run %q: %v", sql, err)
@@ -172,8 +182,9 @@ func TestAnActionIsRecordedAsItStands(t *testing.T) {
 	}
 	decide("Send Kabir: ok", true)
 	decide("Send Tara: no", false)
+	asked := time.Now().Add(-50 * time.Hour)
 	for _, what := range []string{"Send Rahul: old", "Send Rahul: new"} {
-		if _, err := store.Shown(bg, propose(what).ID, what, time.Now()); err != nil {
+		if _, err := store.Shown(bg, propose(what).ID, what, asked); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -183,10 +194,17 @@ func TestAnActionIsRecordedAsItStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range found {
-		if !e.WithHisAnswer || got[e.What] != "" {
+		if !e.WithHisAnswer || got[e.What] != "" || e.Outcome == ledger.Unanswered && e.At.Sub(asked).Abs() > time.Second {
 			t.Errorf("%+v", e)
 		}
 		got[e.What] = e.Outcome + " " + e.Result
+	}
+	if _, err := admin.Exec(bg, "UPDATE pending_actions SET state = 'done', result = 'Sent.' WHERE state IN ('declined', 'failed')"); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := book.Find(bg, ledger.Query{Limit: 50})
+	if err != nil || fmt.Sprint(after) != fmt.Sprint(found) {
+		t.Errorf("an ending was written over: %v, %v", after, err)
 	}
 	want := map[string]string{
 		"Send Priya: late": "done Sent.", "Send Dev: hi": "failed WhatsApp was away", "Send Kabir: ok": "unsure ",
@@ -194,5 +212,56 @@ func TestAnActionIsRecordedAsItStands(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("recorded %v, want %v", got, want)
+	}
+}
+
+func TestOneChangeIsOneLine(t *testing.T) {
+	core, _ := testdb.MigratedPair(t, "kaya_core")
+	book := ledger.NewStore(core)
+	now := time.Now()
+	ist, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := jobs.NewStore(core).Create(bg, jobs.Job{
+		Text: "Gym", Repeat: jobs.Repeat{Kind: jobs.Daily, Every: 3}, Clock: now.Add(time.Hour).In(ist).Format("15:04"), NextAt: now.Add(time.Hour),
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	tasks := work.NewStore(core, ist, time.Now)
+	deck, _, err := tasks.Add(bg, work.Item{Goal: "Send the deck"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, goal, done := "the last slide", "Send Dev the deck", work.Done
+	if _, err := tasks.Change(bg, deck.ID, work.Change{Next: &left, Due: &work.Due{At: now.Add(48 * time.Hour), HasTime: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Change(bg, deck.ID, work.Change{Goal: &goal, State: &done}); err != nil {
+		t.Fatal(err)
+	}
+	waits := watch.NewStore(core, time.Now)
+	hr, _, err := waits.Add(bg, watch.Wait{Kind: watch.Mail, Who: "HR", Until: now.Add(time.Hour)}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.Exec(bg, "INSERT INTO wait_news (wait_id, kind, ref, send_at) VALUES ($1, 'came', 'x', now())", hr.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, why := range []string{"send_refused", "stopped"} {
+		if _, err := core.Exec(bg, "UPDATE wait_news SET skipped = $1, tries = tries + 1", why); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"reminder_set: Gym (every 3 days) done", "task_added: Send the deck done", "task_changed: Send the deck (left: the last slide) done", "task_done: Send Dev the deck done",
+		"watch_set: a mail from HR done", "watch_untold: a mail from HR done",
+	}
+	if got := read(t, book, ledger.Query{}); !slices.Equal(got, want) {
+		t.Errorf("recorded\n%q, want\n%q", got, want)
+	}
+	found, _, err := book.Find(bg, ledger.Query{Words: []string{"slide"}, Limit: 1})
+	if err != nil || len(found) != 1 || found[0].Due == nil || found[0].Due.Sub(now.Add(48*time.Hour)).Abs() > time.Second {
+		t.Errorf("the change has the old deadline: %+v, %v", found, err)
 	}
 }
