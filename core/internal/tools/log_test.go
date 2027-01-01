@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func (r *record) Find(_ context.Context, q ledger.Query) ([]ledger.Entry, int, e
 	r.asked = append(r.asked, q)
 	var out []ledger.Entry
 	for _, e := range r.entries {
-		if len(q.Words) == 0 || strings.Contains(strings.ToLower(e.What), strings.ToLower(q.Words[0])) {
+		if len(q.Words) == 0 || slices.ContainsFunc(parts(e.What), func(w string) bool { return strings.EqualFold(w, q.Words[0]) }) {
 			out = append(out, e)
 		}
 	}
@@ -61,25 +62,25 @@ func TestTheRecordSaysWhatWasAndWasNotDone(t *testing.T) {
 		return out
 	}
 	want := `6 in all. The record starts Sun 27 Dec 2026.
-Tue 29 Dec (today), 12:05: done; it is for Tue 29 Dec (today), 21:05
+Tue 29 Dec (today), 12:05; it is for Tue 29 Dec (today), 21:05
   Set a reminder Dawai lena
-Mon 28 Dec (yesterday), 16:05: done, after their yes; about Priya
+Mon 28 Dec (yesterday), 16:05: DONE, after their yes; the address it went to holds Priya
   Send this mail to priya@example.com?
   > Kal nahi aa paunga
-Mon 28 Dec (yesterday), 15:05: they said yes, and it did not work: WhatsApp was away
+Mon 28 Dec (yesterday), 15:05: FAILED, after their yes, it did not work: WhatsApp was away
   Send Dev: hi
-Mon 28 Dec (yesterday), 14:05: they said yes, and it is not known whether it went through
+Mon 28 Dec (yesterday), 14:05: NOT KNOWN whether it went through; they had said yes, and how it ended was never recorded
   Send Kabir Rao this?
   > 14 Lake Road
-Mon 28 Dec (yesterday), 13:05: not done, they said no
+Mon 28 Dec (yesterday), 13:05: NOT DONE, they said no
   Zomato: status offer
-Sun 27 Dec, 09:05: not done, they never said yes
+Sun 27 Dec, 09:05: NOT DONE, they never answered
   Share cv.pdf`
 	if got := run(`{}`); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 	masked := masking.NewSession().Mask(want, "")
-	for _, kept := range []string{"done, after their yes; about Priya", "14:05: they said yes, and it is not known whether it went through\n  Send Kabir Rao this?", "13:05: not done, they said no"} {
+	for _, kept := range []string{"DONE, after their yes; the address it went to holds Priya", "14:05: NOT KNOWN whether it went through; they had said yes, and how it ended was never recorded\n  Send Kabir Rao this?", "13:05: NOT DONE, they said no"} {
 		if !strings.Contains(masked, kept) {
 			t.Errorf("masking hides %q:\n%s", kept, masked)
 		}
@@ -98,8 +99,27 @@ Sun 27 Dec, 09:05: not done, they never said yes
 		t.Errorf("asked %v", q)
 	}
 	var problem *agent.Problem
-	if _, err := tool.Run(bg, json.RawMessage(`{"from":"monday"}`)); !errors.As(err, &problem) {
-		t.Errorf("a day that is no date: %v", err)
+	for _, args := range []string{`{"from":"monday"}`, `{"from":"2026-12-29","to":"2026-12-27"}`} {
+		if _, err := tool.Run(bg, json.RawMessage(args)); !errors.As(err, &problem) {
+			t.Errorf("%s: %v", args, err)
+		}
+	}
+	if got := run(`{"about":"hi"}`); !strings.HasPrefix(got, "1 in all.") {
+		t.Errorf("a short word alone is looked for: %s", got)
+	}
+	if got := run(`{"about":"a ?"}`); !strings.HasPrefix(got, `"a ?" has no word to look for, so all 6 in that time.`) {
+		t.Errorf("no word to look for: %s", got)
+	}
+	if tool.ResultTokens < maxLogged*(loggedWidth/3+30) {
+		t.Errorf("%d tokens cannot hold %d entries", tool.ResultTokens, maxLogged)
+	}
+	book.entries = []ledger.Entry{
+		{At: at(28, 16), Kind: "mail_send", What: "Send this mail to dev@example.com?\n> Priya ne bola hai kal aayegi, mail priya@example.com", Outcome: ledger.Done, WithHisAnswer: true},
+		{At: at(28, 15), Kind: "mail_send", What: "Send this mail to priyanka.s@example.com?\n> hi", Outcome: ledger.Done, WithHisAnswer: true},
+		{At: at(28, 14), Kind: "task_taken", What: "Fill the form (Kaya has done it, tell them so)", Outcome: ledger.Done},
+	}
+	if got := run(`{}`); strings.Contains(got, "holds") || strings.Contains(got, "14:05: DONE") {
+		t.Errorf("a mail to someone else, or someone's words, read as his:\n%s", got)
 	}
 	book.entries = nil
 	if got := run(`{}`); !strings.HasPrefix(got, "The record is empty") {
