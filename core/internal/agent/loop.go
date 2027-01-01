@@ -80,6 +80,9 @@ type Call struct {
 	Tool    string
 	Outcome string
 	Elapsed time.Duration
+	// Unclear says a tool that ran failed without saying why: it took too long or broke, so what it
+	// was doing may have gone through. One that refused with a Problem did nothing.
+	Unclear bool
 	// quoted is what a problem showed of what the tool read, fenced when the model is told.
 	quoted string
 }
@@ -322,10 +325,10 @@ func (o *Options) run(ctx context.Context, call llm.ToolCall, limit int) (string
 	case errors.As(err, &problemErr):
 		done.Outcome, text, done.quoted = Failed, "Error: "+problemErr.Message, problemErr.Quoted
 	case errors.Is(err, context.DeadlineExceeded):
-		done.Outcome, text = Failed, "Error: the tool took too long."
+		done.Outcome, done.Unclear, text = Failed, true, "Error: the tool took too long."
 	default:
 		o.Logger.Warn("a tool failed", "tool", call.Name, logging.Err(err))
-		done.Outcome, text = Failed, "Error: the tool failed."
+		done.Outcome, done.Unclear, text = Failed, true, "Error: the tool failed."
 	}
 	return o.out(text, call, limit), done, nil
 }

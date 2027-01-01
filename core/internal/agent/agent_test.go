@@ -177,16 +177,17 @@ func TestTheModelIsToldWhatWentWrongWithACall(t *testing.T) {
 		call    llm.ToolCall
 		outcome string
 		want    string
+		unclear bool
 	}{
-		{call("a", "send_money", `{}`), Unknown, `Error: there is no tool named "send_money". The tools are broken, echo, empty, panics, picky, slow.`},
-		{call("b", "echo", `{"zone":`), BadArguments, "Error: the arguments are not valid JSON."},
-		{call("c", "echo", `{"zone":5}`), BadArguments, "Error: the arguments do not fit the parameters: /zone: got number, want string."},
-		{call("d", "echo", ``), BadArguments, "Error: the arguments do not fit the parameters: /: missing property 'zone'."},
-		{call("e", "picky", `{}`), Failed, `Error: unknown zone "Mars/Base"`},
-		{call("f", "broken", `{}`), Failed, "Error: the tool failed."},
-		{call("g", "slow", `{}`), Failed, "Error: the tool took too long."},
-		{call("h", "panics", ``), Failed, "Error: the tool failed."},
-		{call("i", "empty", `{}`), Ran, "(nothing)"},
+		{call("a", "send_money", `{}`), Unknown, `Error: there is no tool named "send_money". The tools are broken, echo, empty, panics, picky, slow.`, false},
+		{call("b", "echo", `{"zone":`), BadArguments, "Error: the arguments are not valid JSON.", false},
+		{call("c", "echo", `{"zone":5}`), BadArguments, "Error: the arguments do not fit the parameters: /zone: got number, want string.", false},
+		{call("d", "echo", ``), BadArguments, "Error: the arguments do not fit the parameters: /: missing property 'zone'.", false},
+		{call("e", "picky", `{}`), Failed, `Error: unknown zone "Mars/Base"`, false},
+		{call("f", "broken", `{}`), Failed, "Error: the tool failed.", true},
+		{call("g", "slow", `{}`), Failed, "Error: the tool took too long.", true},
+		{call("h", "panics", ``), Failed, "Error: the tool failed.", true},
+		{call("i", "empty", `{}`), Ran, "(nothing)", false},
 	}
 	for _, c := range cases {
 		m := &model{locality: llm.Local, steps: []step{calls(c.call), answer("ok")}}
@@ -195,7 +196,7 @@ func TestTheModelIsToldWhatWentWrongWithACall(t *testing.T) {
 			t.Fatalf("%s: %v", c.call.Name, err)
 		}
 		got := toolMessages(m.requests[1])
-		if len(got) != 1 || got[0].Content != c.want || res.Calls[0].Outcome != c.outcome {
+		if len(got) != 1 || got[0].Content != c.want || res.Calls[0].Outcome != c.outcome || res.Calls[0].Unclear != c.unclear {
 			t.Errorf("%s %s: told %q (%s), want %q (%s)", c.call.Name, c.call.Arguments, got[0].Content, res.Calls[0].Outcome, c.want, c.outcome)
 		}
 	}
