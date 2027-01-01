@@ -229,7 +229,8 @@ func (c *Chat) toolTokens(offered *agent.Registry) int {
 // choose is the tools to offer for what a question needs, so the rest leave their room to the
 // conversation. Once a search of the chats found something, no tool that reaches outside or acts
 // without a yes is offered; when that or the plan leaves none for a question about the chats,
-// those marked Chats are, and with them the task tools when a plan failed while Kaya carries tasks.
+// those marked Chats are, the record of what Kaya did among them, and with them the task tools when
+// a plan failed while Kaya carries tasks.
 func (c *Chat) choose(n needs, excerpts bool) *agent.Registry {
 	if c.o.Unattended && !n.search && len(n.tools) == 0 {
 		return c.o.Tools
@@ -652,13 +653,14 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		if c.claims(ctx, donePrompt, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy) {
 			notes = append(notes, nothingDone)
 		}
-	case (aboutReminders || talk) && !listing && !reminded && proposed == nil:
+	// What the record says was set or watched for on an earlier day is no claim about this answer.
+	case (aboutReminders || talk) && !listing && !reminded && proposed == nil && first != "action_log":
 		if claimed, checked := c.claimed(ctx, reminderPrompt, answer, privacy); claimed || !checked && !talk {
 			notes = append(notes, noReminderChanged)
 		}
 	}
 	canWatch := offered != nil && offered.Only(func(t agent.Tool) bool { return t.Name == "wait_for" }) != nil
-	if canWatch && !watching && !reminded && proposed == nil && c.claims(ctx, watchPrompt, answer, privacy) {
+	if canWatch && !watching && !reminded && proposed == nil && first != "action_log" && c.claims(ctx, watchPrompt, answer, privacy) {
 		notes = append(notes, notWatching)
 	}
 	if missed := unmentioned(answer, due); len(missed) > 0 && !moved {

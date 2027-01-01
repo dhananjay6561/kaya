@@ -213,19 +213,22 @@ func toolPlanning(groups []agent.Group) (string, json.RawMessage) {
 		"False when the message itself says what the thing is, and when it is in their mail, a sheet or a file.")
 	task += `"told_by_someone":{"type":"boolean"},`
 	taskRequired += `"told_by_someone",`
-	// Asked among the kinds of task message, "round 2 ka form tune bhara tha kya" is taken for news of
-	// the task it names.
-	if slices.Contains(names, logGroup) {
-		b.WriteString("\n\nAnswer asks_what_you_did before everything else: true if their latest message asks whether you, the assistant, already did something, or what you have done " +
-			"(\"tune wo mail bheja tha kya?\", \"bhej diya na?\" after they had asked you to send it, \"what all did you do today?\"), whatever it was about. Your own record has the answer, so task is then \"none\", search is false and tools has log. " +
-			"It is false when they ask whether they themselves did something (\"maine\", \"did I\") or someone else did, which is looked for in their chats, when they tell you that they did it, and when they ask you to do it now.")
-		task, taskRequired = `"asks_what_you_did":{"type":"boolean"},`+task, `"asks_what_you_did",`+taskRequired
-	}
 	var reminder, reminderRequired string
 	if slices.Contains(names, remindersGroup) {
 		reminder, reminderRequired = `,"changes_reminder":{"type":"boolean"}`, `,"changes_reminder"`
 		b.WriteString("\n\nAnswer changes_reminder true only when their latest message itself asks to stop, remove, move or change a reminder or scheduled message that is already set, " +
 			"says they no longer want one, or says which one they meant after you asked; tools then has reminders. It is false when they set a new one, ask which are set, or talk of anything else.")
+	}
+	// Asked among the kinds of task message, "round 2 ka form tune bhara tha kya" is taken for news of
+	// the task it names, and asked last it is answered to fit the plan already given, so it is the
+	// first thing answered.
+	if slices.Contains(names, logGroup) {
+		b.WriteString("\n\nAnswer asks_what_you_did true if their latest message asks whether you, the assistant, already did something, or what you have done " +
+			"(\"tune wo mail bheja tha kya?\", \"bhej diya na?\" after they had asked you to send it, \"what all did you do today?\"), whatever it was about. When it is about a task kept for them (\"deck tune bhej diya tha kya\" with a task about the deck listed), it still asks what you did and is no news of that task. " +
+			"Your own record has the answer, so task is then \"none\", search is false and tools has log. " +
+			"It is false for every other message: when they ask whether they themselves did something (\"maine Kabir ko address bheja tha kya\", \"did I\") or someone else did (\"Dev ne invoice bhej diya kya?\"), which is found in their chats like any question about them, so search is true unless they name their mail; " +
+			"when they tell you that they did it; and when they ask you to do something now.")
+		task, taskRequired = `"asks_what_you_did":{"type":"boolean"},`+task, `"asks_what_you_did",`+taskRequired
 	}
 	return b.String(), json.RawMessage(fmt.Sprintf(planSchema, task, `,"tools":{"type":"array","items":{"type":"string","enum":`+jsonList(names)+`}}`+reminder, taskRequired, `,"tools"`+reminderRequired))
 }
@@ -349,10 +352,14 @@ func (c *Chat) parse(answer string) (needs, bool) {
 		p.search = false
 	}
 	if p.asksDone {
-		p.search, p.news, p.watch, p.asksTasks, p.asksReminders = false, false, false, false, false
-		if !slices.Contains(p.tools, logGroup) {
-			p.tools = append(p.tools, logGroup)
-		}
+		// The record holds other people's words, so it is read with no other tool beside it, and
+		// what he also asks to be done now waits for his next message.
+		p.search, p.web, p.news, p.watch, p.asksTasks, p.asksReminders, p.changesReminder = false, false, false, false, false, false, false
+		raw.Task, raw.ChangesReminder, p.tools = "", false, []string{logGroup}
+	}
+	// The planner says itself that the message asks about his mail, so the chats have nothing for it.
+	if raw.Task == taskMail && !raw.ToldBySomeone {
+		p.search = false
 	}
 	// What he waits for has not come yet, and with chats in the request the tool that watches is held back.
 	if p.watch && !raw.ToldBySomeone {
