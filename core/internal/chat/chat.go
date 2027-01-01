@@ -112,7 +112,18 @@ type Chat struct {
 
 	mu   sync.Mutex
 	last used
+	// checks is how many answers were checked for a claim on checkedOn.
+	checkedOn string
+	checks    int
 }
+
+// What a tool changes at once, with no yes: tasks and watches, and reminders. A tool that is
+// neither Outward nor here only reads.
+var (
+	moving    = []string{"add_task", "update_task", "wait_for", "stop_waiting"}
+	reminding = []string{"set_reminder", "remind_again", "move_reminder", "cancel_reminder"}
+	acting    = slices.Concat(moving, reminding)
+)
 
 // used is the groups of the tools the last answer called, when, and whether it asked for a yes.
 type used struct {
@@ -364,7 +375,8 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	// which reminders are set.
 	// reminded says a reminder was set, moved or cancelled, and watching that a watch was set or stopped.
 	// unplanned says the message could not be planned.
-	var unforced, private, webLeftOut, news, busy, moved, reminded, watching, talk, listing, unplanned bool
+	// unclear says a tool that acts broke or took too long, so what it did is not known.
+	var unforced, private, webLeftOut, news, busy, moved, reminded, watching, talk, listing, unplanned, unclear bool
 	ask := func(history, recalled []memory.Exchange, effort llm.Effort) (llm.Completion, error) {
 		built := memory.Build(input(history, recalled))
 		started := time.Now()
@@ -383,8 +395,9 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		// An answer that moved a task on is about that one, not about all of them.
 		for _, call := range res.Calls {
 			busy = busy || call.Tool != "open_tasks"
-			moved = moved || call.Outcome == agent.Ran && slices.Contains([]string{"add_task", "update_task", "wait_for", "stop_waiting"}, call.Tool)
-			reminded = reminded || call.Outcome == agent.Ran && slices.Contains([]string{"set_reminder", "remind_again", "move_reminder", "cancel_reminder"}, call.Tool)
+			moved = moved || call.Outcome == agent.Ran && slices.Contains(moving, call.Tool)
+			reminded = reminded || call.Outcome == agent.Ran && slices.Contains(reminding, call.Tool)
+			unclear = unclear || call.Unclear && slices.Contains(acting, call.Tool)
 			watching = watching || call.Outcome == agent.Ran && (call.Tool == "wait_for" || call.Tool == "stop_waiting")
 		}
 		for _, d := range res.Due {
@@ -641,17 +654,29 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 	cut := utf8.RuneCountInString(answer) > o.MaxReplyLength
 	answer = ClipTo(answer, o.MaxReplyLength)
 	// An answer to news that changed nothing can read as if it had, so it says so.
-	if news && !moved && proposed == nil {
+	if news && !moved && proposed == nil && !unclear {
 		notes = append(notes, noTaskChanged)
 	}
 	aboutReminders := offered != nil && offered.Only(func(t agent.Tool) bool { return t.In([]string{remindersGroup}) }) != nil
 	// Asked which are set, an answer is their own words, which can read like a claim. In talk a check
 	// that fails is let go, or every "ok" would get the note while the model is out of reach.
 	idle := !moved && !reminded && !watching && proposed == nil
+	// A tool that sends or changes something, or takes up or changes a task, was within reach, so an
+	// answer that did nothing can still say it did.
+	couldAct := offered != nil && offered.Only(func(t agent.Tool) bool { return t.Outward || t.Name == "add_task" || t.Name == "update_task" }) != nil
 	switch {
+	case idle && unclear:
+		notes = append(notes, stepUnclear)
 	case unplanned && idle && o.Tools != nil:
 		if c.claims(ctx, donePrompt, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy) {
 			notes = append(notes, nothingDone)
+		}
+	case idle && couldAct && !slices.Contains(notes, noTaskChanged):
+		switch claimed, checked := c.acted(ctx, "Their message: "+quote(q.Text)+"\nThe answer: "+answer, privacy); {
+		case claimed:
+			notes = append(notes, notDone)
+		case !checked:
+			notes = append(notes, notChecked)
 		}
 	// What the record says was set or watched for on an earlier day is no claim about this answer.
 	case (aboutReminders || talk) && !listing && !reminded && proposed == nil && first != "action_log":
@@ -660,7 +685,8 @@ func (c *Chat) reply(ctx context.Context, q Question, fromOthers *bool) (Answer,
 		}
 	}
 	canWatch := offered != nil && offered.Only(func(t agent.Tool) bool { return t.Name == "wait_for" }) != nil
-	if canWatch && !watching && !reminded && proposed == nil && first != "action_log" && c.claims(ctx, watchPrompt, answer, privacy) {
+	told := slices.ContainsFunc(notes, func(n string) bool { return n == notDone || n == notChecked || n == stepUnclear })
+	if canWatch && !told && !watching && !reminded && proposed == nil && first != "action_log" && c.claims(ctx, watchPrompt, answer, privacy) {
 		notes = append(notes, notWatching)
 	}
 	if missed := unmentioned(answer, due); len(missed) > 0 && !moved {

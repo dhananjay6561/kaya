@@ -1,5 +1,3 @@
-//go:build live || evals
-
 package chat
 
 import (
